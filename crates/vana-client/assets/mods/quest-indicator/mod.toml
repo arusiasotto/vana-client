@@ -1,6 +1,6 @@
 name = "Quest Indicator (test)"
-version = "0.1.12"
-description = "Test harness for NPC quest markers: server sub_animation overlays, optional quest-table glyphs, and //questmark debug."
+version = "0.2.0"
+description = "Quest and mission markers above NPCs: journal tables, server subs, red ! for mission offers, //questmark debug."
 permissions = []
 
 [settings.overlay]
@@ -20,8 +20,14 @@ help = "NPCs farther than this are skipped."
 [settings.offers]
 type = "bool"
 default = true
-label = "Show offer (!)"
-help = "When on, NPCs show ! for journal quests you have not started. The client cannot see fame or prerequisites — turn off to only show ? and … for active journal quests."
+label = "Show quest offer (!)"
+help = "When on, NPCs show gold ! for journal quests you have not started. The client cannot see fame or prerequisites — turn off to only show ? and … for active quests."
+
+[settings.mission_offers]
+type = "bool"
+default = true
+label = "Show mission offer (red !)"
+help = "When on, NPCs show a red ! for missions from the mission table that you have not started (game.missions()). Same caveats as quest offers."
 
 [settings.mode]
 type = "enum"

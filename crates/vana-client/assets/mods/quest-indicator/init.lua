@@ -1,4 +1,4 @@
--- Quest indicator test mod: overlay + //questmark debug. No quest titles — only ! ? … states.
+-- Quest + mission markers: overlay, journal tables (quests + missions), //questmark debug.
 
 local function merge_quest_tables(generated, manual)
   local out = {}
@@ -24,6 +24,16 @@ elseif not ok then
   gen_err = gen
 end
 local NPC_QUEST = merge_quest_tables(generated, require("npc_quest"))
+
+local mission_generated = {}
+local mission_gen_err = nil
+local mok, mgen = pcall(require, "npc_mission.generated")
+if mok and type(mgen) == "table" then
+  mission_generated = mgen
+elseif not mok then
+  mission_gen_err = mgen
+end
+local NPC_MISSION = merge_quest_tables(mission_generated, require("npc_mission"))
 
 local function quest_table_count(t)
   local n = 0
@@ -83,12 +93,12 @@ local function is_world_object(npc)
   return true
 end
 
-local function quest_edges(npc)
+local function npc_edges(npc, table_data)
   if is_world_object(npc) then
     return nil
   end
   local name = trim(npc.name)
-  local edges = name ~= "" and filter_ambiguous(name, NPC_QUEST[name])
+  local edges = name ~= "" and filter_ambiguous(name, table_data[name])
   if edges then
     return edges
   end
@@ -96,10 +106,18 @@ local function quest_edges(npc)
     local wide = game.npc_names()[npc.id]
     if type(wide) == "string" and wide ~= "" then
       local n = trim(wide)
-      return filter_ambiguous(n, NPC_QUEST[n])
+      return filter_ambiguous(n, table_data[n])
     end
   end
   return nil
+end
+
+local function quest_edges(npc)
+  return npc_edges(npc, NPC_QUEST)
+end
+
+local function mission_edges(npc)
+  return npc_edges(npc, NPC_MISSION)
 end
 
 -- Tentative retail sub_animation -> glyph (refine with //questmark debug in zones).
@@ -118,6 +136,10 @@ local COLOUR = {
   ["!"] = { 255, 220, 80, 255 },
   ["?"] = { 120, 190, 255, 255 },
   ["…"] = { 200, 200, 210, 255 },
+}
+
+local COLOUR_MISSION = {
+  ["!"] = { 255, 64, 64, 255 },
 }
 
 local function say(t)
@@ -196,6 +218,46 @@ local function quest_row(area, number)
   return nil
 end
 
+local function missions_journal()
+  local okm, m = pcall(game.missions)
+  if okm then
+    return m
+  end
+  return nil
+end
+
+local function mission_log(log)
+  local m = missions_journal()
+  return m and m[log]
+end
+
+local function nation_log_ok(log)
+  if log == nil or log < 0 or log > 2 then
+    return true
+  end
+  local m = missions_journal()
+  return m and m.nation == log
+end
+
+local function mission_done(log, number)
+  local L = mission_log(log)
+  if not L or type(L.completed) ~= "table" then
+    return false
+  end
+  for _, row in ipairs(L.completed) do
+    if row.number == number then
+      return true
+    end
+  end
+  return false
+end
+
+local function mission_active(log, number)
+  local L = mission_log(log)
+  local c = L and L.current
+  return c and c.number == number
+end
+
 local function edge_in_zone(e)
   if e.zones then
     local z = game.zone()
@@ -215,7 +277,7 @@ end
 local function glyph_from_quest(npc)
   local edges = quest_edges(npc)
   if not edges then
-    return nil
+    return nil, false
   end
   local best, rank = nil, 0
   for _, e in ipairs(edges) do
@@ -262,7 +324,46 @@ local function glyph_from_quest(npc)
     end
     ::continue::
   end
-  return best
+  return best, false
+end
+
+local function glyph_from_mission(npc)
+  local edges = mission_edges(npc)
+  if not edges then
+    return nil, false
+  end
+  local best, rank = nil, 0
+  for _, e in ipairs(edges) do
+    if not edge_in_zone(e) or not nation_log_ok(e.log) then
+      goto continue_m
+    end
+    if e.log == nil or e.number == nil then
+      goto continue_m
+    end
+    local glyph
+    local done = mission_done(e.log, e.number)
+    local active = mission_active(e.log, e.number)
+    if e.role == "offer" and settings.get("mission_offers") and not done and not active then
+      glyph = "!"
+    elseif e.role == "turnin" and active then
+      glyph = "?"
+    elseif e.role == "progress" and active and not done then
+      glyph = "…"
+    else
+      glyph = nil
+    end
+    if glyph then
+      local r = (glyph == "?" and 3) or (glyph == "!" and 2) or 1
+      if r > rank then
+        rank, best = r, glyph
+      end
+    end
+    ::continue_m::
+  end
+  if not best then
+    return nil, false
+  end
+  return best, best == "!"
 end
 
 local function glyph_from_server(npc)
@@ -278,13 +379,45 @@ local function glyph_from_server(npc)
   return SUB_GLYPH[sub] or "?"
 end
 
+local function glyph_rank(g)
+  if g == "?" then
+    return 3
+  end
+  if g == "!" then
+    return 2
+  end
+  if g == "…" then
+    return 1
+  end
+  return 0
+end
+
 local function resolve_glyph(npc, is_retail)
   local from_srv = glyph_from_server(npc)
-  local from_tbl = glyph_from_quest(npc)
+  local from_tbl, _ = glyph_from_quest(npc)
+  local from_miss, miss_red = glyph_from_mission(npc)
+  local order
   if is_retail then
-    return from_srv or from_tbl
+    order = { { from_srv, false }, { from_tbl, false }, { from_miss, miss_red } }
+  else
+    order = { { from_miss, miss_red }, { from_tbl, false }, { from_srv, false } }
   end
-  return from_tbl or from_srv
+  local best_g, best_red, best_r = nil, false, 0
+  for _, entry in ipairs(order) do
+    local g, red = entry[1], entry[2]
+    local r = glyph_rank(g)
+    if r > best_r then
+      best_r, best_g, best_red = r, g, red == true
+    end
+  end
+  return best_g, best_red
+end
+
+local function marker_colour(glyph, mission_red)
+  if mission_red and glyph == "!" and COLOUR_MISSION["!"] then
+    return COLOUR_MISSION["!"]
+  end
+  return COLOUR[glyph] or { 255, 255, 255, 255 }
 end
 
 local function label_text(glyph, npc)
@@ -328,12 +461,12 @@ events.on("frame", function()
       goto next_npc
     end
     if npc.name and npc.name ~= "" and not npc.hidden and not is_world_object(npc) then
-      local glyph = resolve_glyph(npc, is_retail)
+      local glyph, mission_red = resolve_glyph(npc, is_retail)
       if glyph then
         draw.text("qm:" .. tostring(npc.id), {
           at = head_at(npc),
           text = label_text(glyph, npc),
-          colour = COLOUR[glyph] or { 255, 255, 255, 255 },
+          colour = marker_colour(glyph, mission_red),
           outline = { 0, 0, 0, 240 },
           size = settings.get("size") or 3,
         })
@@ -353,16 +486,21 @@ local function debug_nearby()
   ))
   local n = 0
   local in_tbl = 0
+  local in_mis = 0
   for _, npc in ipairs(game.entities({ kinds = { "npc" }, distance = dist })) do
     n = n + 1
     if quest_edges(npc) then
       in_tbl = in_tbl + 1
     end
+    if mission_edges(npc) then
+      in_mis = in_mis + 1
+    end
     local flag = npc.sub_animation_flag
     local sub = npc.sub_animation
     local g_srv = glyph_from_server(npc)
     local g_tbl = glyph_from_quest(npc)
-    local g = resolve_glyph(npc, is_retail)
+    local g_miss = glyph_from_mission(npc)
+    local g, g_red = resolve_glyph(npc, is_retail)
     local hid = ""
     for _, e in ipairs(quest_edges(npc) or {}) do
       if e.hidden then
@@ -374,19 +512,32 @@ local function debug_nearby()
     if qedges then
       for _, e in ipairs(qedges) do
         if e.area ~= nil and e.number ~= nil then
-          edge_hint = ("%d:%d %s"):format(e.area, e.number, e.role)
+          edge_hint = ("q %d:%d %s"):format(e.area, e.number, e.role)
           break
         end
       end
     end
-    say(("%s  sub_flag=%s sub=%s  srv=%s table=%s  draw=%s  edge=%s  hidden[%s]  %.1f y"):format(
+    local medges = mission_edges(npc)
+    local m_hint = "-"
+    if medges then
+      for _, e in ipairs(medges) do
+        if e.log ~= nil and e.number ~= nil then
+          m_hint = ("m %d:%d %s"):format(e.log, e.number, e.role)
+          break
+        end
+      end
+    end
+    say(("%s  sub_flag=%s sub=%s  srv=%s q_tbl=%s m_tbl=%s  draw=%s%s  %s  %s  hidden[%s]  %.1f y"):format(
       npc.name or ("#" .. npc.id),
       flag == nil and "-" or tostring(flag),
       sub == nil and "-" or tostring(sub),
       g_srv or "-",
       g_tbl or "-",
+      g_miss or "-",
       g or "-",
+      g_red and "(red)" or "",
       edge_hint,
+      m_hint,
       hid ~= "" and hid or "-",
       npc.distance
     ))
@@ -397,8 +548,9 @@ local function debug_nearby()
   local zid = game.zone()
   local zname = (type(zid) == "number" and res.zone(zid)) or "?"
   local gstat = gen_err and ("load_err") or quest_table_count(generated)
-  say(("zone=%s (%s)  npcs=%d  in quest table=%d  generated=%s  total_keys=%d  Selele=%s"):format(
-    tostring(zid), zname, n, in_tbl, tostring(gstat), quest_table_count(NPC_QUEST), tostring(NPC_QUEST.Selele ~= nil)))
+  local mstat = mission_gen_err and ("load_err") or quest_table_count(mission_generated)
+  say(("zone=%s (%s)  npcs=%d  quest_tbl=%d  mission_tbl=%d  q_gen=%s  m_gen=%s  q_keys=%d  m_keys=%d"):format(
+    tostring(zid), zname, n, in_tbl, in_mis, tostring(gstat), tostring(mstat), quest_table_count(NPC_QUEST), quest_table_count(NPC_MISSION)))
   local going = 0
   for area = 0, 10 do
     for _, q in ipairs(quest_area(area) or {}) do
