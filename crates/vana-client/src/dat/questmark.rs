@@ -13,7 +13,16 @@ struct Edge {
     zone: Option<u16>,
 }
 
-pub fn generate(lsb: &Path, out: &Path) -> Result<()> {
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+struct MissionEdge {
+    npc: String,
+    log: u8,
+    number: u32,
+    role: &'static str,
+    zone: Option<u16>,
+}
+
+pub fn generate(lsb: &Path, out: &Path, mission_out: &Path) -> Result<()> {
     let quests_lua = lsb.join("scripts/globals/quests.lua");
     let quest_ids =
         parse_quest_ids(&std::fs::read_to_string(&quests_lua).with_context(|| quests_lua.display().to_string())?);
@@ -36,12 +45,309 @@ pub fn generate(lsb: &Path, out: &Path) -> Result<()> {
 
     write_lua(out, &edges)?;
     println!(
-        "wrote {} ({} NPCs, {} edges) from {}",
+        "wrote {} ({} NPCs, {} quest edges) from {}",
         out.display(),
         edges.iter().map(|e| &e.npc).collect::<BTreeSet<_>>().len(),
         edges.len(),
         lsb.display()
     );
+
+    let missions_lua = lsb.join("scripts/globals/missions.lua");
+    let mission_ids = parse_mission_ids(
+        &std::fs::read_to_string(&missions_lua).with_context(|| missions_lua.display().to_string())?,
+    );
+    let mut medges = BTreeSet::new();
+    let missions_dir = lsb.join("scripts/missions");
+    if missions_dir.is_dir() {
+        walk_lua(&missions_dir, &mut |_path, text| {
+            if let Some((log, number)) = parse_mission_new(text, &mission_ids) {
+                collect_mission_header_npcs(text, log, number, &mut medges);
+                collect_mission_if_npcs(text, log, number, &zone_ids, &mut medges);
+            }
+        })?;
+    }
+    let zones_dir = lsb.join("scripts/zones");
+    if zones_dir.is_dir() {
+        walk_mission_npc_scripts(&zones_dir, &mission_ids, &zone_ids, &mut medges)?;
+    }
+    write_mission_lua(mission_out, &medges)?;
+    println!(
+        "wrote {} ({} NPCs, {} mission edges)",
+        mission_out.display(),
+        medges.iter().map(|e| &e.npc).collect::<BTreeSet<_>>().len(),
+        medges.len()
+    );
+    Ok(())
+}
+
+/// LandSandBoat `xi.mission.log_id` → client mission log (miss00 order).
+fn lsb_log_to_client(lsb: u8) -> Option<u8> {
+    Some(match lsb {
+        0..=3 => lsb,
+        4 => 6,  // ToAU
+        5 => 8,  // WoTG
+        6 => 4,  // CoP
+        7 => 5,  // Assault
+        8 => 7,  // Campaign
+        9 => 12, // ACP
+        10 => 13, // AMK
+        11 => 14, // ASA
+        12 => 9, // SoA
+        13 => 10, // RoV
+        14 => 11, // TVR
+        _ => return None,
+    })
+}
+
+fn mission_lsb_log(name: &str) -> Option<u8> {
+    Some(match name {
+        "SANDORIA" => 0,
+        "BASTOK" => 1,
+        "WINDURST" => 2,
+        "ZILART" => 3,
+        "TOAU" => 4,
+        "WOTG" => 5,
+        "COP" => 6,
+        "ASSAULT" => 7,
+        "CAMPAIGN" => 8,
+        "ACP" => 9,
+        "AMK" => 10,
+        "ASA" => 11,
+        "SOA" => 12,
+        "ROV" => 13,
+        "TVR" => 14,
+        _ => return None,
+    })
+}
+
+fn mission_log_to_catalog(log: &str) -> Option<&'static str> {
+    Some(match log {
+        "SANDORIA" => "sandoria",
+        "BASTOK" => "bastok",
+        "WINDURST" => "windurst",
+        "ZILART" => "zilart",
+        "TOAU" => "toau",
+        "WOTG" => "wotg",
+        "COP" => "cop",
+        "ASSAULT" => "assault",
+        "CAMPAIGN" => "campaign",
+        "ACP" => "acp",
+        "AMK" => "amk",
+        "ASA" => "asa",
+        "SOA" => "soa",
+        "ROV" => "rov",
+        "TVR" => "tvr",
+        _ => return None,
+    })
+}
+
+fn parse_mission_ids(text: &str) -> HashMap<(String, String), u32> {
+    let mut catalog = String::new();
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        if let Some(log) = token_after(line, "xi.mission.area[xi.mission.log_id.") {
+            if let Some(c) = mission_log_to_catalog(log) {
+                catalog = c.to_string();
+            }
+        }
+        if let Some(i) = line.find("xi.mission.id.") {
+            let rest = &line[i + "xi.mission.id.".len()..];
+            if let Some(end) = rest.find(']') {
+                let c = rest[..end].trim_matches(['\'', '"', '[']).to_string();
+                if c != "nation" && !c.is_empty() {
+                    catalog = c;
+                }
+            }
+        }
+        let Some((name, num)) = parse_name_eq_num(line) else { continue };
+        if catalog.is_empty() || name == "NONE" {
+            continue;
+        }
+        if name.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()) {
+            out.insert((catalog.clone(), name), num);
+        }
+    }
+    out
+}
+
+fn resolve_mission(hay: &str, ids: &HashMap<(String, String), u32>) -> Option<(u8, u32)> {
+    let lsb_name = token_after(hay, "xi.mission.log_id.")?;
+    let lsb = mission_lsb_log(lsb_name)?;
+    let client_log = lsb_log_to_client(lsb)?;
+    let catalog = token_after(hay, "xi.mission.id.")?;
+    let const_name = token_after(hay, &format!("xi.mission.id.{catalog}."))?;
+    let number = *ids.get(&(catalog.to_string(), const_name.to_string()))?;
+    Some((client_log, number))
+}
+
+fn parse_mission_new(text: &str, ids: &HashMap<(String, String), u32>) -> Option<(u8, u32)> {
+    let i = text.find("Mission:new(")?;
+    resolve_mission(&text[i..], ids)
+}
+
+fn zone_at_pos_comment(line: &str) -> Option<u16> {
+    let pos = line.find("!pos")?;
+    let nums: Vec<u16> = line[pos..]
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    nums.last().copied()
+}
+
+fn collect_mission_header_npcs(text: &str, log: u8, number: u32, edges: &mut BTreeSet<MissionEdge>) {
+    for line in text.lines().take(32) {
+        let line = line.trim();
+        if !line.starts_with("-- ") {
+            continue;
+        }
+        let body = line.strip_prefix("-- ").unwrap_or(line).trim();
+        let Some((name, rest)) = body.split_once(':') else { continue };
+        if !rest.contains("!pos") {
+            continue;
+        }
+        let npc = name.trim().replace("_", " ");
+        if npc.starts_with('!') || npc.is_empty() || npc.starts_with('_') {
+            continue;
+        }
+        let zone = zone_at_pos_comment(rest);
+        push_mission_edge(edges, npc, log, number, "offer", zone);
+    }
+}
+
+fn mission_section_role(text: &str, pos: usize) -> Option<&'static str> {
+    let start = pos.saturating_sub(1600);
+    let window = &text[start..pos];
+    if window.contains("completeMission") || window.contains("mission:complete") {
+        return Some("turnin");
+    }
+    if window.contains("mission.id.nation.NONE") || window.contains("not player:hasCompletedMission") {
+        return Some("offer");
+    }
+    if window.contains("getCurrentMission") {
+        return Some("progress");
+    }
+    None
+}
+
+fn collect_mission_if_npcs(
+    text: &str,
+    log: u8,
+    number: u32,
+    zone_ids: &HashMap<String, u16>,
+    edges: &mut BTreeSet<MissionEdge>,
+) {
+    let mut byte = 0usize;
+    let mut cur_zone = None;
+    for line in text.lines() {
+        if let Some(z) = zone_from_bracket(line, zone_ids) {
+            cur_zone = Some(z);
+        }
+        if let Some(npc) = lua_npc_key_bytes(line) {
+            if line.contains("mission:progress") {
+                if let Some(role) = mission_section_role(text, byte) {
+                    push_mission_edge(edges, npc.clone(), log, number, role, cur_zone);
+                }
+            }
+        }
+        byte += line.len() + 1;
+    }
+}
+
+fn push_mission_edge(edges: &mut BTreeSet<MissionEdge>, npc: String, log: u8, number: u32, role: &'static str, zone: Option<u16>) {
+    if ambiguous_npc(&npc) && zone.is_none() {
+        return;
+    }
+    edges.insert(MissionEdge { npc, log, number, role, zone });
+}
+
+fn collect_mission_legacy_npc(
+    path: &Path,
+    text: &str,
+    ids: &HashMap<(String, String), u32>,
+    zone: Option<u16>,
+    edges: &mut BTreeSet<MissionEdge>,
+) {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let Some(npc) = npc_lua_name(stem) else { return };
+    let mut offers = BTreeSet::new();
+    let mut completes = BTreeSet::new();
+    for line in text.lines() {
+        if line.contains("addMission(") {
+            if let Some((log, num)) = resolve_mission(line, ids) {
+                offers.insert((log, num));
+            }
+        }
+        if line.contains("completeMission(") {
+            if let Some((log, num)) = resolve_mission(line, ids) {
+                completes.insert((log, num));
+            }
+        }
+    }
+    for (log, number) in offers {
+        push_mission_edge(edges, npc.clone(), log, number, "offer", zone);
+    }
+    for (log, number) in completes {
+        push_mission_edge(edges, npc.clone(), log, number, "turnin", zone);
+    }
+}
+
+fn walk_mission_npc_scripts(
+    zones: &Path,
+    ids: &HashMap<(String, String), u32>,
+    zone_ids: &HashMap<String, u16>,
+    edges: &mut BTreeSet<MissionEdge>,
+) -> Result<()> {
+    for zone in std::fs::read_dir(zones).with_context(|| zones.display().to_string())? {
+        let zone = zone?;
+        let key = zone.file_name().to_string_lossy().into_owned();
+        let zid = zone_ids.get(&zone_key_from_folder(&key)).copied();
+        let npcs = zone.path().join("npcs");
+        if !npcs.is_dir() {
+            continue;
+        }
+        for e in std::fs::read_dir(&npcs)? {
+            let e = e?;
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "lua") {
+                let text = std::fs::read_to_string(&p)?;
+                collect_mission_legacy_npc(&p, &text, ids, zid, edges);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_mission_lua(out: &Path, edges: &BTreeSet<MissionEdge>) -> Result<()> {
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut by_npc: BTreeMap<String, Vec<MissionEdge>> = BTreeMap::new();
+    for e in edges {
+        by_npc.entry(e.npc.clone()).or_default().push(e.clone());
+    }
+    let mut w = String::from(
+        "-- Generated by `vana-client questmark-gen` from LandSandBoat. Do not edit.\n\
+         -- Regenerate after LSB work; load with require(\"npc_mission.generated\").\n\n\
+         return {\n",
+    );
+    for (npc, mut list) in by_npc {
+        list.sort_by(|a, b| (a.log, a.number, a.role).cmp(&(b.log, b.number, b.role)));
+        let esc = npc.replace('\\', "\\\\").replace('"', "\\\"");
+        w.push_str(&format!("  [\"{esc}\"] = {{\n"));
+        for e in list {
+            if let Some(z) = e.zone {
+                w.push_str(&format!(
+                    "    {{ log = {}, number = {}, role = {:?}, zone = {z} }},\n",
+                    e.log, e.number, e.role
+                ));
+            } else {
+                w.push_str(&format!("    {{ log = {}, number = {}, role = {:?} }},\n", e.log, e.number, e.role));
+            }
+        }
+        w.push_str("  },\n");
+    }
+    w.push_str("}\n");
+    std::fs::write(out, w).with_context(|| format!("writing {}", out.display()))?;
     Ok(())
 }
 
