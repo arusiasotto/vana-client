@@ -1,6 +1,6 @@
 -- Quest + mission markers: overlay, journal tables (quests + missions), //questmark debug.
 
-local function merge_quest_tables(generated, manual)
+local function merge_npc_tables(generated, manual)
   local out = {}
   if type(generated) == "table" then
     for k, v in pairs(generated) do
@@ -23,7 +23,7 @@ if ok and type(gen) == "table" then
 elseif not ok then
   gen_err = gen
 end
-local NPC_QUEST = merge_quest_tables(generated, require("npc_quest"))
+local NPC_QUEST = merge_npc_tables(generated, require("npc_quest"))
 
 local mission_generated = {}
 local mission_gen_err = nil
@@ -33,7 +33,7 @@ if mok and type(mgen) == "table" then
 elseif not mok then
   mission_gen_err = mgen
 end
-local NPC_MISSION = merge_quest_tables(mission_generated, require("npc_mission"))
+local NPC_MISSION = merge_npc_tables(mission_generated, require("npc_mission"))
 
 local function quest_table_count(t)
   local n = 0
@@ -47,7 +47,6 @@ local function trim(s)
   return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
--- Not quest givers: Voidwatch / scenery NPCs (LSB animationsub, never journal targets).
 local WORLD_OBJECT = {
   ["Planar Rift"] = true,
   ["Synergy Furnace"] = true,
@@ -57,7 +56,6 @@ local WORLD_OBJECT = {
   ["Treasure Coffer"] = true,
 }
 
--- Many zones reuse the same display name (e.g. every residential Moogle).
 local AMBIGUOUS_NPC = {
   ["Moogle"] = true,
   ["Nomad Moogle"] = true,
@@ -87,10 +85,7 @@ end
 
 local function is_world_object(npc)
   local name = trim(npc.name or "")
-  if name == "" or not WORLD_OBJECT[name] then
-    return false
-  end
-  return true
+  return name ~= "" and WORLD_OBJECT[name] == true
 end
 
 local function npc_edges(npc, table_data)
@@ -120,7 +115,6 @@ local function mission_edges(npc)
   return npc_edges(npc, NPC_MISSION)
 end
 
--- Tentative retail sub_animation -> glyph (refine with //questmark debug in zones).
 local SUB_GLYPH = {
   [0] = nil,
   [1] = "!",
@@ -218,16 +212,8 @@ local function quest_row(area, number)
   return nil
 end
 
-local function missions_journal()
-  local okm, m = pcall(game.missions)
-  if okm then
-    return m
-  end
-  return nil
-end
-
 local function mission_log(log)
-  local m = missions_journal()
+  local m = game.missions()
   return m and m[log]
 end
 
@@ -235,8 +221,7 @@ local function nation_log_ok(log)
   if log == nil or log < 0 or log > 2 then
     return true
   end
-  local m = missions_journal()
-  return m and m.nation == log
+  return game.missions().nation == log
 end
 
 local function mission_done(log, number)
@@ -277,7 +262,7 @@ end
 local function glyph_from_quest(npc)
   local edges = quest_edges(npc)
   if not edges then
-    return nil, false
+    return nil
   end
   local best, rank = nil, 0
   for _, e in ipairs(edges) do
@@ -324,7 +309,7 @@ local function glyph_from_quest(npc)
     end
     ::continue::
   end
-  return best, false
+  return best
 end
 
 local function glyph_from_mission(npc)
@@ -367,8 +352,6 @@ local function glyph_from_mission(npc)
 end
 
 local function glyph_from_server(npc)
-  -- Retail sets u32 @0x28 bit 26 when the sub is a quest/status icon. LSB reuses subs 1..7 for
-  -- scenery (planar rifts, synergy furnaces, etc.) without that flag — ignore those.
   if not npc.sub_animation_flag then
     return nil
   end
@@ -394,7 +377,7 @@ end
 
 local function resolve_glyph(npc, is_retail)
   local from_srv = glyph_from_server(npc)
-  local from_tbl, _ = glyph_from_quest(npc)
+  local from_tbl = glyph_from_quest(npc)
   local from_miss, miss_red = glyph_from_mission(npc)
   local order
   if is_retail then
@@ -414,7 +397,7 @@ local function resolve_glyph(npc, is_retail)
 end
 
 local function marker_colour(glyph, mission_red)
-  if mission_red and glyph == "!" and COLOUR_MISSION["!"] then
+  if mission_red and glyph == "!" then
     return COLOUR_MISSION["!"]
   end
   return COLOUR[glyph] or { 255, 255, 255, 255 }

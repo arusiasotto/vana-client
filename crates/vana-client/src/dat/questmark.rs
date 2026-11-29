@@ -1,4 +1,4 @@
-//! `vana-client questmark-gen`: Quest Indicator mod NPC↔quest edges from a LandSandBoat checkout.
+//! `vana-client questmark-gen`: quest and mission NPC edges for the Quest Indicator mod (LandSandBoat checkout).
 
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -53,9 +53,8 @@ pub fn generate(lsb: &Path, out: &Path, mission_out: &Path) -> Result<()> {
     );
 
     let missions_lua = lsb.join("scripts/globals/missions.lua");
-    let mission_ids = parse_mission_ids(
-        &std::fs::read_to_string(&missions_lua).with_context(|| missions_lua.display().to_string())?,
-    );
+    let mission_ids =
+        parse_mission_ids(&std::fs::read_to_string(&missions_lua).with_context(|| missions_lua.display().to_string())?);
     let mut medges = BTreeSet::new();
     let missions_dir = lsb.join("scripts/missions");
     if missions_dir.is_dir() {
@@ -66,7 +65,6 @@ pub fn generate(lsb: &Path, out: &Path, mission_out: &Path) -> Result<()> {
             }
         })?;
     }
-    let zones_dir = lsb.join("scripts/zones");
     if zones_dir.is_dir() {
         walk_mission_npc_scripts(&zones_dir, &mission_ids, &zone_ids, &mut medges)?;
     }
@@ -84,15 +82,15 @@ pub fn generate(lsb: &Path, out: &Path, mission_out: &Path) -> Result<()> {
 fn lsb_log_to_client(lsb: u8) -> Option<u8> {
     Some(match lsb {
         0..=3 => lsb,
-        4 => 6,  // ToAU
-        5 => 8,  // WoTG
-        6 => 4,  // CoP
-        7 => 5,  // Assault
-        8 => 7,  // Campaign
-        9 => 12, // ACP
+        4 => 6,   // ToAU
+        5 => 8,   // WoTG
+        6 => 4,   // CoP
+        7 => 5,   // Assault
+        8 => 7,   // Campaign
+        9 => 12,  // ACP
         10 => 13, // AMK
         11 => 14, // ASA
-        12 => 9, // SoA
+        12 => 9,  // SoA
         13 => 10, // RoV
         14 => 11, // TVR
         _ => return None,
@@ -187,10 +185,7 @@ fn parse_mission_new(text: &str, ids: &HashMap<(String, String), u32>) -> Option
 
 fn zone_at_pos_comment(line: &str) -> Option<u16> {
     let pos = line.find("!pos")?;
-    let nums: Vec<u16> = line[pos..]
-        .split_whitespace()
-        .filter_map(|t| t.parse().ok())
-        .collect();
+    let nums: Vec<u16> = line[pos..].split_whitespace().filter_map(|t| t.parse().ok()).collect();
     nums.last().copied()
 }
 
@@ -253,7 +248,14 @@ fn collect_mission_if_npcs(
     }
 }
 
-fn push_mission_edge(edges: &mut BTreeSet<MissionEdge>, npc: String, log: u8, number: u32, role: &'static str, zone: Option<u16>) {
+fn push_mission_edge(
+    edges: &mut BTreeSet<MissionEdge>,
+    npc: String,
+    log: u8,
+    number: u32,
+    role: &'static str,
+    zone: Option<u16>,
+) {
     if ambiguous_npc(&npc) && zone.is_none() {
         return;
     }
@@ -513,12 +515,9 @@ fn parse_quest_ref(hay: &str) -> Option<(String, String)> {
 }
 
 fn resolve_quest(hay: &str, ids: &HashMap<(String, String), u32>) -> Option<(u8, u32)> {
-    let log = token_after(hay, "xi.questLog.")?;
-    let area = quest_log_area(log)?;
+    let area = quest_log_area(token_after(hay, "xi.questLog.")?)?;
     let (log2, qname) = parse_quest_ref(hay)?;
-    let number = *ids.get(&(log2, qname))?;
-    let _ = log;
-    Some((area, number))
+    Some((area, *ids.get(&(log2, qname))?))
 }
 
 fn parse_quest_new(text: &str, ids: &HashMap<(String, String), u32>) -> Option<(u8, u32)> {
@@ -681,8 +680,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windurst_m1_1_lsb_log_maps_to_client() {
+        let client = lsb_log_to_client(mission_lsb_log("WINDURST").unwrap()).unwrap();
+        assert_eq!(client, 2);
+        let cop = lsb_log_to_client(mission_lsb_log("COP").unwrap()).unwrap();
+        assert_eq!(cop, 4);
+    }
+
+    #[test]
     fn illu_legacy() {
-        let ids = parse_quest_ids("[xi.quest.area[xi.questLog.WINDURST]] =\n    { CREEPY_CRAWLIES = 39, }\n");
+        let mut ids = HashMap::new();
+        ids.insert((String::from("WINDURST"), String::from("CREEPY_CRAWLIES")), 39);
         let text = "player:addQuest(xi.questLog.WINDURST, xi.quest.id.windurst.CREEPY_CRAWLIES)\n\
                     player:completeQuest(xi.questLog.WINDURST, xi.quest.id.windurst.CREEPY_CRAWLIES)";
         let mut edges = BTreeSet::new();

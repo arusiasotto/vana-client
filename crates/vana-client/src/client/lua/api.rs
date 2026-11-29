@@ -1089,8 +1089,7 @@ pub(super) fn install(
             Ok(out)
         })?,
     )?;
-    // Each mission log as the Missions window (miss00): nation, then logs 0..14 with visible, current or
-    // current_message, and completed entries (same rules as journal::mission_rows).
+    // Mission logs as miss00 (journal::mission_rows): nation, logs 0..14, visible, current or current_message, completed.
     game.set(
         "missions",
         lua.create_function(|lua, ()| {

@@ -728,9 +728,9 @@ enum Cmd {
         #[arg(long, default_value = "crates/vana-client/assets/mods/skillchain/data/skillchains.txt")]
         out: PathBuf,
     },
-    /// Regenerate the Quest Indicator mod's npc_quest.generated.lua (and npc_mission.generated.lua) from LSB.
+    /// Regenerate the Quest Indicator mod's generated NPC quest and mission tables from LSB.
     QuestmarkGen {
-        /// LandSandBoat checkout (scripts/quests, scripts/zones/*/npcs, scripts/globals/quests.lua).
+        /// LandSandBoat checkout (`scripts/quests`, `scripts/missions`, `scripts/zones/*/npcs`, globals).
         #[arg(long)]
         lsb: PathBuf,
         #[arg(long, default_value = "crates/vana-client/assets/mods/quest-indicator/npc_quest/generated.lua")]

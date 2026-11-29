@@ -1,4 +1,4 @@
-name = "Quest Indicator (test)"
+name = "Quest Indicator"
 version = "0.2.0"
 description = "Quest and mission markers above NPCs: journal tables, server subs, red ! for mission offers, //questmark debug."
 permissions = []
