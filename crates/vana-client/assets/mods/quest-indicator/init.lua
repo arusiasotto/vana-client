@@ -259,57 +259,96 @@ local function edge_in_zone(e)
   return game.zone() == e.zone
 end
 
+local function glyph_rank(g)
+  if g == "?" then
+    return 3
+  end
+  if g == "!" then
+    return 2
+  end
+  if g == "…" then
+    return 1
+  end
+  return 0
+end
+
+local function glyph_best(edges, glyph_for_edge)
+  local best, rank = nil, 0
+  for _, e in ipairs(edges) do
+    local glyph = glyph_for_edge(e)
+    if glyph then
+      local r = glyph_rank(glyph)
+      if r > rank then
+        rank, best = r, glyph
+      end
+    end
+  end
+  return best
+end
+
+local function quest_glyph_for_edge(e)
+  if not edge_in_zone(e) then
+    return nil
+  end
+  if e.glyph then
+    return e.glyph
+  end
+  if e.area ~= nil and e.number ~= nil then
+    local row = quest_row(e.area, e.number)
+    if not row then
+      return (e.role == "offer" and settings.get("offers")) and "!" or nil
+    end
+    if e.role == "offer" and settings.get("offers") and not row.current and not row.completed then
+      return "!"
+    end
+    if e.role == "turnin" and row.current then
+      return "?"
+    end
+    if e.role == "progress" and row.current and not row.completed then
+      return "…"
+    end
+    return nil
+  end
+  if e.role == "offer" then
+    if e.hidden then
+      local st = progress_get(e.hidden)
+      if st == "done" then
+        return nil
+      end
+      if st then
+        return "…"
+      end
+      return "!"
+    end
+    return "!"
+  end
+  return nil
+end
+
+local function mission_glyph_for_edge(e)
+  if not edge_in_zone(e) or not nation_log_ok(e.log) or e.log == nil or e.number == nil then
+    return nil
+  end
+  local done = mission_done(e.log, e.number)
+  local active = mission_active(e.log, e.number)
+  if e.role == "offer" and settings.get("mission_offers") and not done and not active then
+    return "!"
+  end
+  if e.role == "turnin" and active then
+    return "?"
+  end
+  if e.role == "progress" and active and not done then
+    return "…"
+  end
+  return nil
+end
+
 local function glyph_from_quest(npc)
   local edges = quest_edges(npc)
   if not edges then
     return nil
   end
-  local best, rank = nil, 0
-  for _, e in ipairs(edges) do
-    if not edge_in_zone(e) then
-      goto continue
-    end
-    local glyph
-    if e.glyph then
-      glyph = e.glyph
-    elseif e.area ~= nil and e.number ~= nil then
-      local row = quest_row(e.area, e.number)
-      if not row then
-        glyph = (e.role == "offer" and settings.get("offers")) and "!" or nil
-      elseif e.role == "offer" and settings.get("offers") and not row.current and not row.completed then
-        glyph = "!"
-      elseif e.role == "turnin" and row.current then
-        glyph = "?"
-      elseif e.role == "progress" and row.current and not row.completed then
-        glyph = "…"
-      else
-        glyph = nil
-      end
-    elseif e.role == "offer" then
-      if e.hidden then
-        local st = progress_get(e.hidden)
-        if st == "done" then
-          glyph = nil
-        elseif st then
-          glyph = "…"
-        else
-          glyph = "!"
-        end
-      else
-        glyph = "!"
-      end
-    else
-      glyph = nil
-    end
-    if glyph then
-      local r = (glyph == "?" and 3) or (glyph == "!" and 2) or 1
-      if r > rank then
-        rank, best = r, glyph
-      end
-    end
-    ::continue::
-  end
-  return best
+  return glyph_best(edges, quest_glyph_for_edge)
 end
 
 local function glyph_from_mission(npc)
@@ -317,34 +356,7 @@ local function glyph_from_mission(npc)
   if not edges then
     return nil, false
   end
-  local best, rank = nil, 0
-  for _, e in ipairs(edges) do
-    if not edge_in_zone(e) or not nation_log_ok(e.log) then
-      goto continue_m
-    end
-    if e.log == nil or e.number == nil then
-      goto continue_m
-    end
-    local glyph
-    local done = mission_done(e.log, e.number)
-    local active = mission_active(e.log, e.number)
-    if e.role == "offer" and settings.get("mission_offers") and not done and not active then
-      glyph = "!"
-    elseif e.role == "turnin" and active then
-      glyph = "?"
-    elseif e.role == "progress" and active and not done then
-      glyph = "…"
-    else
-      glyph = nil
-    end
-    if glyph then
-      local r = (glyph == "?" and 3) or (glyph == "!" and 2) or 1
-      if r > rank then
-        rank, best = r, glyph
-      end
-    end
-    ::continue_m::
-  end
+  local best = glyph_best(edges, mission_glyph_for_edge)
   if not best then
     return nil, false
   end
@@ -360,19 +372,6 @@ local function glyph_from_server(npc)
     return nil
   end
   return SUB_GLYPH[sub] or "?"
-end
-
-local function glyph_rank(g)
-  if g == "?" then
-    return 3
-  end
-  if g == "!" then
-    return 2
-  end
-  if g == "…" then
-    return 1
-  end
-  return 0
 end
 
 local function resolve_glyph(npc, is_retail)

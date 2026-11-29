@@ -224,12 +224,10 @@ fn mission_section_role(text: &str, pos: usize) -> Option<&'static str> {
     None
 }
 
-fn collect_mission_if_npcs(
+fn walk_lua_npc_keys(
     text: &str,
-    log: u8,
-    number: u32,
     zone_ids: &HashMap<String, u16>,
-    edges: &mut BTreeSet<MissionEdge>,
+    mut on_npc: impl FnMut(&str, &str, usize, Option<u16>),
 ) {
     let mut byte = 0usize;
     let mut cur_zone = None;
@@ -238,14 +236,30 @@ fn collect_mission_if_npcs(
             cur_zone = Some(z);
         }
         if let Some(npc) = lua_npc_key_bytes(line) {
-            if line.contains("mission:progress") {
-                if let Some(role) = mission_section_role(text, byte) {
-                    push_mission_edge(edges, npc.clone(), log, number, role, cur_zone);
-                }
-            }
+            on_npc(&npc, line, byte, cur_zone);
         }
         byte += line.len() + 1;
     }
+}
+
+fn collect_mission_if_npcs(
+    text: &str,
+    log: u8,
+    number: u32,
+    zone_ids: &HashMap<String, u16>,
+    edges: &mut BTreeSet<MissionEdge>,
+) {
+    walk_lua_npc_keys(text, zone_ids, |npc, line, byte, cur_zone| {
+        if line.contains("mission:progress") {
+            if let Some(role) = mission_section_role(text, byte) {
+                push_mission_edge(edges, npc.to_string(), log, number, role, cur_zone);
+            }
+        }
+    });
+}
+
+fn ambiguous_without_zone(npc: &str, zone: Option<u16>) -> bool {
+    ambiguous_npc(npc) && zone.is_none()
 }
 
 fn push_mission_edge(
@@ -256,10 +270,33 @@ fn push_mission_edge(
     role: &'static str,
     zone: Option<u16>,
 ) {
-    if ambiguous_npc(&npc) && zone.is_none() {
+    if ambiguous_without_zone(&npc, zone) {
         return;
     }
     edges.insert(MissionEdge { npc, log, number, role, zone });
+}
+
+fn legacy_add_complete_pairs(
+    text: &str,
+    add_pat: &str,
+    complete_pat: &str,
+    resolve: impl Fn(&str) -> Option<(u8, u32)>,
+) -> (BTreeSet<(u8, u32)>, BTreeSet<(u8, u32)>) {
+    let mut offers = BTreeSet::new();
+    let mut completes = BTreeSet::new();
+    for line in text.lines() {
+        if line.contains(add_pat) {
+            if let Some(pair) = resolve(line) {
+                offers.insert(pair);
+            }
+        }
+        if line.contains(complete_pat) {
+            if let Some(pair) = resolve(line) {
+                completes.insert(pair);
+            }
+        }
+    }
+    (offers, completes)
 }
 
 fn collect_mission_legacy_npc(
@@ -271,20 +308,8 @@ fn collect_mission_legacy_npc(
 ) {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let Some(npc) = npc_lua_name(stem) else { return };
-    let mut offers = BTreeSet::new();
-    let mut completes = BTreeSet::new();
-    for line in text.lines() {
-        if line.contains("addMission(") {
-            if let Some((log, num)) = resolve_mission(line, ids) {
-                offers.insert((log, num));
-            }
-        }
-        if line.contains("completeMission(") {
-            if let Some((log, num)) = resolve_mission(line, ids) {
-                completes.insert((log, num));
-            }
-        }
-    }
+    let (offers, completes) =
+        legacy_add_complete_pairs(text, "addMission(", "completeMission(", |line| resolve_mission(line, ids));
     for (log, number) in offers {
         push_mission_edge(edges, npc.clone(), log, number, "offer", zone);
     }
@@ -293,11 +318,10 @@ fn collect_mission_legacy_npc(
     }
 }
 
-fn walk_mission_npc_scripts(
+fn walk_zone_npcs(
     zones: &Path,
-    ids: &HashMap<(String, String), u32>,
     zone_ids: &HashMap<String, u16>,
-    edges: &mut BTreeSet<MissionEdge>,
+    mut on_script: impl FnMut(&Path, &str, Option<u16>),
 ) -> Result<()> {
     for zone in std::fs::read_dir(zones).with_context(|| zones.display().to_string())? {
         let zone = zone?;
@@ -312,38 +336,45 @@ fn walk_mission_npc_scripts(
             let p = e.path();
             if p.extension().is_some_and(|x| x == "lua") {
                 let text = std::fs::read_to_string(&p)?;
-                collect_mission_legacy_npc(&p, &text, ids, zid, edges);
+                on_script(&p, &text, zid);
             }
         }
     }
     Ok(())
 }
 
-fn write_mission_lua(out: &Path, edges: &BTreeSet<MissionEdge>) -> Result<()> {
+fn walk_mission_npc_scripts(
+    zones: &Path,
+    ids: &HashMap<(String, String), u32>,
+    zone_ids: &HashMap<String, u16>,
+    edges: &mut BTreeSet<MissionEdge>,
+) -> Result<()> {
+    walk_zone_npcs(zones, zone_ids, |p, text, zid| collect_mission_legacy_npc(p, text, ids, zid, edges))
+}
+
+fn write_generated_lua(
+    out: &Path,
+    header: &str,
+    index_key: &str,
+    rows: impl IntoIterator<Item = (String, u8, u32, &'static str, Option<u16>)>,
+) -> Result<()> {
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut by_npc: BTreeMap<String, Vec<MissionEdge>> = BTreeMap::new();
-    for e in edges {
-        by_npc.entry(e.npc.clone()).or_default().push(e.clone());
+    let mut by_npc: BTreeMap<String, Vec<(u8, u32, &'static str, Option<u16>)>> = BTreeMap::new();
+    for (npc, idx, num, role, zone) in rows {
+        by_npc.entry(npc).or_default().push((idx, num, role, zone));
     }
-    let mut w = String::from(
-        "-- Generated by `vana-client questmark-gen` from LandSandBoat. Do not edit.\n\
-         -- Regenerate after LSB work; load with require(\"npc_mission.generated\").\n\n\
-         return {\n",
-    );
+    let mut w = format!("{header}\n\nreturn {{\n");
     for (npc, mut list) in by_npc {
-        list.sort_by(|a, b| (a.log, a.number, a.role).cmp(&(b.log, b.number, b.role)));
+        list.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
         let esc = npc.replace('\\', "\\\\").replace('"', "\\\"");
         w.push_str(&format!("  [\"{esc}\"] = {{\n"));
-        for e in list {
-            if let Some(z) = e.zone {
-                w.push_str(&format!(
-                    "    {{ log = {}, number = {}, role = {:?}, zone = {z} }},\n",
-                    e.log, e.number, e.role
-                ));
+        for (idx, num, role, zone) in list {
+            if let Some(z) = zone {
+                w.push_str(&format!("    {{ {index_key} = {idx}, number = {num}, role = {role:?}, zone = {z} }},\n"));
             } else {
-                w.push_str(&format!("    {{ log = {}, number = {}, role = {:?} }},\n", e.log, e.number, e.role));
+                w.push_str(&format!("    {{ {index_key} = {idx}, number = {num}, role = {role:?} }},\n"));
             }
         }
         w.push_str("  },\n");
@@ -351,6 +382,15 @@ fn write_mission_lua(out: &Path, edges: &BTreeSet<MissionEdge>) -> Result<()> {
     w.push_str("}\n");
     std::fs::write(out, w).with_context(|| format!("writing {}", out.display()))?;
     Ok(())
+}
+
+fn write_mission_lua(out: &Path, edges: &BTreeSet<MissionEdge>) -> Result<()> {
+    let header = "-- Generated by `vana-client questmark-gen` from LandSandBoat. Do not edit.\n\
+        -- Regenerate after LSB work; load with require(\"npc_mission.generated\").";
+    let rows = edges
+        .iter()
+        .map(|e| (e.npc.clone(), e.log, e.number, e.role, e.zone));
+    write_generated_lua(out, header, "log", rows)
 }
 
 fn quest_log_area(log: &str) -> Option<u8> {
@@ -545,29 +585,21 @@ fn npc_block_has_trade(text: &str, start: usize) -> bool {
 }
 
 fn push_edge(edges: &mut BTreeSet<Edge>, npc: String, area: u8, number: u32, role: &'static str, zone: Option<u16>) {
-    if ambiguous_npc(&npc) && zone.is_none() {
+    if ambiguous_without_zone(&npc, zone) {
         return;
     }
     edges.insert(Edge { npc, area, number, role, zone });
 }
 
 fn collect_if_npcs(text: &str, area: u8, number: u32, zone_ids: &HashMap<String, u16>, edges: &mut BTreeSet<Edge>) {
-    let mut byte = 0usize;
-    let mut cur_zone = None;
-    for line in text.lines() {
-        if let Some(z) = zone_from_bracket(line, zone_ids) {
-            cur_zone = Some(z);
-        }
-        if let Some(npc) = lua_npc_key_bytes(line) {
-            if let Some(role) = section_status_before(text, byte) {
-                push_edge(edges, npc.clone(), area, number, role, cur_zone);
-                if role == "progress" && npc_block_has_trade(text, byte) {
-                    push_edge(edges, npc, area, number, "turnin", cur_zone);
-                }
+    walk_lua_npc_keys(text, zone_ids, |npc, _line, byte, cur_zone| {
+        if let Some(role) = section_status_before(text, byte) {
+            push_edge(edges, npc.to_string(), area, number, role, cur_zone);
+            if role == "progress" && npc_block_has_trade(text, byte) {
+                push_edge(edges, npc.to_string(), area, number, "turnin", cur_zone);
             }
         }
-        byte += line.len() + 1;
-    }
+    });
 }
 
 fn collect_legacy_npc(
@@ -579,20 +611,8 @@ fn collect_legacy_npc(
 ) {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let Some(npc) = npc_lua_name(stem) else { return };
-    let mut offers = BTreeSet::new();
-    let mut completes = BTreeSet::new();
-    for line in text.lines() {
-        if line.contains("addQuest(") {
-            if let Some((area, num)) = resolve_quest(line, ids) {
-                offers.insert((area, num));
-            }
-        }
-        if line.contains("completeQuest(") {
-            if let Some((area, num)) = resolve_quest(line, ids) {
-                completes.insert((area, num));
-            }
-        }
-    }
+    let (offers, completes) =
+        legacy_add_complete_pairs(text, "addQuest(", "completeQuest(", |line| resolve_quest(line, ids));
     for (area, number) in offers {
         push_edge(edges, npc.clone(), area, number, "offer", zone);
     }
@@ -621,58 +641,16 @@ fn walk_npc_scripts(
     zone_ids: &HashMap<String, u16>,
     edges: &mut BTreeSet<Edge>,
 ) -> Result<()> {
-    for zone in std::fs::read_dir(zones).with_context(|| zones.display().to_string())? {
-        let zone = zone?;
-        let key = zone.file_name().to_string_lossy().into_owned();
-        let zid = zone_ids.get(&zone_key_from_folder(&key)).copied();
-        let npcs = zone.path().join("npcs");
-        if !npcs.is_dir() {
-            continue;
-        }
-        for e in std::fs::read_dir(&npcs)? {
-            let e = e?;
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "lua") {
-                let text = std::fs::read_to_string(&p)?;
-                collect_legacy_npc(&p, &text, ids, zid, edges);
-            }
-        }
-    }
-    Ok(())
+    walk_zone_npcs(zones, zone_ids, |p, text, zid| collect_legacy_npc(p, text, ids, zid, edges))
 }
 
 fn write_lua(out: &Path, edges: &BTreeSet<Edge>) -> Result<()> {
-    if let Some(parent) = out.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut by_npc: BTreeMap<String, Vec<Edge>> = BTreeMap::new();
-    for e in edges {
-        by_npc.entry(e.npc.clone()).or_default().push(e.clone());
-    }
-    let mut w = String::from(
-        "-- Generated by `vana-client questmark-gen` from LandSandBoat. Do not edit.\n\
-         -- Regenerate after LSB quest work; load with require(\"npc_quest.generated\").\n\n\
-         return {\n",
-    );
-    for (npc, mut list) in by_npc {
-        list.sort_by(|a, b| (a.area, a.number, a.role).cmp(&(b.area, b.number, b.role)));
-        let esc = npc.replace('\\', "\\\\").replace('"', "\\\"");
-        w.push_str(&format!("  [\"{esc}\"] = {{\n"));
-        for e in list {
-            if let Some(z) = e.zone {
-                w.push_str(&format!(
-                    "    {{ area = {}, number = {}, role = {:?}, zone = {z} }},\n",
-                    e.area, e.number, e.role
-                ));
-            } else {
-                w.push_str(&format!("    {{ area = {}, number = {}, role = {:?} }},\n", e.area, e.number, e.role));
-            }
-        }
-        w.push_str("  },\n");
-    }
-    w.push_str("}\n");
-    std::fs::write(out, w).with_context(|| format!("writing {}", out.display()))?;
-    Ok(())
+    let header = "-- Generated by `vana-client questmark-gen` from LandSandBoat. Do not edit.\n\
+        -- Regenerate after LSB quest work; load with require(\"npc_quest.generated\").";
+    let rows = edges
+        .iter()
+        .map(|e| (e.npc.clone(), e.area, e.number, e.role, e.zone));
+    write_generated_lua(out, header, "area", rows)
 }
 
 #[cfg(test)]
