@@ -458,7 +458,7 @@ Each conversion removes the Rust it replaces, keeps the extra's look in both UIs
   opens a window with two tabs: Spells (a job's spells not yet learned, by level, dim above the job's level) and Quests
   (an area's quests, done, under way or not started); `//left spells [job]` and `//left quests` print summaries. New
   `game.quests` (the Quests window's data and names). Seen live: BLM's unlearned spells, Windurst's quests, the
-  summaries. Not done: titles, missions, key items, quest markers over NPCs.
+  summaries. `game.missions()` matches the Missions window; not done: titles, key items, quest markers over NPCs.
 - **Monster Notes** (assets/mods/monster-notes; InfoBar, ibar, mobdb): a bar across the top of the screen (or above
   the log) with the zone, Vana'diel time and day, the weather, and the target: HP, distance, its last /check (level,
   difficulty, defence and evasion, from the check's message) and the note kept on its name (`//mobnote <text>`,

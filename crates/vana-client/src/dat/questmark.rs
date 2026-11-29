@@ -15,7 +15,8 @@ struct Edge {
 
 pub fn generate(lsb: &Path, out: &Path) -> Result<()> {
     let quests_lua = lsb.join("scripts/globals/quests.lua");
-    let quest_ids = parse_quest_ids(&std::fs::read_to_string(&quests_lua).with_context(|| quests_lua.display().to_string())?);
+    let quest_ids =
+        parse_quest_ids(&std::fs::read_to_string(&quests_lua).with_context(|| quests_lua.display().to_string())?);
     let zone_ids = load_zone_ids(lsb)?;
     let mut edges = BTreeSet::new();
 
@@ -147,13 +148,14 @@ fn npc_lua_name(stem: &str) -> Option<String> {
 
 fn lua_npc_key_bytes(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
-    let (rest, quote) = trimmed.strip_prefix("['").map(|r| (r, '\'')).or_else(|| trimmed.strip_prefix("[\"").map(|r| (r, '"')))?;
+    let (rest, quote) =
+        trimmed.strip_prefix("['").map(|r| (r, '\'')).or_else(|| trimmed.strip_prefix("[\"").map(|r| (r, '"')))?;
     let end = rest.find(quote)?;
     let key = rest[..end].trim();
     if key.is_empty() || key.len() > 48 || key.chars().any(|c| c.is_ascii_control()) {
         return None;
     }
-  // Real NPC keys look like Gulldago, Illu_Bohjaa, Naiko-Paneiko — not zone four-cc tokens.
+    // Real NPC keys look like Gulldago, Illu_Bohjaa, Naiko-Paneiko — not zone four-cc tokens.
     if !looks_like_npc_name(key) {
         return None;
     }
@@ -374,9 +376,7 @@ mod tests {
 
     #[test]
     fn illu_legacy() {
-        let ids = parse_quest_ids(
-            "[xi.quest.area[xi.questLog.WINDURST]] =\n    { CREEPY_CRAWLIES = 39, }\n",
-        );
+        let ids = parse_quest_ids("[xi.quest.area[xi.questLog.WINDURST]] =\n    { CREEPY_CRAWLIES = 39, }\n");
         let text = "player:addQuest(xi.questLog.WINDURST, xi.quest.id.windurst.CREEPY_CRAWLIES)\n\
                     player:completeQuest(xi.questLog.WINDURST, xi.quest.id.windurst.CREEPY_CRAWLIES)";
         let mut edges = BTreeSet::new();
