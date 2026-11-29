@@ -339,6 +339,74 @@ end
 print(("San d'Oria: %d of %d done"):format(done, #(q[0] or {})))
 ```
 
+## `game.missions`
+
+```lua
+game.missions() -> table
+```
+
+Mission logs as the **Missions** window lists them (miss00): your nation and each log's **Current** row and
+**Completed** list, from the same journal rules as the client UI (s2c 0x056).
+
+**Returns** a table with:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `nation` | `integer` | Your nation: 0 San d'Oria, 1 Bastok, 2 Windurst. |
+
+Plus one sub-table per mission log **`0`..`14`**, keyed by log index (use `for log = 0, 14`, not only `ipairs`):
+
+| Log | Category |
+| --- | --- |
+| 0–2 | San d'Oria / Bastok / Windurst nations |
+| 3 | Zilart |
+| 4 | Chains of Promathia |
+| 5 | Assault |
+| 6 | Treasures of Aht Urhgan |
+| 7 | Campaign |
+| 8 | Wings of the Goddess |
+| 9 | Seekers of Adoulin |
+| 10 | Rhapsodies of Vana'diel |
+| 11 | A Tavnian Romance |
+| 12–14 | A Crystalline Prophecy / A Moogle Kupo d'Etat / A Shantotto Ascension |
+
+Each log sub-table:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `visible` | `boolean` | The Missions window's Left/Right cycle includes this log (expansion flags and RoV/TVR rules). |
+| `current` | `table?` | The current mission row, when there is one. |
+| `current_message` | `integer?` | When there is no current row: `0x38` not allowed under current allegiance (another nation's log), `0x39` no current mission. |
+| `completed` | `table[]` | Completed missions in file order. |
+| `no_completed` | `boolean` | `true` when the UI would show "No completed missions." |
+
+Each mission entry (`current` or an element of `completed`):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `index` | `integer` | Its index in the log file (miss00 row index). |
+| `number` | `integer` | Its mission number in the journal file. |
+| `name` | `string` | Its name without leading `_` indent marks (as drawn in the list). |
+| `indent` | `integer` | How many `_` characters prefixed the raw name (UI indent). |
+
+**Errors** "game state is not available here" in the lobby or a chat filter.
+
+**Example**
+
+```lua
+local m = game.missions()
+local home = m[m.nation]
+if home and home.current then
+  print("Current nation mission:", home.current.name)
+end
+for log = 0, 14 do
+  local L = m[log]
+  if L and L.visible and not L.no_completed then
+    print(log, #L.completed, "completed")
+  end
+end
+```
+
 ## `game.roe`
 
 ```lua

@@ -1041,6 +1041,13 @@ pub const FUNCS: &[Func] = &[
     },
     Func {
         ns: "game",
+        name: "missions",
+        doc: "Mission logs as the Missions window (miss00): {nation} (0 San d'Oria, 1 Bastok, 2 Windurst) and each log 0..14 (the three nations, Zilart, CoP, Assault, ToAU, Campaign, WotG, SoA, RoV, TVR, ACP, AMK, ASA) with {visible, current? or current_message, completed, no_completed}; each mission entry has {index, number, name, indent} (indent is the UI's leading '_' count). current_message when there is no current row: 0x38 wrong nation, 0x39 none.",
+        params: &[],
+        ret: "{nation: integer, [log]: {visible: boolean, current?: table, current_message?: integer, completed: table[], no_completed: boolean}}",
+    },
+    Func {
+        ns: "game",
         name: "zone_lines",
         doc: "The zone lines of the zone we are in (its boxes that zone us when touched): name (8 letters: its tag, then its destination's), centre {x, y, z}, size {x, y, z}, yaw (radians), corners (the four corners of its floor, {x, y, z} each, in order around it). Entity coordinates (y down).",
         params: &[],

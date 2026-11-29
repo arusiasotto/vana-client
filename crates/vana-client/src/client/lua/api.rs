@@ -1089,6 +1089,50 @@ pub(super) fn install(
             Ok(out)
         })?,
     )?;
+    // Each mission log as the Missions window (miss00): nation, then logs 0..14 with visible, current or
+    // current_message, and completed entries (same rules as journal::mission_rows).
+    game.set(
+        "missions",
+        lua.create_function(|lua, ()| {
+            let w = world(lua)?;
+            let out = lua.create_table()?;
+            out.set("nation", w.journal.nation)?;
+            let Some(logs) = super::super::quests::names(w) else { return Ok(out) };
+            let visible: std::collections::HashSet<usize> = super::super::missions::shown_logs(w).into_iter().collect();
+            let s = &w.journal;
+            let empty = crate::dat::journal::LogFile::default();
+            let entry = |lua: &Lua, i: usize, e: &crate::dat::journal::Entry| -> mlua::Result<Table> {
+                let row = lua.create_table()?;
+                let (name, indent) = super::super::journal::indent(&e.name);
+                row.set("index", i)?;
+                row.set("number", e.number)?;
+                row.set("name", crate::dat::font::plain(name))?;
+                row.set("indent", indent)?;
+                Ok(row)
+            };
+            for log in 0..15 {
+                let t = lua.create_table()?;
+                t.set("visible", visible.contains(&log))?;
+                let f = logs.missions.get(log).unwrap_or(&empty);
+                match super::super::journal::current(s, log, f) {
+                    Ok(i) => t.set("current", entry(lua, i, &f.entries[i])?)?,
+                    Err(msg) => t.set("current_message", msg)?,
+                }
+                let done = lua.create_table()?;
+                let mut any = false;
+                for (i, e) in f.entries.iter().enumerate() {
+                    if super::super::journal::completed(s, log, f, i) {
+                        any = true;
+                        done.push(entry(lua, i, e)?)?;
+                    }
+                }
+                t.set("completed", done)?;
+                t.set("no_completed", !any)?;
+                out.set(log, t)?;
+            }
+            Ok(out)
+        })?,
+    )?;
     // The zone's zone lines (its 'z' boxes with 8-character names): centre, size, yaw and the four corners of the
     // floor they stand on (y down: the box's bottom is its centre's y plus half its height).
     game.set(
