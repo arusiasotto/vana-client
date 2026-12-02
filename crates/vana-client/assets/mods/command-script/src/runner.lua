@@ -13,7 +13,12 @@ M.hooks = { say = function(msg) chat.add("Command Script: " .. msg) end, dispatc
 local running = nil
 local MAX_WAIT = 60
 
-local PHASE = { idle = "idle", pending = "pending", gap = "gap", ready = "ready" }
+M.PET_TIMEOUT = 8
+
+local PHASE = { idle = "idle", pending = "pending", pet = "pet", gap = "gap", ready = "ready" }
+-- Action categories that end a pet's move: ws, spell, ability, monster move (Ready / Sic) and pet ability.
+local PET_FINISH = { [3] = true, [4] = true, [6] = true, [11] = true, [13] = true, [14] = true }
+local SPELL_CMDS = { ma = true, magic = true, nin = true, ninjutsu = true, so = true, song = true }
 
 local function now() return os.clock() end
 
@@ -48,33 +53,14 @@ local function say(msg)
   M.hooks.say(msg)
 end
 
-local function player_id()
-  local p = game.player()
-  return p and p.id
-end
-
-local function needs_target(line)
-  return line:find("<t>", 1, true) or line:find("<st", 1, true)
-end
-
 local function action_ready()
   local ok, ready = pcall(game.action_ready)
   return ok and ready
 end
 
-local function link_gap(kind, wire)
-  if kind == "ma" then
-    local gap = M.SPELL_GAP
-    if wire then
-      local s = res.spell(wire)
-      local t = s and s.cast_time
-      if type(t) == "number" and t > 0.5 then
-        gap = math.max(gap, t + 1.0)
-      end
-    end
-    return gap
-  end
-  return M.LINK_GAP
+-- Counted from the step's answer (its finish), so a spell's cast time is already behind us.
+local function link_gap(kind)
+  return kind == "ma" and M.SPELL_GAP or M.LINK_GAP
 end
 
 local function step_label(step)
@@ -92,6 +78,19 @@ local function split_then_burst(line)
   rest = line:match("^[Bb][Uu][Rr][Ss][Tt]%s+(.+)$")
   if rest then return rest, true end
   return nil
+end
+
+-- The step (and, for /pet, the pet's move) is over: wait out the link gap before a then line, or go on.
+local function step_done(r)
+  r.pet_id = nil
+  if r.deferred_line then
+    r.phase = PHASE.gap
+    r.at = now() + (r.deferred_gap or 0)
+  else
+    r.phase = PHASE.idle
+    r.at = now()
+    r.index = (r.step_index or r.index) + 1
+  end
 end
 
 local function finish_pending(r, res)
@@ -123,14 +122,12 @@ local function finish_pending(r, res)
     return
   end
   r.last_step = nil
-  if r.deferred_line then
-    r.phase = PHASE.gap
-    r.at = now() + (r.deferred_gap or 0)
-  else
-    r.phase = PHASE.idle
-    r.at = now()
-    r.index = (r.step_index or r.index) + 1
+  if r.pet_id then
+    r.phase = PHASE.pet
+    r.at = now() + M.PET_TIMEOUT
+    return
   end
+  step_done(r)
 end
 
 local function queue_then(r, step, at_index)
@@ -139,7 +136,7 @@ local function queue_then(r, step, at_index)
   local rest, burst = split_then_burst(next_line)
   if not rest then return end
   r.deferred_line = rest
-  r.deferred_gap = burst and 0 or link_gap(step.kind, step.wire)
+  r.deferred_gap = burst and 0 or link_gap(step.kind)
   r.then_index = at_index + 1
 end
 
@@ -178,8 +175,8 @@ local function dispatch_line(r, line)
   end
   line = cmd
   local step = match.from_line(line)
-  local spell_cmd = (line:match("^(%S+)") or ""):lower()
-  if spell_cmd:match("^/(ma|magic|nin|ninjutsu|so|song)") and not step then
+  local spell_cmd = (line:match("^/(%a+)") or ""):lower()
+  if SPELL_CMDS[spell_cmd] and not step then
     local label = line:match('"([^"]+)"') or line:match("^/%S+%s+(%S+)") or line
     say(('Script "%s": unknown or unlearned spell %s, stopped.'):format(r.word, label))
     return false
@@ -202,9 +199,19 @@ local function dispatch_line(r, line)
     end
     r.step_index = r.index
     r.last_step = step
-    actions.when_done(function(res) finish_pending(r, res) end)
+    r.target_id = nil
+    if line:find("<t>", 1, true) or line:find("<bt>", 1, true) then
+      local tok, t = pcall(game.target)
+      r.target_id = tok and t and t.id or nil
+    end
+    r.pet_id = nil
+    if line:match("^/[Pp][Ee][Tt]%s") then
+      local pok, pet = pcall(game.entity_by_tag, "pet")
+      r.pet_id = pok and pet and pet.id or nil
+    end
     r.phase = PHASE.pending
     queue_then(r, step, r.step_index)
+    actions.when_done(function(res) finish_pending(r, res) end)
     return true
   end
   if step then
@@ -219,10 +226,34 @@ local function dispatch_line(r, line)
   return true
 end
 
+-- The target a <t> / <bt> step was sent at is dead, gone or swapped for another.
+local function target_lost(r)
+  if not r.target_id then return false end
+  local ok, t = pcall(game.target)
+  if not ok then return false end
+  return not t or t.id ~= r.target_id or (t.hpp or 1) <= 0
+end
+
+function M.on_action(a)
+  local r = running
+  if not r or r.phase ~= PHASE.pet or not a or a.actor ~= r.pet_id then return end
+  if PET_FINISH[a.category] then step_done(r) end
+end
+
 function M.tick()
   local r = running
-  if not r or now() < r.at then return end
+  if not r then return end
+  if r.phase ~= PHASE.idle and target_lost(r) then
+    end_run(('Script "%s": target lost, stopped.'):format(r.word))
+    return
+  end
+  if now() < r.at then return end
   if r.phase == PHASE.pending then return end
+
+  if r.phase == PHASE.pet then
+    step_done(r)
+    return
+  end
 
   if r.phase == PHASE.gap then
     r.phase = PHASE.ready
@@ -259,16 +290,7 @@ function M.tick()
     return
   end
 
-  local rest = split_then_burst(line)
-  if (line:match("^[Tt][Hh][Ee][Nn]%s+") or line:match("^[Bb][Uu][Rr][Ss][Tt]%s+")) and not rest then
-    say(('Script "%s": empty then/burst line, stopped.'):format(r.word))
-    running = nil
-    return
-  end
-  if rest then
-    line = rest
-    r.index = r.index + 1
-  end
+  line = split_then_burst(line) or line
 
   if not dispatch_line(r, line) then
     running = nil

@@ -10,11 +10,13 @@ M.hooks = { changed = function() end, run = function(word) runner.run(word) end 
 
 local WIN = "cs_mgr"
 local TAB_LIB, TAB_HELP = 1, 2
-local AREA, SEP = "input", " | "
+-- A script's lines: a text area, or (clients without one) a line with | between them; SEP splits and joins them.
+local AREA, SEP = "textarea", "\n"
 
 local S = { job = nil }
 local defined = false
 local building = false
+local layout
 
 local E = { word = "", scope = "job", lines = "", editing = nil }
 
@@ -96,12 +98,12 @@ local function refresh_tiles()
 end
 
 local function refresh_ctx()
-  ui.update(WIN, "lctx", { text = ("Scripts for %s (%d). Click a tile to select; double-click Run."):format(
+  ui.update(WIN, "lctx", { text = ("Scripts for %s (%d). Click a tile to select; right-click to edit."):format(
     S.job or "?", #tiles) })
   ui.update(WIN, "job", { text = S.job or "" })
 end
 
-local HELP_LINES = 12
+local HELP_LINES = 13
 local HELP = {
   { "Command Script" },
   "//cs <word> runs a saved script. //cs opens this window.",
@@ -110,7 +112,8 @@ local HELP = {
   "Each line is a game command. wait 2 pauses two seconds.",
   "then /ja \"X\" <t> runs after the previous step finishes (when_done), then the link gap.",
   "burst <command> is the same with no link gap.",
-  "//cs stop stops a running script.",
+  "A <t> step whose target dies or changes stops the script. /pet waits for the pet's move.",
+  "//cs add [all] <word> <cmd>; <cmd> saves from chat; //cs remove <word>; //cs stop.",
   { "Editor" },
   "New / Edit: one command per line (or | between commands in older clients).",
   "Example: /ja \"Provoke\" <t> on one line, then /ws \"Fast Blade\" <t> on the next.",
@@ -195,7 +198,7 @@ local function on_tiles(e)
   if e.kind == "click" then
     local n = tile_at(e.x, e.y)
     if not n then return end
-  local t = tiles[n]
+    local t = tiles[n]
     if e.button == "right" then
       L.sel = t.word
       open_builder(t.word)
@@ -214,7 +217,8 @@ end
 
 local SCOPE_ITEMS = { "This job", "Every job (ALL)" }
 
-local function spec(build)
+local function spec(build, area)
+  area = area or AREA
   if build then
     return {
       title = "Command Script",
@@ -227,7 +231,7 @@ local function spec(build)
           tip = "Letters, digits, underscore and hyphen only." },
         { type = "choice", id = "bscope", label = "Scope", items = SCOPE_ITEMS, at = 1,
           tip = "This job: only when your main job matches. ALL: every job." },
-        AREA == "textarea"
+        area == "textarea"
             and { type = "textarea", id = "blines", label = "Lines", text = "", lines = 8, max = 2048,
               tip = "One command per line. Tab ends typing in the field." }
           or { type = "input", id = "blines", label = "Lines (| between lines)", text = "", max = 2048,
@@ -257,10 +261,6 @@ end
 
 function layout(build)
   building = build
-  if build and AREA == "input" then
-    AREA = pcall(ui.window, WIN, spec(true)) and "textarea" or "input"
-    SEP = AREA == "textarea" and "\n" or " | "
-  end
   ui.window(WIN, spec(build))
 end
 
@@ -271,7 +271,7 @@ local function refresh_all()
 end
 
 local function define()
-  AREA = pcall(ui.window, WIN, spec(true)) and "textarea" or "input"
+  AREA = pcall(ui.window, WIN, spec(true, "textarea")) and "textarea" or "input"
   SEP = AREA == "textarea" and "\n" or " | "
   ui.window(WIN, spec(false))
   building = false

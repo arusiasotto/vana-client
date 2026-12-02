@@ -19,11 +19,11 @@ function M.trim(s)
   return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- One line per row in a text area (`sep` "\n"), or pieces between | in a single-line field.
+-- One line per row in a text area (`sep` "\n"), pieces between ; typed in chat, or between | in a single-line field.
 function M.split_lines(text, sep)
   sep = sep or " | "
   local out = {}
-  local pattern = sep == "\n" and "[^\n]+" or "[^|]+"
+  local pattern = sep == "\n" and "[^\n]+" or sep == ";" and "[^;]+" or "[^|]+"
   for piece in tostring(text or ""):gmatch(pattern) do
     piece = M.trim(piece)
     if piece ~= "" then out[#out + 1] = piece end
@@ -95,15 +95,6 @@ function M.set_world(name)
   return true, M.load()
 end
 
-function M.jobs_in_file()
-  local jobs = {}
-  for k in pairs(db) do
-    if is_table(db[k]) and next(db[k]) then jobs[#jobs + 1] = k end
-  end
-  table.sort(jobs)
-  return jobs
-end
-
 -- Merged word -> { lines, scope } for `job` (main job abbr) and ALL.
 function M.list(job)
   local out = {}
@@ -146,9 +137,11 @@ end
 function M.remove(word, scope)
   word = M.sanitize_word(word)
   if not word then return false end
-  local entry = M.get(word, require("src.jobs").current())
-  if not entry then return false end
-  scope = scope or entry.scope
+  if not scope then
+    local entry = M.get(word, require("src.jobs").current())
+    if not entry then return false end
+    scope = entry.scope
+  end
   scope = (scope == "ALL") and "ALL" or M.trim(scope):upper()
   local b = bucket(scope)
   if not b[word] then return false end

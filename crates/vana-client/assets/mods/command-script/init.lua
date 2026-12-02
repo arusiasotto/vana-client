@@ -32,27 +32,6 @@ manager.hooks.run = function(word)
   end
 end
 
-local function dispatch_cs(cmd, a, b, c)
-  cmd = (cmd or ""):lower()
-  if cmd == "" or cmd == "help" then
-    usage()
-  elseif cmd == "stop" then
-    runner.stop()
-  elseif cmd == "reload" then
-    local loaded, why, file = data.load()
-    if not loaded then read_failed(why, file) end
-    changed()
-  elseif cmd == "list" then
-    list_scripts()
-  elseif cmd == "run" and a and a ~= "" then
-    manager.hooks.run(a)
-  else
-    manager.hooks.run(cmd)
-  end
-end
-
-runner.hooks.dispatch_cs = dispatch_cs
-
 local function usage()
   chat.add("Command Script:")
   for _, line in ipairs(commands.usage("cs")) do chat.add("  " .. line) end
@@ -68,48 +47,87 @@ local function list_scripts()
     return
   end
   for _, row in ipairs(rows) do
-    chat.add(("  %s (%s, %d line%s)"):format(row.word, row.entry.scope, #(row.entry.lines or {}),
-      #(row.entry.lines or {}) == 1 and "" or "s"))
+    chat.add(("  %s (%s): %s"):format(row.word, row.entry.scope, table.concat(row.entry.lines or {}, "; ")))
   end
 end
 
-local function try_run(cmd)
-  cmd = data.sanitize_word(cmd)
-  if not cmd then return false end
-  if not data.get(cmd, select(1, jobs.current())) then return false end
-  manager.hooks.run(cmd)
-  return true
-end
-
-commands.register("cs", function(cmd, a, b)
-  if not settings.get("on") then
-    chat.add("Command Script is off (Mods page).")
+-- //cs add [all] <word> <command>; <command>
+local function add_script(words)
+  local every = (words[1] or ""):lower() == "all"
+  if every then table.remove(words, 1) end
+  local word = data.sanitize_word(table.remove(words, 1))
+  local lines = data.split_lines(table.concat(words, " "), ";")
+  if not word or #lines == 0 then
+    chat.add('Command Script: //cs add [all] <word> <command>; <command>, e.g. //cs add pull /ja "Provoke" <t>; then /ws "Fast Blade" <t>')
     return
   end
+  local scope = every and "ALL" or (select(1, jobs.current()) or "ALL")
+  local saved, why = data.set(word, lines, scope)
+  if saved then
+    chat.add(("Command Script: saved //cs %s (%s, %d line%s)."):format(word, scope, #lines, #lines == 1 and "" or "s"))
+    changed()
+  else
+    chat.add("Command Script: could not save: " .. tostring(why))
+  end
+end
+
+local function remove_script(word)
+  local removed, scope = data.remove(word)
+  if removed then
+    chat.add(("Command Script: removed //cs %s (%s)."):format(data.sanitize_word(word), scope))
+    changed()
+  else
+    chat.add('Command Script: no script "' .. tostring(word) .. '" for this job.')
+  end
+end
+
+-- //cs typed in chat and /cs lines inside a script.
+local function dispatch_cs(cmd, ...)
+  local a = ...
   cmd = (cmd or ""):lower()
-  if cmd == "" then
-    manager.toggle()
-    return
-  end
-  if cmd == "help" then
+  if cmd == "add" then
+    add_script({ ... })
+  elseif cmd == "remove" or cmd == "delete" then
+    remove_script(a)
+  elseif cmd == "help" then
     usage()
   elseif cmd == "stop" then
     runner.stop()
   elseif cmd == "reload" then
-    dispatch_cs("reload")
+    local loaded, why, file = data.load()
+    if not loaded then read_failed(why, file) end
+    changed()
   elseif cmd == "list" then
     list_scripts()
   elseif cmd == "run" then
     if a and a ~= "" then manager.hooks.run(a) else usage() end
-  elseif try_run(cmd) then
-    return
   else
-    chat.add('Command Script: unknown //cs command or script "' .. cmd .. '".')
-    usage()
+    local word = data.sanitize_word(cmd)
+    if word and data.get(word, select(1, jobs.current())) then
+      manager.hooks.run(word)
+    else
+      chat.add('Command Script: unknown //cs command or script "' .. cmd .. '".')
+      usage()
+    end
+  end
+end
+
+runner.hooks.dispatch_cs = dispatch_cs
+
+commands.register("cs", function(cmd, ...)
+  if not settings.get("on") then
+    chat.add("Command Script is off (Mods page).")
+    return
+  end
+  if (cmd or "") == "" then
+    manager.toggle()
+  else
+    dispatch_cs(cmd, ...)
   end
 end)
 
 events.on("job_change", changed)
+events.on("action", runner.on_action)
 timer.every(0.05, runner.tick)
 
 local function use_world()
