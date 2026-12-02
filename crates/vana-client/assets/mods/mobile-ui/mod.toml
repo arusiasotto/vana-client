@@ -1,0 +1,66 @@
+name = "Mobile UI"
+version = "0.1.4"
+description = "Modular HUD in an XIV-like look for mobile and overlay play. Each module hides the stock panel it replaces. Visual style only — not a port of the xiv-ui mod's behaviour."
+authors = ["Arusia"]
+permissions = ["ui.native", "actions"]
+
+[settings.on]
+type = "bool"
+default = false
+label = "Mobile UI"
+help = "Turns on the modules you enable below."
+
+[settings.mod_party]
+type = "bool"
+default = true
+label = "Party frames"
+help = "Party and (optionally) alliance rows as separate panels you can dock or overlay."
+
+[settings.mod_where]
+type = "bool"
+default = true
+label = "Location strip"
+help = "One line: compass heading, zone, map square, weather, Vana'diel time, and earth clock."
+
+[settings.mod_targets]
+type = "bool"
+default = true
+label = "Combat targets"
+help = "Monsters fighting you or your party (from combat actions, claims, and aggro), your target on top, with debuff icons from combat packets. Click a row to target it."
+
+[settings.targets_hide_native]
+type = "bool"
+default = true
+label = "Hide stock target window"
+help = "Hides the built-in target window while the combat targets panel is on."
+
+[settings.where_hide_native]
+type = "bool"
+default = true
+label = "Hide stock location panel"
+help = "Hides the built-in compass / location panel while the location strip is on."
+
+[settings.party_hide_native]
+type = "bool"
+default = true
+label = "Hide stock party"
+help = "Hides the stock party list (with its members' status icons) and your own status icon strip while party frames are on."
+
+[settings.party_display]
+type = "enum"
+options = ["Window", "Overlay"]
+default = "Window"
+label = "Party display"
+help = "Window: one dockable edge window per panel. Overlay: HUD tiles; position follows each panel's last window place."
+
+[settings.layout_all_panels]
+type = "bool"
+default = false
+label = "Layout all panels"
+help = "Shows party, alliance, and location panels even when some are empty (full alliance preview rows, location text, and so on) so you can place them."
+
+[settings.party_alliance]
+type = "bool"
+default = false
+label = "Alliance panel"
+help = "Shows a separate alliance panel with real members when you are in an alliance. (Layout all panels also shows the alliance panel with previews when empty.)"
