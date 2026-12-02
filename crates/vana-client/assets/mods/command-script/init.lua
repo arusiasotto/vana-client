@@ -109,10 +109,6 @@ commands.register("cs", function(cmd, a, b)
   end
 end)
 
-events.on("action", function(a) runner.on_action(a) end)
-events.on("buff_gain", function(id) runner.on_buff_gain(id) end)
-events.on("battle_message", function(a, t, m, p1, p2) runner.on_battle_message(a, t, m, p1, p2) end)
-packets.on_out(0x01A, function(p) runner.on_out_01A(p) end)
 events.on("job_change", changed)
 timer.every(0.05, runner.tick)
 

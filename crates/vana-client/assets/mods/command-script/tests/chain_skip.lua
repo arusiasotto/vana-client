@@ -3,16 +3,18 @@ local runner = require("src.runner")
 local A, B, C = 57, 81, 100
 local t = 0
 local sent = {}
+local pending_cb
 
 os.clock = function() return t end
 actions = {
   cast = function(id) sent[#sent + 1] = id end,
+  when_done = function(fn) pending_cb = fn end,
 }
 commands = { run = function() end }
 game = {
   player = function() return { id = 1 } end,
   spells = function() return { A, B, C } end,
-  cast = function() end,
+  action_ready = function() return true end,
 }
 res = {
   spell = function(id)
@@ -32,12 +34,14 @@ runner.run("t", {
   'then /ma "Enfire" <me>',
 })
 
-runner.tick() -- haste
+runner.tick()
 t = t + 0.1
-runner.on_action({ actor = 1, category = 4, param = A })
-runner.tick() -- refresh
+pending_cb({ state = "answered" })
+runner.tick()
+runner.tick()
 t = t + 0.1
-runner.on_action({ actor = 1, category = 4, param = B })
+pending_cb({ state = "answered" })
+runner.tick()
 runner.tick()
 
 assert(sent[1] == A, "first cast is haste")

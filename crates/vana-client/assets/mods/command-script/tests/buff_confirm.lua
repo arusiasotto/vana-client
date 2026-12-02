@@ -3,14 +3,18 @@ local runner = require("src.runner")
 local ENFIRE, GAIN = 100, 486
 local t = 0
 local sent = {}
+local pending_cb
 os.clock = function() return t end
 
 game = {
   player = function() return { id = 1 } end,
   spells = function() return { ENFIRE, GAIN } end,
-  cast = function() return nil end,
+  action_ready = function() return true end,
 }
-actions = { cast = function(id) sent[#sent + 1] = id end }
+actions = {
+  cast = function(id) sent[#sent + 1] = id end,
+  when_done = function(fn) pending_cb = fn end,
+}
 commands = { run = function() end }
 res = {
   spell = function(id)
@@ -21,10 +25,12 @@ res = {
 }
 
 runner.SPELL_GAP = 0
+runner.LINK_GAP = 0
 runner.run("t", { '/ma "Enfire" <me>', 'then /ma "Gain-STR" <me>' })
 runner.tick()
-assert(#sent == 1 and sent[1] == ENFIRE, "enfire dispatched with watch armed")
+assert(#sent == 1 and sent[1] == ENFIRE, "enfire dispatched")
 t = 0.3
-runner.on_buff_gain(94)
+pending_cb({ state = "answered" })
 runner.tick()
-assert(runner.running(), "chain advances after generic buff_gain on <me>")
+runner.tick()
+assert(runner.running(), "chain advances after when_done answered")

@@ -3,13 +3,16 @@ local runner = require("src.runner")
 
 local HASTE = 57
 local REFRESH = 81
+local pending_cb
 
 game = {
   player = function() return { id = 0x42 } end,
   spells = function() return { HASTE, REFRESH } end,
-  cast = function()
-    return game._cast
-  end,
+  action_ready = function() return true end,
+}
+actions = {
+  cast = function() end,
+  when_done = function(fn) pending_cb = fn end,
 }
 res = {
   spell = function(id)
@@ -24,12 +27,11 @@ assert(match.lookup_spell("Haste II").wire == HASTE)
 assert(match.lookup_spell("Refresh III").wire == REFRESH)
 assert(match.lookup_spell("Refresh III").name == "Refresh II")
 
+runner.SPELL_GAP = 0
+runner.LINK_GAP = 0
 runner.run("t", { '/ma "Haste II" <me>', 'then /ma "Refresh III" <me>' })
-runner.on_action({
-  actor = 0x42,
-  category = 8,
-  param = 0x6163,
-  targets = { { results = { { value = HASTE } } } },
-})
-runner.on_action({ actor = 0x42, category = 4, param = HASTE })
+runner.tick()
+pending_cb({ state = "answered" })
+runner.tick()
+runner.tick()
 assert(runner.running(), "haste finish advances script")

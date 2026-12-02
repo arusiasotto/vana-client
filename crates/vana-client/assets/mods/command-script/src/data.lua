@@ -19,26 +19,27 @@ function M.trim(s)
   return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- "a | b" or semicolon-separated -> lines
-function M.split_lines(text)
+-- One line per row in a text area (`sep` "\n"), or pieces between | in a single-line field.
+function M.split_lines(text, sep)
+  sep = sep or " | "
   local out = {}
-  local t = tostring(text or "")
-  if t:find("|", 1, true) then
-    for piece in t:gmatch("[^|]+") do
+  local pattern = sep == "\n" and "[^\n]+" or "[^|]+"
+  for piece in tostring(text or ""):gmatch(pattern) do
+    piece = M.trim(piece)
+    if piece ~= "" then out[#out + 1] = piece end
+  end
+  if sep == " | " and #out == 0 then
+    for piece in tostring(text or ""):gmatch("[^;\n]+") do
       piece = M.trim(piece)
       if piece ~= "" then out[#out + 1] = piece end
     end
-    return out
-  end
-  for piece in t:gmatch("[^;\n]+") do
-    piece = M.trim(piece)
-    if piece ~= "" then out[#out + 1] = piece end
   end
   return out
 end
 
-function M.join_lines(lines)
-  return table.concat(lines or {}, " | ")
+function M.join_lines(lines, sep)
+  sep = sep or " | "
+  return table.concat(lines or {}, sep == "\n" and "\n" or " | ")
 end
 
 function M.sanitize_word(word)

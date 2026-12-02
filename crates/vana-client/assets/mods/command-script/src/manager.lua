@@ -10,6 +10,7 @@ M.hooks = { changed = function() end, run = function(word) runner.run(word) end 
 
 local WIN = "cs_mgr"
 local TAB_LIB, TAB_HELP = 1, 2
+local AREA, SEP = "input", " | "
 
 local S = { job = nil }
 local defined = false
@@ -107,12 +108,12 @@ local HELP = {
   "Scripts are stored per main job; ALL applies to every job.",
   { "Lines" },
   "Each line is a game command. wait 2 pauses two seconds.",
-  "then /ja \"X\" <t> runs after the previous ws/ja/ma/pet finishes, plus the link gap.",
+  "then /ja \"X\" <t> runs after the previous step finishes (when_done), then the link gap.",
   "burst <command> is the same with no link gap.",
   "//cs stop stops a running script.",
   { "Editor" },
-  "New / Edit: a word and lines separated by | (or ;).",
-  "Example: /ja \"Provoke\" <t> | then /ws \"Fast Blade\" <t>",
+  "New / Edit: one command per line (or | between commands in older clients).",
+  "Example: /ja \"Provoke\" <t> on one line, then /ws \"Fast Blade\" <t> on the next.",
   "Run fires the selected script without leaving the window.",
 }
 
@@ -130,7 +131,7 @@ local function open_builder(word)
   if word then
     local e = data.get(word, S.job)
     E.word = word
-    E.lines = data.join_lines(e and e.lines or {})
+    E.lines = data.join_lines(e and e.lines or {}, SEP)
     E.scope = (e and e.scope == "ALL") and "ALL" or "job"
   else
     E.word = ""
@@ -156,7 +157,7 @@ local function save_builder()
     say("Give the script a word (letters, digits, _ or -).")
     return
   end
-  local lines = data.split_lines(E.lines)
+  local lines = data.split_lines(E.lines, SEP)
   if #lines == 0 then
     say("Add at least one command line.")
     return
@@ -226,8 +227,11 @@ local function spec(build)
           tip = "Letters, digits, underscore and hyphen only." },
         { type = "choice", id = "bscope", label = "Scope", items = SCOPE_ITEMS, at = 1,
           tip = "This job: only when your main job matches. ALL: every job." },
-        { type = "input", id = "blines", label = "Lines (| between lines)", text = "", max = 2048,
-          tip = 'Example: /ja "Provoke" <t> | then /ws "Fast Blade" <t> | wait 1 | /echo done' },
+        AREA == "textarea"
+            and { type = "textarea", id = "blines", label = "Lines", text = "", lines = 8, max = 2048,
+              tip = "One command per line. Tab ends typing in the field." }
+          or { type = "input", id = "blines", label = "Lines (| between lines)", text = "", max = 2048,
+            tip = 'Example: /ja "Provoke" <t> | then /ws "Fast Blade" <t> | wait 1' },
       },
     }
   end
@@ -253,6 +257,10 @@ end
 
 function layout(build)
   building = build
+  if build and AREA == "input" then
+    AREA = pcall(ui.window, WIN, spec(true)) and "textarea" or "input"
+    SEP = AREA == "textarea" and "\n" or " | "
+  end
   ui.window(WIN, spec(build))
 end
 
@@ -263,6 +271,8 @@ local function refresh_all()
 end
 
 local function define()
+  AREA = pcall(ui.window, WIN, spec(true)) and "textarea" or "input"
+  SEP = AREA == "textarea" and "\n" or " | "
   ui.window(WIN, spec(false))
   building = false
   ui.on(WIN, function(_, e)

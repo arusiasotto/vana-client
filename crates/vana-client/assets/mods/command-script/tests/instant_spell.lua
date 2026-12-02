@@ -1,16 +1,19 @@
-local match = require("src.match")
 local runner = require("src.runner")
 
 local ENFIRE = 100
 local t = 0
+local pending_cb
 os.clock = function() return t end
 
 game = {
   player = function() return { id = 1 } end,
   spells = function() return { ENFIRE } end,
-  cast = function() return nil end,
+  action_ready = function() return true end,
 }
-actions = { cast = function() end }
+actions = {
+  cast = function() end,
+  when_done = function(fn) pending_cb = fn end,
+}
 commands = { run = function() end }
 res = {
   spell = function(id)
@@ -20,18 +23,11 @@ res = {
 }
 
 runner.SPELL_GAP = 0
+runner.LINK_GAP = 0
 runner.run("t", { '/ma "Enfire" <me>', 'then /ma "Gain-STR" <me>' })
 runner.tick()
+pending_cb({ state = "answered" })
 t = 0.1
 runner.tick()
-local r = runner.running and true
-runner.on_action({
-  actor = 1,
-  category = 8,
-  param = 0x6163,
-  targets = { { results = { { value = ENFIRE } } } },
-})
 runner.tick()
-t = 0.3
-runner.tick()
-assert(runner.running(), "enfire without cast bar finishes on magic start packet")
+assert(runner.running(), "instant spell chains via when_done")

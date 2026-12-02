@@ -1,6 +1,6 @@
 name = "Command Script"
-version = "1.0.15"
-description = "Named multi-line command scripts per job (and for every job): run them with //cs <word>. Lines can wait, chain with then after the previous spell or ability finishes, or burst for no link gap (from vanagear's command scripting, without gear)."
+version = "1.0.16"
+description = "Named multi-line command scripts per job (and for every job): run them with //cs <word>. Lines can wait, chain with then after the previous step finishes (game.pending / actions.when_done), or burst for no link gap."
 authors = ["Arusia"]
 permissions = ["actions", "automation", "ui.native", "packets.read"]
 
