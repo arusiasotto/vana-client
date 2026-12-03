@@ -1,0 +1,89 @@
+name = "vc-vanagear"
+version = "0.1.4"
+description = "For the Vanadreams server: builds every set of your job from the gear you hold (//vg) with vanagear's engine, and swaps gear around your actions from your LuAshitacast profile. Trust gear is the separate vc-vanatrust mod. Turn stock Gearshift off while this one is on."
+permissions = ["packets.read", "packets.write", "automation"]
+
+[settings.on]
+type = "bool"
+default = true
+label = "Gear Swapping"
+help = "Runs your LuAshitacast profile for the job you play (in this mod's data folder: ashitacast/)."
+
+[settings.builder]
+type = "bool"
+default = true
+label = "Set Builder"
+help = "Builds every set of your job from the gear you hold (//vg shows them). With Wear These Sets on in that window, it wears them around your actions when no LuAshitacast profile is loaded for the job."
+
+[settings.build]
+type = "enum"
+default = "Manual"
+options = ["Manual", "Auto"]
+scope = "character"
+label = "Set builds"
+help = "Manual: load saved sets from built_sets.json for each job until your worn/carry gear changes; use Rebuild in //vg or /vg build after new loot. Auto: rebuild every set in the background when job, level or gear changes."
+
+[settings.engine]
+type = "bool"
+default = true
+label = "vanagear's Engine"
+help = "Picks the gear of your own sets the way vanagear does: its weights and caps per job and level, set bonuses, latents and the augments the server applies. Off: the Gearshift builder's best-in-slot references."
+
+[settings.cap]
+type = "enum"
+default = "Auto"
+options = ["Auto", "75", "99"]
+label = "Level Cap"
+help = "The level cap the best-in-slot references are for: Auto takes 75 up to level 75 and 99 above it."
+
+[settings.ws_line]
+type = "bool"
+default = true
+label = "Weapon Skill Line"
+help = "With the set builder wearing sets: a chat line before each weapon skill naming the set it put on and how many pieces it changed. The model may show the set late or not at all (the game holds a look change during the weapon skill), but the gear is on before the skill."
+
+[settings.grid_scale]
+type = "int"
+default = 150
+min = 80
+max = 200
+step = 5
+scope = "character"
+label = "Grid Scale"
+help = "Size of the equipment grid in //vg, as a percent. 100% matches the game's Equipment window; 150% is the default (larger icons)."
+
+[commands.gs]
+help = "vanagear's GearSwap commands: /gs c <word> is /vg <word>, /gs equip <set> wears a set."
+args = "<command>"
+
+[commands.lac]
+help = "LuAshitacast's commands, for the loaded profile."
+args = "<command>"
+
+[commands.vg]
+help = "vanagear's commands: the window with the job's sets built from your bags."
+args = ""
+forms = [
+  { args = "help", help = "Lists the commands." },
+  { args = "build", help = "Builds the sets again now." },
+  { args = "status", help = "What is running." },
+  { args = "dt [pdt|mdt|all|off]", help = "Damage taken gear over everything else: physical, magic or both." },
+  { args = "tp default|hybrid|acc", help = "Which fighting set you wear." },
+  { args = "nuke power|acc", help = "Damage or accuracy for nukes and enfeebles." },
+  { args = "burst [on|off]", help = "Magic burst gear on nukes." },
+  { args = "stage [on|off]", help = "Precast, interim safety gear during the cast bar, then the spell's set just before it lands (on by default)." },
+  { args = "kite [on|off]", help = "Movement gear over everything else: run a monster around while it holds its target." },
+  { args = "th [on|off]", help = "Treasure hunter gear over everything else." },
+  { args = "idle auto|regen|refresh|speed", help = "Standing still: auto puts regen on below 60% HP and refresh below 70% MP; speed puts the movement gear over Idle." },
+  { args = "pet tp|dt|acc", help = "What your gear does for your pet while it fights." },
+  { args = "lock <slot|all>", help = "Keeps a slot as you have it: nothing equips it, kept for this job. unlock frees it." },
+  { args = "weapon main|sub|range <item|none>", help = "Your weapon in every set; none leaves the slot alone." },
+  { args = "why <set> <slot>", help = "The piece that won a slot and the ones behind it." },
+  { args = "upgrades", help = "Pieces in storage that would win a slot of your sets." },
+  { args = "set <set> <slot> <item|auto>", help = "Changes one slot of a built set; auto lets the builder pick again." },
+  { args = "wear <set>", help = "Puts a built set on now." },
+  { args = "trusts", help = "Points you to /vanatrust (vc-vanatrust mod) for trust gear." },
+  { args = "mode <hybrid|acc|pdt|mdt|mb|macc|off>", help = "Gearshift's toggles: hybrid or accuracy TP, physical or magic defence, magic burst or magic accuracy nukes; off clears them." },
+  { args = "file", help = "Shows the loaded gear file, or that the set builder's sets are worn." },
+  { args = "reload", help = "Reads the gear file again." },
+]

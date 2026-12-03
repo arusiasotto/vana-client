@@ -1374,372 +1374,372 @@
           "path": "data/abilities.lua",
           "sha256": "687830a26e28ccea74695f44b944fb6c40ad3e200828fb6e6ca4c281ed15ea6b",
           "size": 16917,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/abilities.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/abilities.lua"
         },
         {
           "path": "data/augments.lua",
           "sha256": "dca1d2caa6e43612d03e77b17c1f5ba894e613dc2b4d6716d0aa18050acaba9d",
           "size": 22189,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/augments.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/augments.lua"
         },
         {
           "path": "data/build.lua",
           "sha256": "f09e7205782d30ff6a5605d0507badd40789a2fa74eed71dafebe38b976177e1",
           "size": 4248,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/build.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/build.lua"
         },
         {
           "path": "data/enfeebles.lua",
           "sha256": "228684f1e35999cde59bc238cf6e26141e534cf3daa48b295095c582cde0261d",
           "size": 3725,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/enfeebles.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/enfeebles.lua"
         },
         {
           "path": "data/gearsets.lua",
           "sha256": "c00ecd1c89ff4142e66956d2557344fece09538b301a3b206c7e7828bd2675d0",
           "size": 16190,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/gearsets.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/gearsets.lua"
         },
         {
           "path": "data/gifts.lua",
           "sha256": "3e1957403e21f8b898efd830b7439e3c2241d437f7af2345e91f2af4a44ffec5",
           "size": 30864,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/gifts.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/gifts.lua"
         },
         {
           "path": "data/items.lua",
           "sha256": "29adddbc28153bbfa10dd7a5b4179972c6a940b846786714d3ce88405aba9aaf",
           "size": 965679,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/items.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/items.lua"
         },
         {
           "path": "data/jobs/BLM.lua",
           "sha256": "ca69029b96afea60d71755e8126abead0e7fbb58463178edc5b7a44efdcd75c2",
           "size": 6445,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/BLM.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/BLM.lua"
         },
         {
           "path": "data/jobs/BLU.lua",
           "sha256": "5647af1556aacf1b1dcc47c87be90a392a645faab60d95d0374fd0c761a09bb8",
           "size": 5889,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/BLU.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/BLU.lua"
         },
         {
           "path": "data/jobs/BRD.lua",
           "sha256": "22c7bbb5c6d5dc1982c8cc4b9e4561774ed4786d5abd7db71280ca020c856855",
           "size": 5041,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/BRD.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/BRD.lua"
         },
         {
           "path": "data/jobs/BST.lua",
           "sha256": "e1e20b487da09ba964acfb7075af79c1735a0c0f2a1fd16720d7a1166e71b940",
           "size": 4899,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/BST.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/BST.lua"
         },
         {
           "path": "data/jobs/COR.lua",
           "sha256": "b90874c73887f06a76d8b528c461cbf8e38003fd27ee179c71bb971ce459d9e4",
           "size": 5237,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/COR.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/COR.lua"
         },
         {
           "path": "data/jobs/DNC.lua",
           "sha256": "6ab19be30e77e6fcf704d8ff03c8789d2f8c34843fc5c8d6e3208cc09e776e06",
           "size": 4692,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/DNC.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/DNC.lua"
         },
         {
           "path": "data/jobs/DRG.lua",
           "sha256": "51257b2ad5c17b2f11049ef0fa5ea831dd982b83d25a89c2ce6198b12181dd79",
           "size": 5309,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/DRG.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/DRG.lua"
         },
         {
           "path": "data/jobs/DRK.lua",
           "sha256": "a9103cc17377f57edd692f301cb3e37065a2d87f733afa168c81f527c1f364f8",
           "size": 4651,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/DRK.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/DRK.lua"
         },
         {
           "path": "data/jobs/GEO.lua",
           "sha256": "9594ad46052a9b5e2c8609767c4e170ce07c61231b527332ad475f7ee8ff8e1c",
           "size": 4037,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/GEO.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/GEO.lua"
         },
         {
           "path": "data/jobs/MNK.lua",
           "sha256": "da825241edbb2de09f500cb35b15f2e1125c92f71b10168e61659b3a6c16410b",
           "size": 4397,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/MNK.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/MNK.lua"
         },
         {
           "path": "data/jobs/NIN.lua",
           "sha256": "1ee39af30075725d8c438fd4c76a95f89274f759c69aef2e3eb9fcf965026fd8",
           "size": 7680,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/NIN.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/NIN.lua"
         },
         {
           "path": "data/jobs/PLD.lua",
           "sha256": "24fc948820a3a8972ec1dac89a1a0ee64fd880d38bcaf6422330851099b02f12",
           "size": 7454,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/PLD.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/PLD.lua"
         },
         {
           "path": "data/jobs/PUP.lua",
           "sha256": "3fe2d0e6794d7162b8e04bd891c5e12015be6bc3220fe0ea2921e0c852ff24f3",
           "size": 5814,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/PUP.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/PUP.lua"
         },
         {
           "path": "data/jobs/RDM.lua",
           "sha256": "a40fc2350017eac19a9c5fdb9e4c11b82a312d9f8aff3b8c02f7ae07fb544fa9",
           "size": 6885,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/RDM.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/RDM.lua"
         },
         {
           "path": "data/jobs/RNG.lua",
           "sha256": "8ff3a2c2313bd8d416df87ca0b2347feb60b8c44b08b6a5b95e910cfc81478b3",
           "size": 4252,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/RNG.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/RNG.lua"
         },
         {
           "path": "data/jobs/RUN.lua",
           "sha256": "5affc95e950a3db5c080eff717fbfe66f0ccc8fd81e6bdd3658003ebae6f10ce",
           "size": 5515,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/RUN.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/RUN.lua"
         },
         {
           "path": "data/jobs/SAM.lua",
           "sha256": "73bbbf810247edc0b06019db0c5f01fe9be6f4f1905b7c2364724e8f445df901",
           "size": 3813,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/SAM.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/SAM.lua"
         },
         {
           "path": "data/jobs/SCH.lua",
           "sha256": "9364c83cdef1a458bd0ea133488597a07e201ab45e8a6c1ffe2b2438d04bc6a2",
           "size": 6271,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/SCH.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/SCH.lua"
         },
         {
           "path": "data/jobs/SMN.lua",
           "sha256": "25b4f8cd752bf189af7894f6f2c7f5160d70be9f0729db4d59b07f4b38d02549",
           "size": 6357,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/SMN.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/SMN.lua"
         },
         {
           "path": "data/jobs/THF.lua",
           "sha256": "821e8e0912152a2550f7ba803fe0b476f8c9ba8d8ad55bf70b7e5e5ae249a277",
           "size": 3882,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/THF.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/THF.lua"
         },
         {
           "path": "data/jobs/WAR.lua",
           "sha256": "4cb21660dbd924adeb19256a7e1f9b6b78a4385862d4272d3ad130a957c3ede0",
           "size": 3636,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/WAR.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/WAR.lua"
         },
         {
           "path": "data/jobs/WHM.lua",
           "sha256": "710359658826e02fa541ec65587fdc74790d78a8aa54924ae297c4f0967766d4",
           "size": 5828,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/jobs/WHM.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/jobs/WHM.lua"
         },
         {
           "path": "data/latents.lua",
           "sha256": "a5ce570b00cb51bfaf10de8ea408e7f9acfb34052dd43cb2a97c35c7fe53f2f2",
           "size": 19246,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/latents.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/latents.lua"
         },
         {
           "path": "data/mods.lua",
           "sha256": "78c0f62a427e17a55c162b3522775004780d910d117974c161f434c5682346d3",
           "size": 19212,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/mods.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/mods.lua"
         },
         {
           "path": "data/slotblocks.lua",
           "sha256": "e268407556a88b0fbca4c45c81f50a8b24ee2f5b51fbbee21c2a4309119ffd80",
           "size": 4646,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/slotblocks.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/slotblocks.lua"
         },
         {
           "path": "data/traits.lua",
           "sha256": "79fc74c92da99c96ea6317c089daec4a96e29dbe41429b38c5df7c6a2c4fd0ba",
           "size": 27485,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/traits.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/traits.lua"
         },
         {
           "path": "data/weaponskills.lua",
           "sha256": "6f2aa1c9f358c56ada44ddf7fef624a462ea10a25a48705ae12b71c12efa3acc",
           "size": 20230,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/weaponskills.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/weaponskills.lua"
         },
         {
           "path": "data/wselements.lua",
           "sha256": "80eff92bcf04cb92b1bd5ad009ad733ab9e2b6bb865e12d77eaf716fd018986d",
           "size": 1376,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/data/wselements.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/data/wselements.lua"
         },
         {
           "path": "init.lua",
           "sha256": "7a48d1804ca4b934148daa62fa50f6f2fbaf05d188672979fa826d636a308a63",
           "size": 3431,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/init.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/init.lua"
         },
         {
           "path": "mod.toml",
           "sha256": "b3075dc234d5565cefb3a061211a6e8b034cf188dea2394b661383eb4b746c2e",
           "size": 5113,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/mod.toml"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/mod.toml"
         },
         {
           "path": "src/build/bis.lua",
           "sha256": "b3a0d9ac3695d2bfa2e8557ed60147bc20a0c2d18939356144e8adf34975e76d",
           "size": 51647,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/bis.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/bis.lua"
         },
         {
           "path": "src/build/blu.lua",
           "sha256": "04203420f5de1128199346a0657fafecf404ae71b1e9c4afd0edd90840d8de6b",
           "size": 4510,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/blu.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/blu.lua"
         },
         {
           "path": "src/build/pick.lua",
           "sha256": "f93999b32ed41eb9bb7c0955b37f8b847fbd4e1eb01cb49fffc5b55c1c772bb4",
           "size": 14342,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/pick.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/pick.lua"
         },
         {
           "path": "src/build/run.lua",
           "sha256": "6d79283258cb77308f5109ee9593cc0e5bbe4b31b2e0e6c7e62c638777c4e31d",
           "size": 37174,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/run.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/run.lua"
         },
         {
           "path": "src/build/server.lua",
           "sha256": "8dedc249099f2e1a09784f72498ba3fe6add6a46ba928ed9867ee333a68e77ed",
           "size": 9584,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/server.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/server.lua"
         },
         {
           "path": "src/build/sets.lua",
           "sha256": "e9cab1e8ed61caffd558fe17fd1e3625ad2d558dec86ddf651505143d9c3842a",
           "size": 27275,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/sets.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/sets.lua"
         },
         {
           "path": "src/build/stats.lua",
           "sha256": "c4c20a1ffe9de90838d50347d57c059da2fdb45d8b38dce1fb3ff0ead7412f05",
           "size": 18941,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/stats.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/stats.lua"
         },
         {
           "path": "src/build/window.lua",
           "sha256": "f63998010893d402238f7cfda20c4efab1fa90cf037953d1f1800bac1b5263b4",
           "size": 10527,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/window.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/window.lua"
         },
         {
           "path": "src/build/ws.lua",
           "sha256": "ed75f281fa4429df5a12e439fdbb8783dd23f048730ff134b9029ecbe462f43d",
           "size": 31220,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/build/ws.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/build/ws.lua"
         },
         {
           "path": "src/compat.lua",
           "sha256": "f95f7cdff5e89d6e02fbcc39427a6039af959570b7c23d8bc816f62257be8a9e",
           "size": 5247,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/compat.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/compat.lua"
         },
         {
           "path": "src/core.lua",
           "sha256": "118f28eacf748b1a9820ba5811c8dddc4995c17051295dc817a6dd99c875a81e",
           "size": 13048,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/core.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/core.lua"
         },
         {
           "path": "src/lac.lua",
           "sha256": "b8eb4ddd421798d63e5e042a5f2ccbccfd174c4435c0bc38e3993bc72a42f5b6",
           "size": 22446,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/lac.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/lac.lua"
         },
         {
           "path": "src/names.lua",
           "sha256": "3339fc27f8a2d66e93ad92cb7df5b151be344a04df81e6e3619b4e587b403750",
           "size": 4242,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/names.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/names.lua"
         },
         {
           "path": "src/trust_window.lua",
           "sha256": "0bf10bcf63fda27c06bb7b799d84f677c149c2585ca1aaa9cc735011cadeb851",
           "size": 6462,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/trust_window.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/trust_window.lua"
         },
         {
           "path": "src/trusts.lua",
           "sha256": "a1af094b4fad90a83a3a413a09a819cbc17e5c461a4a7e80170f3a382ee2f2f2",
           "size": 27657,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/trusts.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/trusts.lua"
         },
         {
           "path": "src/vg.lua",
           "sha256": "a33d569ecbd1eecbbf03d4e7359a5a133d63fda23dd8022f9da6f50097528b88",
           "size": 12326,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg.lua"
         },
         {
           "path": "src/vg/data.lua",
           "sha256": "dc922b23f6b224eb85a8cf48006d76e0e7ac5b9fc26cb2a8850e7f57e3a14419",
           "size": 1503,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/data.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/data.lua"
         },
         {
           "path": "src/vg/lists.lua",
           "sha256": "1d04add411c6d56198a0f87bcaa40a625a974f5a39b58ff9b5ed28a768952224",
           "size": 6041,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/lists.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/lists.lua"
         },
         {
           "path": "src/vg/pieces.lua",
           "sha256": "367e9255bf930735647f24c1edefc6b0f0300c0e7f33b79aba342747b16c21db",
           "size": 5056,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/pieces.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/pieces.lua"
         },
         {
           "path": "src/vg/plan.lua",
           "sha256": "7056ded3c1e1963e89304ecc0b98898175d2fbef51a21150b0bfdee5079c6092",
           "size": 19990,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/plan.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/plan.lua"
         },
         {
           "path": "src/vg/player.lua",
           "sha256": "7c9fd1d6edd7c505d7710343e90efde724e12c58615cf0f3dd07ffe155026d1f",
           "size": 5434,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/player.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/player.lua"
         },
         {
           "path": "src/vg/roles.lua",
           "sha256": "94ad94ce1f89335a66a84b8da515eada38c80717d3c85f13baa58e52f6a01e7e",
           "size": 22862,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/roles.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/roles.lua"
         },
         {
           "path": "src/vg/score.lua",
           "sha256": "398f3a115656b5708eed2e8a07ccf8f5d659b9e7c6966d3bac5663a386ff82d5",
           "size": 14297,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/score.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/score.lua"
         },
         {
           "path": "src/vg/wsguide.lua",
           "sha256": "0c4a4be02c5c5d7b5e16b39cb634baddd73af75e493498711085b53657739cd5",
           "size": 3822,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift-vanadream/src/vg/wsguide.lua"
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/vg/wsguide.lua"
         }
       ],
-      "id": "gearshift-vanadream",
+      "id": "vc-vanagear",
       "kind": "lua",
-      "name": "Gearshift-vanadream",
+      "name": "vc-vanagear",
       "version": "0.1.4"
     },
     {

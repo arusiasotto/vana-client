@@ -1,0 +1,38 @@
+name = "vc-vanatrust"
+version = "0.1.0"
+description = "Vanadreams server: builds gear sets for trusts you call from pieces in your bags and sends them with !trustgear. Scores them itself; with vc-vanagear on, pieces your own sets use are left out."
+permissions = ["packets.read", "packets.write", "automation"]
+
+[settings.on]
+type = "bool"
+default = true
+label = "Trust Gear"
+help = "Builds trust sets from your bags and sends !trustgear / !trustuse to the server. Off: nothing is sent."
+
+[settings.grid_scale]
+type = "int"
+default = 150
+min = 80
+max = 200
+step = 5
+scope = "character"
+label = "Grid Scale"
+help = "Size of the trust equipment grid window, as a percent."
+
+[commands.vanatrust]
+help = "Trust gear on Vanadreams: builds sets for party trusts and sends them to the server."
+args = ""
+forms = [
+  { args = "window", help = "Opens the trust gear window." },
+  { args = "on", help = "Starts sending trust gear to the server." },
+  { args = "off", help = "Stops sending to the server." },
+  { args = "send", help = "Sends every set of every trust again." },
+  { args = "rebuild", help = "Builds the trusts' sets again." },
+  { args = "<trust> [<set>]", help = "Shows a trust's sets, or one set's pieces." },
+  { args = "set <trust> <set> <slot> <item|remove|auto>", help = "Picks a piece for one slot of a trust's set." },
+  { args = "use <trust> <on|off> <action>", help = "Switches a spell, ability or weapon skill for a trust (!trustuse)." },
+]
+
+[commands.vt]
+help = "Short alias for /vanatrust."
+args = "<command>"

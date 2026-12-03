@@ -1,0 +1,86 @@
+-- Per-job saved builds in built_sets.json. A save matches job + the gear you carry (owned_sig).
+
+local pick = require("src.build.pick")
+
+local M = {}
+
+local FILE = "built_sets.json"
+
+local function load_db()
+  local text = fs.read(FILE)
+  if not text or text == "" then return { jobs = {} } end
+  local ok, data = pcall(json.decode, text)
+  if not ok or type(data) ~= "table" then return { jobs = {} } end
+  data.jobs = data.jobs or {}
+  return data
+end
+
+local function save_db(data)
+  fs.write(FILE, json.encode(data))
+end
+
+-- Identity for a save: job and bag signature only (level and subjob do not invalidate).
+function M.gear_key(state)
+  return table.concat({ state.job or "", state.owned_sig or "" }, "|")
+end
+
+function M.export(built)
+  local sets = {}
+  for name, r in pairs(built or {}) do
+    local slots = {}
+    for slot, o in pairs(r.slots or {}) do
+      local id = o.pick and o.pick.id
+      if id then slots[tostring(slot)] = id end
+    end
+    if next(slots) then
+      sets[name] = { slots = slots, score = r.score or 0, engine = r.engine == true }
+    end
+  end
+  return sets
+end
+
+function M.import(sets, level)
+  local built = {}
+  for name, entry in pairs(sets or {}) do
+    local r = { slots = {}, score = entry.score or 0, engine = entry.engine, at = level }
+    for slot_s, id in pairs(entry.slots or {}) do
+      local slot = tonumber(slot_s)
+      local rec = pick.item(id)
+      if slot and rec then
+        r.slots[slot] = {
+          pick = { id = id, key = id, rec = rec, s = pick.stats_of(id) },
+          how = "cache",
+        }
+      end
+    end
+    built[name] = r
+  end
+  return built
+end
+
+function M.read_job(state)
+  local job = state.job
+  local sig = state.owned_sig
+  if not job or not sig or sig == "" then return nil end
+  local e = load_db().jobs[job]
+  if not e or e.owned_sig ~= sig or not e.sets then return nil end
+  return e.sets
+end
+
+function M.write_job(state, built)
+  local job = state.job
+  if not job or not next(built or {}) then return end
+  local db = load_db()
+  db.jobs[job] = {
+    owned_sig = state.owned_sig,
+    saved_at = os.time(),
+    sets = M.export(built),
+  }
+  save_db(db)
+end
+
+function M.has_job(state)
+  return M.read_job(state) ~= nil
+end
+
+return M
