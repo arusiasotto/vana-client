@@ -42,6 +42,8 @@ local DIVIDER = { 100, 95, 85, 140 }
 local ROW_H = 17
 local USES_HEAD = 36
 local use_hits = {}
+local LINEUP_ROW = 18
+local lineup_slot_hits = {}
 
 function M.apply_layout_scale()
   local pct = settings.get("grid_scale")
@@ -178,17 +180,52 @@ local function hit_uses(x, y)
   end
 end
 
-local function lineup_slot_rows()
+local function lineup_canvas_w()
+  return math.max(320, M.window_width() - 48)
+end
+
+local function hit_lineup_row(y)
+  for i, h in ipairs(lineup_slot_hits) do
+    if y >= h.y and y < h.y + h.h then return i end
+  end
+end
+
+local function add_lead_mark(out, bx, by, on)
+  out[#out + 1] = { type = "rect", x = bx, y = by + 1, w = 10, h = 10, line = 1, colour = MUTED }
+  if not on then return end
+  local cx, cy = bx + 5, by + 6
+  out[#out + 1] = { type = "tri", x1 = cx - 4, y1 = cy, x2 = cx - 4, y2 = cy - 5, x3 = cx, y3 = cy - 1,
+    colour = GOOD }
+  out[#out + 1] = { type = "tri", x1 = cx - 4, y1 = cy, x2 = cx, y2 = cy - 1, x3 = cx + 5, y3 = cy + 4,
+    colour = GOOD }
+end
+
+local function lineup_slots_draw()
   sync_lineup_slots()
   local lead = lineups.get_lead(view.lineup_name)
-  local rows = {}
-  for i = 1, summon_n() do
+  local nsum = summon_n()
+  local w = lineup_canvas_w()
+  local lead_x = w - 28
+  local out = {}
+  out[#out + 1] = { type = "text", x = 4, y = 2, text = "Slot", size = 1, colour = MUTED }
+  out[#out + 1] = { type = "text", x = 40, y = 2, text = "Trust spell", size = 1, colour = MUTED }
+  out[#out + 1] = { type = "text", x = lead_x + 12, y = 2, text = "Lead", size = 1, align = "right",
+    colour = MUTED }
+  lineup_slot_hits = {}
+  for i = 1, nsum do
+    local y = LINEUP_ROW * i + 2
     local n = view.lineup_slots[i]
     local spell = (n and n ~= "" and n or nil)
-    local mark = spell and lead and lineups.same_spell(lead, spell) and "☑" or "☐"
-    rows[i] = { tostring(i), spell or "(empty)", mark }
+    out[#out + 1] = { type = "text", x = 4, y = y, text = tostring(i), size = 1, colour = { 220, 220, 220, 255 } }
+    out[#out + 1] = { type = "text", x = 40, y = y, text = spell or "(empty)", size = 1,
+      colour = spell and { 220, 220, 220, 255 } or MUTED }
+    if spell then
+      add_lead_mark(out, lead_x + 4, y,
+        lead and lineups.same_spell(lead, spell))
+    end
+    lineup_slot_hits[i] = { x = 0, y = LINEUP_ROW * i, w = w, h = LINEUP_ROW }
   end
-  return rows
+  return out
 end
 
 local function set_lineup_lead(row, redraw)
@@ -282,9 +319,8 @@ local function lineup_elements()
         nsum, lineups.known_count(), nsum) }, TAB_LINEUP),
     page({ type = "dropdown", id = "l_pick", label = "Saved lineup", items = pick_items, at = view.lineup_at }, TAB_LINEUP),
     page({ type = "input", id = "l_name", label = "Lineup name", text = name_text, max = 24 }, TAB_LINEUP),
-    page({ type = "list", id = "l_slots", rows = lineup_slot_rows(), height = nsum, at = 0,
-      columns = { { title = "Slot", width = 40 }, { title = "Trust spell" }, { title = "Lead", width = 36, align = "right" } } },
-      TAB_LINEUP),
+    page({ type = "canvas", id = "l_slots", w = lineup_canvas_w(), h = LINEUP_ROW * (nsum + 1) + 4,
+      draw = lineup_slots_draw() }, TAB_LINEUP),
     page({ type = "text", id = "l_hint", text = busy and "Calling trusts…" or "Call runs /ma for each trust not already in the party.",
       dim = not busy, colour = busy and FAIR or false }, TAB_LINEUP),
     page({ type = "buttons", id = "l_actions",
@@ -344,7 +380,7 @@ function M.draw()
   ui.window(M.WIN, {
     title = "Vanadreams trusts",
     width = M.window_width(),
-    help = "Lineups: click a row with a trust to toggle Lead (☑); empty row picks a spell; Set trust changes a slot.",
+    help = "Lineups: click a row with a trust to toggle Lead (check in the box); empty row picks a spell; Set trust changes a slot.",
     elements = els,
   })
 end
@@ -381,12 +417,14 @@ function M.install()
       redraw()
     elseif (e.kind == "edit" or e.kind == "change") and e.id == "l_name" then
       view.lineup_name = e.text or ""
-    elseif e.kind == "select" and e.id == "l_slots" and e.index then
-      local trust = view.lineup_slots[e.index]
+    elseif e.kind == "click" and e.id == "l_slots" and e.button == "left" then
+      local row = hit_lineup_row(e.y)
+      if not row then return end
+      local trust = view.lineup_slots[row]
       if trust and trust ~= "" then
-        set_lineup_lead(e.index, redraw)
+        set_lineup_lead(row, redraw)
       else
-        pick_lineup_slot(e.index, redraw)
+        pick_lineup_slot(row, redraw)
       end
     elseif e.kind == "press" and e.id == "l_actions" then
       if e.index == 1 then
