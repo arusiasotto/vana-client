@@ -15,14 +15,6 @@ default = true
 label = "Set Builder"
 help = "Builds every set of your job from the gear you hold (//vg shows them). With Wear These Sets on in that window, it wears them around your actions when no LuAshitacast profile is loaded for the job."
 
-[settings.build]
-type = "enum"
-default = "Manual"
-options = ["Manual", "Auto"]
-scope = "character"
-label = "Set builds"
-help = "Manual: load saved sets from built_sets.json for each job until your worn/carry gear changes; use Rebuild in //vg or /vg build after new loot. Auto: rebuild every set in the background when job, level or gear changes."
-
 [settings.engine]
 type = "bool"
 default = true

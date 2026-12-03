@@ -194,6 +194,39 @@ local function warnings(name, def, r)
   return table.concat(out, " ")
 end
 
+local function build_status_block(list)
+  local n, total, active = run.build_progress()
+  if active and total > 0 then
+    local lines = { ("Rebuilding: %d / %d sets."):format(n, total) }
+    local t = run.state.build_track
+    local cur = run.state.current_build
+    local queued = {}
+    for _, s in ipairs(run.state.queue) do queued[s] = true end
+    for _, name in ipairs(list) do
+      local label = set_label(name)
+      if t and t.done[name] then
+        lines[#lines + 1] = "+ " .. label
+      elseif name == cur then
+        lines[#lines + 1] = "> " .. label
+      elseif queued[name] then
+        lines[#lines + 1] = "· " .. label
+      end
+    end
+    return table.concat(lines, "\n"), FAIR
+  end
+  if not run.state.cands_ready then
+    return "Reading your gear and the item list…", nil
+  end
+  local cs = run.cache_status()
+  if cs == "loaded" or cs == "file" then
+    return "Sets loaded from save for this job; Rebuild after new gear.", nil
+  end
+  if cs == "none" and #list > 0 then
+    return "No save for this job yet — press Rebuild once, then again only when gear changes.", FAIR
+  end
+  return "", nil
+end
+
 local function score_line(r)
   if not r then return "Reading your gear and the item list...", nil end
   if r.engine then
@@ -251,11 +284,10 @@ local function player_elements(list)
     out[#out + 1] = page({ type = "text", id = "warn", text = name and def and warnings_cached(name, def, r) or "",
       colour = FAIR })
   end
-  if not run.auto_build() then
-    local cs = run.cache_status()
-    local hint = (cs == "loaded" or cs == "file") and "Manual: saved sets for this job; Rebuild after new gear."
-      or "Manual: use Rebuild once per job, then again when you get new gear."
-    out[#out + 1] = page({ type = "text", id = "save", text = hint, dim = true })
+  local build_text, build_colour = build_status_block(list)
+  if build_text ~= "" then
+    out[#out + 1] = page({ type = "text", id = "build", text = build_text, colour = build_colour or false,
+      dim = not build_colour })
   end
   out[#out + 1] = page({ type = "buttons", id = "actions", items = { "Rebuild", "Wear Now", "Close" } })
   return out
@@ -331,6 +363,16 @@ end
 
 function M.redraw()
   if ui.is_open(M.WIN) then M.draw() end
+end
+
+function M.needs_poll()
+  local st = run.state
+  if not st.ready or not st.cands_ready then return true end
+  local t = st.build_track
+  if t and t.active then return true end
+  if #st.queue > 0 or st.queue_fill or st.build_all then return true end
+  if st.plan_refresh then return true end
+  return false
 end
 
 function M.install()

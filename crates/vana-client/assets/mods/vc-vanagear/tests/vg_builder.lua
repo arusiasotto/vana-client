@@ -39,11 +39,15 @@ res = setmetatable({
 storage = { character = { builder = { jobs = {}, modes = {} } } }
 settings = { get = function(k)
   if k == "cap" then return "Auto" end
-  if k == "build" then return "auto" end
   if k == "engine" then return false end
   return true
 end }
 packets.inject_out = function(d) sent[#sent + 1] = d end
+fs = {
+  data = nil,
+  read = function(_) return fs.data end,
+  write = function(_, text) fs.data = text end,
+}
 
 local run = require("src.build.run")
 local core = require("src.core")
@@ -53,6 +57,8 @@ local function settle()
   run.pump_idle()
 end
 settle()
+run.rebuild()
+run.pump_idle()
 local modes = run.modes()
 
 -- Idle by HP and MP: regen below 60% HP, held until 80%; refresh below 70% MP.
@@ -78,7 +84,7 @@ assert(run.state.built.Idle_Regen and run.state.built.Idle_Regen.slots[4].pick.i
 assert(not run.state.built.TH, "TH built before it was asked for")
 modes.kite, modes.th = true, true
 run.rebuild()
-settle()
+run.pump_idle()
 assert(run.state.built.Movement and run.state.built.TH, "the toggles bring their sets in")
 assert(run.state.built.Movement.slots[8].pick.id == 1102 and run.state.built.TH.slots[6].pick.id == 1103)
 
@@ -98,11 +104,13 @@ local first = worn_slots()
 assert(first[4] == 1, "the regen hat worn from inventory slot 1")
 assert(first[8] == 2 and first[6] == 3, "kite and TH gear over the idle set: boots and gloves")
 run.lock(4, true)
+run.pump_idle()
 sent, core.sent, core.mine = {}, {}, {}
 run.tick()
 assert(worn_slots()[4] == nil, "a locked slot was changed")
 modes.idle = nil
 run.lock("all", false)
+run.pump_idle()
 assert(next(run.locks()) == nil)
 
 -- A weapon of the player's in every set; one that is not carried is refused.
@@ -131,7 +139,7 @@ assert(run.slot_index("ear1") == 11 and run.slot_index("ring2") == 14 and run.sl
 -- Sleeping and Doomed sets, each only where it holds a piece.
 modes.kite, modes.th, modes.idle = nil, nil, nil
 run.rebuild()
-settle()
+run.pump_idle()
 local BUFFS = {}
 game.buffs = function() return BUFFS end
 local function worn_now()

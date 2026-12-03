@@ -24,7 +24,6 @@ storage = { character = { builder = { jobs = {}, modes = {} } } }
 settings = {
   get = function(k)
     if k == "cap" then return "Auto" end
-    if k == "build" then return "manual" end
     if k == "engine" then return false end
     return true
   end,

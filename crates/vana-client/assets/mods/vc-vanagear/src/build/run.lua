@@ -48,7 +48,6 @@ M.H = {
   -- vanagear's engine picks the gear (off: the builder's references).
   engine = function() return settings.get("engine") ~= false end,
   cap_setting = function() return settings.get("cap") end,
-  build_policy = function() return settings.get("build") or "manual" end,
   ws_line = function() return settings.get("ws_line") ~= false end,
   -- Gear Swapping and Set Builder on: the sets are built (worn only with the window's switch on too).
   on = function() return settings.get("on") ~= false and settings.get("builder") ~= false end,
@@ -65,8 +64,11 @@ local state = {
   plan_refresh = nil, queue_fill = false, build_all = false, want_cache = false, cache_key = nil,
   -- built: the sets (stale ones kept through a rebuild); fresh: those built since the last rebuild began.
   built = {}, queue = {}, names = {}, fresh = {}, built_job = nil,
+  build_track = nil, current_build = nil,
 }
 M.state = state
+
+local first_prompted = {}
 
 
 local function saved()
@@ -90,23 +92,18 @@ function M.active() return saved().active == true end
 function M.set_active(on) saved().active = on or nil end
 
 
-function M.auto_build()
-  return M.H.build_policy() ~= "manual"
-end
-
 local function gear_cache_key()
   return cache.gear_key(state)
 end
 
 local function persist_cache()
-  if M.auto_build() then return end
   if not state.job or not state.cands_ready or not next(state.built or {}) then return end
   state.cache_key = gear_cache_key()
   cache.write_job(state, state.built)
 end
 
 local function try_load_cache()
-  if M.auto_build() or not state.job or not state.cands_ready then return false end
+  if not state.job or not state.cands_ready then return false end
   local sets = cache.read_job(state)
   if not sets then return false end
   state.built = cache.import(sets, state.level)
@@ -119,11 +116,51 @@ local function try_load_cache()
 end
 
 function M.cache_status()
-  if M.auto_build() then return nil end
   if not state.job or not state.cands_ready then return "warming" end
   if state.cache_key == gear_cache_key() and next(state.built or {}) then return "loaded" end
   if cache.has_job(state) then return "file" end
   return "none"
+end
+
+function M.maybe_first_build_prompt()
+  if not state.job or not state.cands_ready then return end
+  if cache.has_job(state) or next(state.built or {}) then return end
+  local t = state.build_track
+  if t and t.active then return end
+  if #state.queue > 0 or state.queue_fill or state.build_all then return end
+  if first_prompted[state.job] then return end
+  first_prompted[state.job] = true
+  chat.add(string.format(
+    "vanagear: no saved sets for %s yet — open //vg and press Rebuild, or /vg build.", state.job))
+end
+
+function M.build_progress()
+  local t = state.build_track
+  if not t or not t.active then
+    local n = 0
+    for _ in pairs(state.built or {}) do n = n + 1 end
+    return n, n, false
+  end
+  local n = 0
+  for _ in pairs(t.done) do n = n + 1 end
+  return n, t.total, true
+end
+
+local function finish_build_if_done()
+  local t = state.build_track
+  if not t or not t.active then return end
+  if not state.cands_ready or #state.queue > 0 or state.queue_fill or state.build_all then return end
+  if state.plan_refresh then return end
+  if not state.ready then return end
+  local n = 0
+  for _ in pairs(t.done) do n = n + 1 end
+  if t.total <= 0 or n < t.total then return end
+  t.active = false
+  persist_cache()
+  if not t.announced then
+    t.announced = true
+    chat.add(string.format("vanagear: finished building %d sets for %s (saved).", t.total, state.job or "?"))
+  end
 end
 
 local function bump_built_level()
@@ -291,6 +328,9 @@ function M.build(name)
   state.built[name] = r
   state.fresh = state.fresh or {}
   state.fresh[name] = true
+  if state.build_track and state.build_track.active then
+    state.build_track.done[name] = true
+  end
   persist_cache()
   return r
 end
@@ -333,14 +373,12 @@ function M.rebuild()
   clear_sets_list_cache()
   engine.forget()
   pick.clear_caches()
-  if M.auto_build() then
-    if state.built_job ~= state.job then state.built = {} end
-  else
-    state.built, state.built_job, state.cache_key = {}, state.job, nil
-  end
+  state.built, state.built_job, state.cache_key = {}, state.job, nil
   state.built_job = state.job
   if not state.job then return end
   state.queue_fill, state.build_all = true, true
+  state.build_track = { active = true, done = {}, total = 0, announced = false, job = state.job }
+  state.current_build = nil
   if M.H.engine() then state.plan_refresh = engine.plan_key(ctx()) end
 end
 
@@ -353,7 +391,7 @@ function M.want_first(name)
   table.insert(state.queue, 1, name)
 end
 
--- Job, level and bags. Auto: rebuild when anything changes. Manual: load save per job until gear (owned_sig) changes.
+-- Job, level and bags. Load save per job until gear (owned_sig) changes; rebuild only when you ask.
 function M.refresh()
   if not M.H.on() then return end
   local p = M.H.player()
@@ -371,9 +409,7 @@ function M.refresh()
     if job_changed or gear_changed or level_changed then reset_candidates() end
     state.job, state.level, state.sub, state.owned, state.owned_sig, state.dual =
       job, p.main_level, sub, owned, sig, dual
-    if M.auto_build() then
-      M.rebuild()
-    elseif gear_changed or job_changed or sub_changed then
+    if gear_changed or job_changed or sub_changed then
       state.built, state.built_job, state.cache_key = {}, state.job, nil
       state.queue, state.queue_fill = {}, false
       state.want_cache = true
@@ -402,13 +438,16 @@ end
 
 local function queue_fill_step()
   if not state.queue_fill or not state.cands_ready or not state.job then return false end
-  if not M.auto_build() and not state.build_all then
+  if not state.build_all then
     state.queue_fill = false
     return false
   end
   if M.H.engine() and not sets_list_cache.list then return false end
   for _, s in ipairs(M.job_sets(state.job)) do state.queue[#state.queue + 1] = s end
   state.queue_fill, state.build_all = false, false
+  if state.build_track and state.build_track.active then
+    state.build_track.total = #state.queue
+  end
   return #state.queue > 0
 end
 
@@ -456,9 +495,14 @@ function M.step()
   if plan_step() then return true end
   if queue_fill_step() then return true end
   if #state.queue > 0 then
-    M.build(table.remove(state.queue, 1))
+    local name = table.remove(state.queue, 1)
+    state.current_build = name
+    M.build(name)
+    state.current_build = nil
     return true
   end
+  finish_build_if_done()
+  M.maybe_first_build_prompt()
   return false
 end
 M.frame = M.step

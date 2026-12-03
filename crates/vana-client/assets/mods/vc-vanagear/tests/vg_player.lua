@@ -42,9 +42,13 @@ res = setmetatable({
 storage = { character = { builder = { jobs = {}, modes = {} } } }
 settings = { get = function(k)
   if k == "cap" then return "Auto" end
-  if k == "build" then return "auto" end
   return true
 end }
+fs = {
+  data = nil,
+  read = function(_) return fs.data end,
+  write = function(_, text) fs.data = text end,
+}
 
 local run = require("src.build.run")
 run.RANGES = { { 1, 2 } }
@@ -53,6 +57,8 @@ local function settle()
   run.pump_idle()
 end
 settle()
+run.rebuild()
+run.pump_idle()
 
 -- Sets with a mode are the engine's.
 local cure = assert(run.state.built.Cure, "Cure is built")
@@ -80,10 +86,10 @@ assert(stat_total(cure, "cure") > stat_total(run.state.built.Idle, "cure"), "Cur
 local head = cure.slots[4].pick
 assert(head, "a Cure head")
 run.lock(4, true)
-settle()
+run.pump_idle()
 assert(run.state.built.Cure.slots[4].pick == nil, "the locked head is not in the set")
 run.lock(4, false)
-settle()
+run.pump_idle()
 assert(run.state.built.Cure.slots[4].pick.id == head.id, "unlocked, the head is back")
 
 -- /vg why: the winner leads the list by the engine's weights.

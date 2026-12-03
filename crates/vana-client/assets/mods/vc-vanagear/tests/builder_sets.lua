@@ -42,26 +42,31 @@ storage = { character = { builder = { jobs = {}, modes = {} } } }
 WEEKDAY = 6
 settings = { get = function(k)
   if k == "cap" then return "Auto" end
-  if k == "build" then return "auto" end
   if k == "engine" then return false end
   return true
 end }
 packets.inject_out = function(d) sent[#sent + 1] = d end
+fs = {
+  data = nil,
+  read = function(_) return fs.data end,
+  write = function(_, text) fs.data = text end,
+}
 
 local run = require("src.build.run")
 local core = require("src.core")
 run.RANGES = { { 1001, 1010 } }
 local function settle()
   run.refresh()
-  for _ = 1, 80 do run.frame() end
+  run.pump_idle()
 end
 settle()
+run.rebuild()
+run.pump_idle()
 local nuke = run.state.built.Cure
 assert(nuke, "the Cure set is built")
--- A bag change rebuilds every set; the one built stays in use until built again, and the one an action asks for
--- goes first.
+-- Rebuild clears in memory until each set is built again; the one an action asks for goes first.
 run.rebuild()
-assert(run.state.built.Cure == nuke, "the Cure set dropped by a rebuild")
+assert(not run.state.built.Cure, "rebuild clears sets until they are built again")
 run.pieces("Cure")
 assert(run.state.queue[1] == "Cure", "the asked-for set not first")
 for _ = 1, 80 do run.frame() end
@@ -150,7 +155,9 @@ EQUIP[rs] = nil
 -- (20, not held) is worth getting.
 level = 30
 core.sent = {}
-settle()
+run.refresh()
+run.rebuild()
+run.pump_idle()
 local cure = run.state.built.Cure.slots[4]
 local low = ITEMS[cure.pick.id].name .. " " .. cure.how .. " / " .. (cure.worth and ITEMS[cure.worth.id].name or "none")
 -- The midcast in slot order: the Cure hat, the light obi on Lightsday (waist), the MND ring.

@@ -14,7 +14,7 @@ end
 
 M.LINES = {
   { "/vg", "open the window: your sets, the piece in each slot and why" },
-  { "/vg build", "rebuild the sets now (also happens on job change, level up and new gear)" },
+  { "/vg build", "rebuild every set for your job now (saved per job in built_sets.json)" },
   { "/vg status", "what is running" },
   { "/vg dt [pdt | mdt | all | off]", "damage taken gear over everything else: physical, magic or both" },
   { "/vg tp default | hybrid | acc", "which fighting set you wear" },
@@ -51,9 +51,13 @@ local function status(ctx)
       #(st.owned or {})))
     local cs = run.cache_status()
     if cs == "loaded" then
-      say("Sets loaded from save for this job (Manual). Rebuild after new gear.")
-    elseif cs == "none" and not run.auto_build() then
+      say("Sets loaded from save for this job. Rebuild after new gear.")
+    elseif cs == "none" then
       say("No save for this job yet; /vg build once, then Rebuild only when gear changes.")
+    end
+    local n, total, active = run.build_progress()
+    if active and total > 0 then
+      say(string.format("Building sets: %d / %d.", n, total))
     end
   else
     say("No sets built yet.")

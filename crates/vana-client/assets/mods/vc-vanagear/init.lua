@@ -98,7 +98,7 @@ timer.every(0.4, function()
 end)
 timer.every(3.0, function() builder.refresh() end)
 timer.every(0.5, function()
-  if ui.is_open(builder_window.WIN) then builder_window.redraw() end
+  if ui.is_open(builder_window.WIN) and builder_window.needs_poll() then builder_window.redraw() end
 end)
 events.on("item_change", function() refresh_due = clock() + 0.75 end)
 events.on("settings_changed", function(key)
