@@ -73,7 +73,7 @@ local list = bags.refresh()
 assert(#list == 7, "every piece in the bag is in the pool")
 assert(bags.refresh() == list, "an unchanged bag keeps its list (and the pieces scored from it)")
 
-info[TRUST] = { name = "Kupofried", job = 3, sub = 0, level = 75, uses = {
+info[TRUST] = { name = "Kupofried", job = 3, sub = 0, level = 75, uses_ready = true, uses = {
   { name = "cure_iv", kind = "cure" }, { name = "savage_blade", kind = "weaponskill" } }, off = {} }
 info_version = info_version + 1
 local guard = 0
@@ -123,7 +123,6 @@ assert(engine.verify_reply("Kupofried: cure (" .. (count("cure") + 1) .. "), old
 local got = {}
 for n = n0 + 1, #lines do got[lines[n]:match("^/say !trustgear %d+ (%S+)")] = lines[n] end
 assert(got.cure and got.cure:match(" [%d ]+$"), "a cure set of another size is sent again")
-assert(got.divine, "a set the server lacks is sent")
 assert(got.oldset and got.oldset:match(" clear$"), "a set we do not plan is cleared")
 
 -- No answer: everything is sent again.

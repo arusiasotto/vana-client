@@ -1,5 +1,5 @@
 name = "vc-vanagear"
-version = "0.1.4"
+version = "0.1.5"
 description = "For the Vanadreams server: builds every set of your job from the gear you hold (//vg) with vanagear's engine, and swaps gear around your actions from your LuAshitacast profile. Trust gear is the separate vc-vanatrust mod. Turn stock Gearshift off while this one is on."
 permissions = ["packets.read", "packets.write", "automation"]
 

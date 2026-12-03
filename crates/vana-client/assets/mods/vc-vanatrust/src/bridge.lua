@@ -20,8 +20,7 @@ function M.player_sets()
   return ok and type(sets) == "table" and sets or {}
 end
 
-function M.ready() return bags.ready() end
--- Callable from the chat filter, where the bags cannot be read: the timer scans.
+function M.bags_ready() return bags.ready() end
 function M.refresh_scan() bags.due = true end
 function M.rebuild() engine.rebuild() end
 function M.verify_reply(text) return engine.verify_reply(text) end
@@ -41,15 +40,11 @@ function M.uses_of(id)
 end
 function M.alternatives(t, set, slot) return engine.alternatives(t, set, slot) end
 function M.slot_name(slot) return pick.SLOT_NAMES[slot] end
-function M.slot_labels() return { names = pick.SLOT_NAMES } end
 function M.want_set(id, key) engine.want_set(id, key) end
 function M.progress(id)
   local done, total = engine.progress(id)
   return { done = done, total = total }
 end
-function M.scan_status() return { index_ready = bags.ready(), bags_scanned = bags.ready() } end
-
--- Item ids by name, from what we carry (the window's icons).
 function M.item_ids(name)
   local out = {}
   for _, o in ipairs(bags.owned()) do

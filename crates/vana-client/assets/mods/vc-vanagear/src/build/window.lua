@@ -271,7 +271,7 @@ function M.draw()
   for _, e in ipairs(player_elements(list)) do els[#els + 1] = e end
   ui.window(M.WIN, {
     title = title, width = M.canvas_w() + 32,
-    help = "Your sets built from what you carry. Grid scale is on this mod's Extras page. Trust gear: /vanatrust window.",
+    help = "Your sets built from what you carry. Grid scale is on this mod's Extras page. Trust gear: /vt or /vanatrust.",
     elements = els,
   })
 end
@@ -317,6 +317,7 @@ local function choose_slot(slot, list)
       local c = cands[i - 1]
       hand[pick.SLOT_NAMES[slot]] = { name = c.name, augments = c.augments }
     end
+    run.bump_wear()
     M.draw()
   end)
 end

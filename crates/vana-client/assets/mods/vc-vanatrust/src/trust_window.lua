@@ -1,12 +1,33 @@
--- Trust gear window (/vanatrust window).
+-- Trust gear window (/vanatrust, /vt): lineups tab first, then gear sets.
 
 local trusts = require("src.trusts")
 local bridge = require("src.bridge")
 local grid = require("src.equip_grid")
+local lineups = require("src.lineups")
+local control = require("src.control")
 
 local M = {}
 M.WIN = "vc-vanatrust"
-local view = { trust = 1, set = 1, slot = nil, uses_top = 0 }
+local TAB_LINEUP, TAB_GEAR = 1, 2
+local view = { tab = TAB_LINEUP, trust = 1, set = 1, slot = nil, uses_top = 0,
+  lineup_at = 1, lineup_name = "", lineup_slots = { "", "", "", "", "" } }
+
+local function summon_n()
+  return lineups.max_slots()
+end
+
+local function sync_lineup_slots()
+  local n = summon_n()
+  for i = #view.lineup_slots + 1, n do view.lineup_slots[i] = "" end
+  for i = n + 1, #view.lineup_slots do view.lineup_slots[i] = nil end
+end
+
+local function page(e, tab)
+  e.page = tab
+  return e
+end
+
+local function say_line(text) chat.add("Trust gear: " .. text) end
 
 local SLOT_LABEL = { [0] = "Main", "Sub", "Range", "Ammo", "Head", "Body", "Hands", "Legs", "Feet", "Neck", "Waist",
   "L. Ear", "R. Ear", "L. Ring", "R. Ring", "Back" }
@@ -30,6 +51,11 @@ end
 
 function M.canvas_w()
   return M.USES_GAP + M.USES_W + grid.SIZE + 40
+end
+
+-- One width for both tabs (Gear needs the canvas); avoids the panel jumping when content or help text changes.
+function M.window_width()
+  return math.max(M.canvas_w() + 32, 480)
 end
 
 local function current()
@@ -152,6 +178,128 @@ local function hit_uses(x, y)
   end
 end
 
+local function lineup_slot_rows()
+  sync_lineup_slots()
+  local lead = lineups.get_lead(view.lineup_name)
+  local rows = {}
+  for i = 1, summon_n() do
+    local n = view.lineup_slots[i]
+    local spell = (n and n ~= "" and n or nil)
+    local mark = spell and lead and lineups.same_spell(lead, spell) and "☑" or "☐"
+    rows[i] = { tostring(i), spell or "(empty)", mark }
+  end
+  return rows
+end
+
+local function set_lineup_lead(row, redraw)
+  local trust = view.lineup_slots[row]
+  if not trust or trust == "" then return end
+  local name = view.lineup_name
+  if name == "" then
+    say_line("name the lineup before picking a leader")
+    return
+  end
+  local cur = lineups.get_lead(name)
+  if cur and lineups.same_spell(cur, trust) then
+    lineups.set_lead(name, nil)
+    say_line("leader cleared")
+  else
+    lineups.set_lead(name, trust)
+    local who = lineups.lead_server_name(trust)
+    if who then control.trustlead({ who }) end
+    say_line((who or trust) .. " is trust leader (!trustlead)")
+  end
+  redraw()
+end
+
+local function pick_lineup_slot_menu(redraw)
+  local labels = {}
+  for i = 1, summon_n() do labels[i] = ("Slot %d"):format(i) end
+  ui.menu(labels, function(i)
+    if i then pick_lineup_slot(i, redraw) end
+  end)
+end
+
+local function lineup_index(names, name)
+  local low = (name or ""):lower()
+  for i, n in ipairs(names) do
+    if n:lower() == low then return i end
+  end
+  return nil
+end
+
+local function load_lineup_at(index, names)
+  if #names == 0 then
+    view.lineup_at = 1
+    view.lineup_name, view.lineup_slots = "", { "", "", "", "", "" }
+    return
+  end
+  index = math.max(1, math.min(index, #names))
+  view.lineup_at = index
+  view.lineup_name = names[index]
+  sync_lineup_slots()
+  local saved = lineups.trim(lineups.get_lineup(names[index]) or {})
+  for i = 1, summon_n() do view.lineup_slots[i] = saved[i] or "" end
+end
+
+local function pick_lineup_slot(row, redraw)
+  local names = lineups.known_names()
+  local items = { "(empty)" }
+  for _, n in ipairs(names) do items[#items + 1] = n end
+  ui.menu(items, function(i)
+    if not i then return end
+    local old = view.lineup_slots[row]
+    view.lineup_slots[row] = i == 1 and "" or items[i]
+    local lname = view.lineup_name
+    if lname ~= "" and old and old ~= "" and lineups.get_lead(lname) and lineups.same_spell(lineups.get_lead(lname), old) then
+      local neu = view.lineup_slots[row]
+      lineups.set_lead(lname, neu ~= "" and neu or nil)
+    end
+    redraw()
+  end)
+end
+
+local function lineup_name_text()
+  if ui.is_open(M.WIN) then
+    local ok, v = pcall(ui.get, M.WIN, "l_name")
+    if ok and v and v.text ~= nil then return v.text end
+  end
+  return view.lineup_name
+end
+
+local function lineup_elements()
+  local saved = lineups.lineup_names()
+  local pick_items = #saved > 0 and saved or { "(none saved yet)" }
+  view.lineup_at = math.max(1, math.min(view.lineup_at, #pick_items))
+  local busy = lineups.busy()
+  local nsum = summon_n()
+  sync_lineup_slots()
+  local name_text = lineup_name_text()
+  local out = {
+    page({ type = "text", id = "l_info",
+      text = string.format(
+        "Summon slots: %d. Learned trust spells: %d (game.spells, ids 896–1023). Lineups use the first %d slots.",
+        nsum, lineups.known_count(), nsum) }, TAB_LINEUP),
+    page({ type = "dropdown", id = "l_pick", label = "Saved lineup", items = pick_items, at = view.lineup_at }, TAB_LINEUP),
+    page({ type = "input", id = "l_name", label = "Lineup name", text = name_text, max = 24 }, TAB_LINEUP),
+    page({ type = "list", id = "l_slots", rows = lineup_slot_rows(), height = nsum, at = 0,
+      columns = { { title = "Slot", width = 40 }, { title = "Trust spell" }, { title = "Lead", width = 36, align = "right" } } },
+      TAB_LINEUP),
+    page({ type = "text", id = "l_hint", text = busy and "Calling trusts…" or "Call runs /ma for each trust not already in the party.",
+      dim = not busy, colour = busy and FAIR or false }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_actions",
+      items = { "Call lineup", "Save", "From party", "Set trust", "Delete" } }, TAB_LINEUP),
+    page({ type = "text", id = "l_ctrl",
+      text = "Trust AI: !trustaggro low/farm/high/nm/defend; defend can add a party member's id to protect them.",
+      dim = true }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_pull", label = "Pull", items = { "Low", "Farm", "High", "NM" } }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_defend", label = "Defend", items = control.defend_button_items() }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_engage", label = "Engage", items = { "On", "Off", "Ask" } }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_lead", label = "Leader", items = { "First called" } }, TAB_LINEUP),
+  }
+  return out
+end
+
 function M.draw()
   M.apply_layout_scale()
   local t, list = current()
@@ -166,33 +314,37 @@ function M.draw()
   local b_queue = trusts.queued()
   local body_w = grid.SIZE + M.USES_GAP + M.USES_W
   local els = {
-    { type = "dropdown", id = "t_trust", label = "Trust", items = #names > 0 and names or { "-" }, at = view.trust },
-    { type = "text", id = "t_info", text = info_text, colour = info_colour or false },
-    { type = "dropdown", id = "t_set", label = "Set", items = #labels > 0 and labels or { "-" }, at = view.set,
-      tip = "A set goes on over Engaged while its action goes off." },
-    { type = "text", id = "t_when", text = entry and ("Worn for " .. entry.when .. ".") or (t and trusts.info_of(t) and
-      (#plan == 0 and "Building sets from your bags (item index may still be warming)…"
-        or "Pick a set when the list fills in.") or "Waiting for the server's answer."),
-      dim = true },
-    { type = "text", id = "t_build", text = t and built_total > 0 and
-      ("Sets built for this trust: " .. built_n .. " / " .. built_total) or "", dim = true },
-    { type = "canvas", id = "t_gear", w = body_w, h = grid.SIZE,
-      draw = entry and trust_body(t, entry) or {},
-      tip = "Equipment grid and Uses panel. Click a slot or an action." },
-    { type = "text", id = "t_slot_detail", text = entry and slot_detail(t, entry) or "", dim = true },
-    { type = "text", id = "t_status", text = b_queue > 0 and (b_queue .. " line" .. (b_queue == 1 and "" or "s")
-      .. " waiting to go to the server.")
-      or (built_total > 0 and built_n < built_total and
-        ("Built " .. built_n .. "/" .. built_total .. " sets for this trust — grid fills as sets finish."))
-      or (entry and next(trusts.final_of_set(t, entry.key)) and "Everything has been sent.")
-      or (built_total > 0 and "Waiting for this set's gear (use Rebuild trusts or wait a few seconds).")
-      or "Everything has been sent.", colour = b_queue > 0 and FAIR or GOOD },
-    { type = "buttons", id = "t_actions", items = { "Send all again", "Rebuild trusts", "Reset set" } },
+    { type = "tabs", id = "tabs", items = { "Lineups", "Gear" }, at = view.tab },
   }
+  for _, e in ipairs(lineup_elements()) do els[#els + 1] = e end
+  els[#els + 1] = page({ type = "dropdown", id = "t_trust", label = "Trust", items = #names > 0 and names or { "-" },
+    at = view.trust }, TAB_GEAR)
+  els[#els + 1] = page({ type = "text", id = "t_info", text = info_text, colour = info_colour or false }, TAB_GEAR)
+  els[#els + 1] = page({ type = "dropdown", id = "t_set", label = "Set", items = #labels > 0 and labels or { "-" },
+    at = view.set }, TAB_GEAR)
+  els[#els + 1] = page({ type = "text", id = "t_when", text = entry and ("Worn for " .. entry.when .. ".") or (t and trusts.info_of(t) and
+    (#plan == 0 and "Building sets from your bags (item index may still be warming)…"
+      or "Pick a set when the list fills in.") or "Waiting for the server's answer."),
+    dim = true }, TAB_GEAR)
+  els[#els + 1] = page({ type = "text", id = "t_build", text = t and built_total > 0 and
+    ("Sets built for this trust: " .. built_n .. " / " .. built_total) or "", dim = true }, TAB_GEAR)
+  els[#els + 1] = page({ type = "canvas", id = "t_gear", w = body_w, h = grid.SIZE,
+    draw = entry and trust_body(t, entry) or {} }, TAB_GEAR)
+  els[#els + 1] = page({ type = "text", id = "t_slot_detail", text = entry and slot_detail(t, entry) or "", dim = true },
+    TAB_GEAR)
+  els[#els + 1] = page({ type = "text", id = "t_status", text = b_queue > 0 and (b_queue .. " line" .. (b_queue == 1 and "" or "s")
+    .. " waiting to go to the server.")
+    or (built_total > 0 and built_n < built_total and
+      ("Built " .. built_n .. "/" .. built_total .. " sets for this trust — grid fills as sets finish."))
+    or (entry and next(trusts.final_of_set(t, entry.key)) and "Everything has been sent.")
+    or (built_total > 0 and "Waiting for this set's gear (use Rebuild trusts or wait a few seconds).")
+    or "Everything has been sent.", colour = b_queue > 0 and FAIR or GOOD }, TAB_GEAR)
+  els[#els + 1] = page({ type = "buttons", id = "t_actions", items = { "Send all again", "Rebuild trusts", "Reset set" } },
+    TAB_GEAR)
   ui.window(M.WIN, {
-    title = "Vanadreams trust gear",
-    width = M.canvas_w(),
-    help = "Trust sets built from your bags (pieces your vc-vanagear sets use are left out). Grid scale is on this mod's settings.",
+    title = "Vanadreams trusts",
+    width = M.window_width(),
+    help = "Lineups: click a row with a trust to toggle Lead (☑); empty row picks a spell; Set trust changes a slot.",
     elements = els,
   })
 end
@@ -221,7 +373,71 @@ end
 function M.install()
   ui.on(M.WIN, function(_, e)
     local redraw = function() M.draw() end
-    if e.kind == "set" and e.id == "t_trust" then
+    if e.kind == "set" and e.id == "tabs" then
+      view.tab = e.index
+      redraw()
+    elseif e.kind == "set" and e.id == "l_pick" then
+      load_lineup_at(e.index, lineups.lineup_names())
+      redraw()
+    elseif (e.kind == "edit" or e.kind == "change") and e.id == "l_name" then
+      view.lineup_name = e.text or ""
+    elseif e.kind == "select" and e.id == "l_slots" and e.index then
+      local trust = view.lineup_slots[e.index]
+      if trust and trust ~= "" then
+        set_lineup_lead(e.index, redraw)
+      else
+        pick_lineup_slot(e.index, redraw)
+      end
+    elseif e.kind == "press" and e.id == "l_actions" then
+      if e.index == 1 then
+        local lead = view.lineup_name ~= "" and lineups.get_lead(view.lineup_name) or nil
+        lineups.call(lineups.trim(view.lineup_slots), say_line, { lead = lead })
+        redraw()
+      elseif e.index == 2 then
+        view.lineup_name = lineup_name_text()
+        local ok, msg = lineups.save_lineup(view.lineup_name, lineups.trim(view.lineup_slots))
+        if ok then
+          say_line(("%s saved (%s)"):format(view.lineup_name, table.concat(msg, ", ")))
+          local all = lineups.lineup_names()
+          load_lineup_at(lineup_index(all, view.lineup_name) or 1, all)
+        else
+          say_line(msg)
+        end
+        redraw()
+      elseif e.index == 3 then
+        local from = lineups.from_party()
+        if #from == 0 then
+          say_line("no trusts in the party (slots 2–6)")
+        else
+          sync_lineup_slots()
+          for i = 1, summon_n() do view.lineup_slots[i] = from[i] or "" end
+          say_line("loaded " .. table.concat(from, ", "))
+        end
+        redraw()
+      elseif e.index == 4 then
+        pick_lineup_slot_menu(redraw)
+      elseif e.index == 5 then
+        if lineups.delete_lineup(view.lineup_name) then
+          say_line(view.lineup_name .. " deleted")
+          view.lineup_name = ""
+          load_lineup_at(1, lineups.lineup_names())
+        else
+          say_line("pick a lineup name to delete")
+        end
+        redraw()
+      end
+    elseif e.kind == "press" and e.id == "l_pull" then
+      local modes = { "low", "farm", "high", "nm" }
+      control.pull({ modes[e.index] })
+    elseif e.kind == "press" and e.id == "l_defend" then
+      if e.index then control.defend_button(e.index) end
+    elseif e.kind == "press" and e.id == "l_engage" then
+      if e.index == 1 then control.trustengage({ "on" })
+      elseif e.index == 2 then control.trustengage({ "off" })
+      elseif e.index == 3 then control.trustengage({}) end
+    elseif e.kind == "press" and e.id == "l_lead" and e.index == 1 then
+      control.trustlead({ "first" })
+    elseif e.kind == "set" and e.id == "t_trust" then
       view.trust, view.set, view.slot, view.uses_top = e.index, 1, nil, 0
       redraw()
     elseif e.kind == "set" and e.id == "t_set" then
@@ -258,7 +474,7 @@ function M.install()
         local te = current()
         local en = te and set_entry(te)
         if te and en then trusts.want_set_visible(te, en) end
-        trusts.rebuild_push(4)
+        trusts.rebuild()
         redraw()
       elseif e.index == 3 and entry then
         trusts.reset_set(t, entry.name)
@@ -270,12 +486,30 @@ end
 
 function M.toggle()
   if ui.is_open(M.WIN) then ui.close(M.WIN) return end
+  view.tab = TAB_LINEUP
+  load_lineup_at(view.lineup_at, lineups.lineup_names())
   M.draw()
   ui.open(M.WIN)
 end
 
 function M.redraw()
   if ui.is_open(M.WIN) then M.draw() end
+end
+
+-- Full ui.window() rebuild is expensive and resets inputs unless we ui.get them back; poll only while something moves.
+function M.needs_poll()
+  if lineups.busy() then return true end
+  if trusts.queued() > 0 then return true end
+  if view.tab ~= TAB_GEAR then return false end
+  local list = trusts.called()
+  if #list == 0 then return false end
+  for _, t in ipairs(list) do
+    local n, total = trusts.build_progress(t)
+    if total > 0 and n < total then return true end
+    local i = trusts.info_of(t)
+    if i and #trusts.plan_of(t) == 0 and i.uses_ready then return true end
+  end
+  return false
 end
 
 return M

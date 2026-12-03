@@ -12,6 +12,7 @@ M.H = {
 M.EQUIP_BAGS = { 0, 8, 10, 11, 12, 13, 14, 15, 16 }
 
 local owned, sig, hash = nil, nil, nil
+M.due = false
 
 -- Rescans; the list is kept (with the pieces scored from it) while the signature stays the same.
 function M.refresh()

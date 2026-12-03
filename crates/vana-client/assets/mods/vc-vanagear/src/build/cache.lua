@@ -19,9 +19,9 @@ local function save_db(data)
   fs.write(FILE, json.encode(data))
 end
 
--- Identity for a save: job and bag signature only (level and subjob do not invalidate).
+-- Identity for a save: job, bags, and support job (Vanadreams: which extra pieces count).
 function M.gear_key(state)
-  return table.concat({ state.job or "", state.owned_sig or "" }, "|")
+  return table.concat({ state.job or "", state.owned_sig or "", tostring(state.sub or 0) }, "|")
 end
 
 function M.export(built)

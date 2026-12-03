@@ -1671,18 +1671,6 @@
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/names.lua"
         },
         {
-          "path": "src/trust_window.lua",
-          "sha256": "0bf10bcf63fda27c06bb7b799d84f677c149c2585ca1aaa9cc735011cadeb851",
-          "size": 6462,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/trust_window.lua"
-        },
-        {
-          "path": "src/trusts.lua",
-          "sha256": "a1af094b4fad90a83a3a413a09a819cbc17e5c461a4a7e80170f3a382ee2f2f2",
-          "size": 27657,
-          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanagear/src/trusts.lua"
-        },
-        {
           "path": "src/vg.lua",
           "sha256": "a33d569ecbd1eecbbf03d4e7359a5a133d63fda23dd8022f9da6f50097528b88",
           "size": 12326,

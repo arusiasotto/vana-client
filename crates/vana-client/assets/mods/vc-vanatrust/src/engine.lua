@@ -1,9 +1,7 @@
--- Trust set scoring with vanagear's engine (src/vg, copied from vc-vanagear by data/vanatrust_sync.py), in this mod's
--- own VM: its heap and time budget are not the player builder's.
-
 local pick = require("src.build.pick")
 local bags = require("src.bags")
 local cache = require("src.cache")
+local party = require("src.party")
 local vplan = require("src.vg.plan")
 local score = require("src.vg.score")
 local pieces_of = require("src.vg.pieces")
@@ -11,8 +9,6 @@ local vdata = require("src.vg.data")
 
 local M = {}
 
--- Set by src/trusts.lua (or tests): snapshot() -> {info, info_version, own, sent}, enqueue(key, line),
--- set_sent(name, map), enabled(), player_sets() -> set -> slot -> item name (vc-vanagear's, when it runs).
 M.client = {}
 
 local function snap()
@@ -25,31 +21,12 @@ end
 
 M.H = {
   party = function() return game.party() end,
-  player = function() return game.player() end,
   job = function(id) return res.job(id) end,
-  ability = function(id) return res.ability(id) end,
   now = function() return clock() end,
 }
 
-local TRUST_ID = 0x01000000
-
-
--- How the server keeps set names: "Savage Blade" -> "savageblade".
-function M.key(name)
-  local s = (name or ""):lower():gsub("%W", "")
-  return s:sub(1, 32)
-end
-
--- The game data's names read nicely: "cure_iv" -> "Cure IV", "savage_blade" -> "Savage Blade".
-local ROMAN = { i = true, ii = true, iii = true, iv = true, v = true, vi = true, vii = true, viii = true, ix = true, x = true }
-function M.pretty(key)
-  local words = {}
-  for w in (key or ""):gmatch("[^_%s]+") do
-    words[#words + 1] = ROMAN[w] and w:upper() or (w:sub(1, 1):upper() .. w:sub(2))
-  end
-  return table.concat(words, " ")
-end
-
+M.key = party.key
+M.pretty = party.pretty
 
 -- What an Engaged set values, by job: one of roles.lua's modes, or "Tank" below.
 M.MODE_FOR = {
@@ -176,16 +153,8 @@ function M.plan(t, uses)
 end
 
 
--- { id, index, name, job (abbreviation), job_id, level, sub, sub_id }, in party order.
 function M.called()
-  local out = {}
-  for _, m in ipairs(M.H.party() or {}) do
-    if m.party == 0 and m.id and m.id >= TRUST_ID then
-      out[#out + 1] = { id = m.id, index = m.index, name = m.name, job_id = m.main_job, job = M.H.job(m.main_job) or "",
-        level = m.main_level or 0, sub_id = m.sub_job, sub = M.H.job(m.sub_job or 0) or "" }
-    end
-  end
-  return out
+  return party.trusts(M.H.party, M.H.job)
 end
 
 
@@ -312,12 +281,14 @@ local function own_sig(t)
   return table.concat(parts, ";")
 end
 
--- The whole of what a trust's sets depend on, as one string: the same after a reload while nothing changed.
-local function signature(t, i, held_sig)
+local function signature(t, i, order, n)
   local uses = {}
-  for _, u in ipairs(i.uses_ready and i.uses or {}) do uses[#uses + 1] = u.name .. ":" .. u.kind end
-  return table.concat({ tostring(bags.sig()), i.uses_ready and "u" or "-", table.concat(uses, ","), t.job_id,
-    sub_of(t), t.level, held_sig, own_sig(t) }, "|")
+  for _, u in ipairs(i.uses or {}) do uses[#uses + 1] = u.name .. ":" .. u.kind end
+  table.sort(uses)
+  local prior = {}
+  for j = 1, n - 1 do prior[#prior + 1] = tostring(order[j].id) end
+  return table.concat({ tostring(bags.sig()), table.concat(uses, ","), t.job_id, sub_of(t), t.level,
+    table.concat(prior, ","), own_sig(t) }, "|")
 end
 
 local want_set = {} -- trust id -> set key (window picked a set before it was built)
@@ -328,7 +299,7 @@ end
 
 -- One set per step so rebuild does not blow the frame budget or Lua heap (four trusts × many sets).
 local function prep_build(t, i, sig, pool)
-  local plan = M.plan(t, i.uses_ready and i.uses or nil)
+  local plan = M.plan(t, i.uses)
   local b = { name = t.name, sig = sig, plan = plan, final = {}, ids = {}, result = {}, done = {}, ndone = 0,
     sent = false }
   built[t.id] = b
@@ -376,9 +347,9 @@ local function refresh(order, n)
   local info = info_tbl()
   local t = order[n]
   local i = info[t.id]
-  if not i or not bags.ready() then return false end
-  local pool, held_sig = pool_for(order, n)
-  local sig = signature(t, i, held_sig)
+  if not i or not i.uses_ready or not bags.ready() then return false end
+  local pool = pool_for(order, n)
+  local sig = signature(t, i, order, n)
   local b = built[t.id]
   if not b or b.sig ~= sig then
     prep_build(t, i, sig, pool)
@@ -390,6 +361,7 @@ local function refresh(order, n)
       b.sent = true
       if not b.cached then cache.put(t.name, b.sig, b.final, b.ids) end
       b._pieces, b._owned_index = nil, nil
+      if M.client.on_built then M.client.on_built(t.name, b.cached) end
       M.send(t)
     end
     return false
@@ -409,8 +381,8 @@ end
 local verifying, verified = {}, {}
 M.VERIFY_WAIT = 10
 
-local function send_set(t, key, ids)
-  enqueue(t.id .. " " .. key, string.format("/say !trustgear %d %s %s", t.id, key, ids))
+local function send_set(id, key, ids)
+  enqueue(id .. " " .. key, string.format("/say !trustgear %d %s %s", id, key, ids))
 end
 
 local function verify(t)
@@ -421,29 +393,23 @@ local function verify(t)
   enqueue(t.id .. " ?", string.format("/say !trustgear %d", t.id))
 end
 
-local function trust_of(id)
-  for _, t in ipairs(M.called()) do
-    if t.id == id then return t end
-  end
-end
-
 -- Puts the server's sets right against ours. have: set key -> piece count (nil: everything is sent).
 local function reconcile(id, have)
-  local b, t = built[id], trust_of(id)
-  if not b or not t then return end
+  local b = built[id]
+  if not b then return end
   local planned = {}
   for _, e in ipairs(b.plan) do
     local ids, n = b.ids[e.key], 0
     for _ in pairs(b.final[e.key] or {}) do n = n + 1 end
     planned[e.key] = true
     if ids and ids ~= "clear" then
-      if not have or have[e.key] ~= n then send_set(t, e.key, ids) end
+      if not have or have[e.key] ~= n then send_set(id, e.key, ids) end
     elseif have and have[e.key] then
-      send_set(t, e.key, "clear")
+      send_set(id, e.key, "clear")
     end
   end
   for key in pairs(have or {}) do
-    if not planned[key] then send_set(t, key, "clear") end
+    if not planned[key] then send_set(id, key, "clear") end
   end
 end
 
@@ -451,6 +417,7 @@ end
 -- when it was ours to read (the line is then hidden). A set missing there or holding a different number of pieces is
 -- sent again, one there we do not plan is cleared. Runs in the chat filter: no game state.
 function M.verify_reply(text)
+  if not text:match("%w+ %(%d+%)") then return false end
   local tname, list = text:match("^(.-): (.+)$")
   if not tname then return false end
   local tkey = M.key(tname)
@@ -490,7 +457,7 @@ function M.send(t, all)
     if ids ~= "clear" then now[entry.key] = ids end
     if all or had[entry.key] ~= now[entry.key] then
       changed = true
-      send_set(t, entry.key, ids)
+      send_set(t.id, entry.key, ids)
     elseif now[entry.key] then
       verify(t)
     end
@@ -506,7 +473,6 @@ function M.send(t, all)
 end
 
 
--- Called from the builder's worker when it has nothing left to do: one trust's sets again if they changed.
 function M.step()
   if not M.client.snapshot then return false end
   local enabled = M.client.enabled and M.client.enabled()
@@ -565,15 +531,6 @@ function M.send_id(id, all)
   end
 end
 
--- What you picked for a slot of a set: an item name, "remove" or nil.
-function M.own_pick(t, set_name, slot_name)
-  local own = saved().own[t.name]
-  return own and own[set_name] and own[set_name][slot_name]
-end
-
--- value: an item name, "remove", or nil for automatic.
--- The pieces we carry that the trust's job and level may wear in a slot, the set's best first: {name, score}. The score
--- is the piece's own weighted stats for the set (caps and set bonuses need a whole set).
 function M.alternatives(t, set_name, slot)
   local entry
   for _, e in ipairs(M.plan_of(t)) do
@@ -610,8 +567,6 @@ function M.uses_of(t)
   end
   return out
 end
-
-function M.info_of(t) return info_tbl()[t.id] end
 
 function M.forget_trust(id)
   local b = built[id]

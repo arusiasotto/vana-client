@@ -364,15 +364,16 @@ function M.refresh()
   local sub = p.sub_job or 0
   local dual = dual_wield()
   local job_changed = job ~= state.job
+  local sub_changed = sub ~= (state.sub or 0)
   local gear_changed = sig ~= state.owned_sig or dual ~= state.dual
-  local level_changed = p.main_level ~= state.level or sub ~= state.sub
+  local level_changed = p.main_level ~= state.level or sub_changed
   if job_changed or gear_changed or level_changed then
     if job_changed or gear_changed or level_changed then reset_candidates() end
     state.job, state.level, state.sub, state.owned, state.owned_sig, state.dual =
       job, p.main_level, sub, owned, sig, dual
     if M.auto_build() then
       M.rebuild()
-    elseif gear_changed or job_changed then
+    elseif gear_changed or job_changed or sub_changed then
       state.built, state.built_job, state.cache_key = {}, state.job, nil
       state.queue, state.queue_fill = {}, false
       state.want_cache = true
@@ -1086,6 +1087,11 @@ function M.set_weapon(slot_name, item)
   b.weapons[slot_name] = name
   last_sig = nil
   return true, name
+end
+
+-- Hand picks changed: the auto-wear tick should run again.
+function M.bump_wear()
+  last_sig = nil
 end
 
 -- /vg set <set> <slot> <item | auto>: one slot of a built set by hand, as the window's lists do.

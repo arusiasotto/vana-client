@@ -1,5 +1,5 @@
 name = "vc-vanatrust"
-version = "0.1.0"
+version = "0.1.5"
 description = "Vanadreams server: builds gear sets for trusts you call from pieces in your bags and sends them with !trustgear. Scores them itself; with vc-vanagear on, pieces your own sets use are left out."
 permissions = ["packets.read", "packets.write", "automation"]
 
@@ -19,10 +19,20 @@ scope = "character"
 label = "Grid Scale"
 help = "Size of the trust equipment grid window, as a percent."
 
+[settings.summon_slots]
+type = "enum"
+default = "Auto"
+options = ["Auto", "3", "4", "5"]
+scope = "character"
+label = "Trust summon slots"
+help = "Auto: 3, or 4/5 with Rhapsody in White (KI 2884) / Rhapsody in Crimson (KI 2887), same as retail and Vanadreams."
+
 [commands.vanatrust]
 help = "Trust gear on Vanadreams: builds sets for party trusts and sends them to the server."
 args = ""
 forms = [
+  { args = "", help = "Opens the trust gear window." },
+  { args = "help", help = "Lists commands and each trust's status." },
   { args = "window", help = "Opens the trust gear window." },
   { args = "on", help = "Starts sending trust gear to the server." },
   { args = "off", help = "Stops sending to the server." },
@@ -35,4 +45,28 @@ forms = [
 
 [commands.vt]
 help = "Short alias for /vanatrust."
-args = "<command>"
+args = ""
+forms = [
+  { args = "", help = "Opens the trust gear window." },
+  { args = "help", help = "Lists commands and each trust's status." },
+]
+
+[commands.pull]
+help = "Vanadreams: shortcut for !trustaggro (low, farm, high, nm)."
+args = "<mode>"
+
+[commands.defend]
+help = "Vanadreams: shortcut for !trustaggro defend me|p2|p3|p4."
+args = "<who>"
+
+[commands.trustengage]
+help = "Vanadreams: shortcut for !trustengage [on|off]."
+args = "[on|off]"
+
+[commands.trustlead]
+help = "Vanadreams: shortcut for !trustlead <trust name|first>."
+args = "<name|first>"
+
+[commands.alliance]
+help = "Vanadreams: shortcut for !alliance <player> or off (party leader)."
+args = "<player|off>"

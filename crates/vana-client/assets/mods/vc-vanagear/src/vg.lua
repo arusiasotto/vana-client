@@ -31,7 +31,7 @@ M.LINES = {
   { "/vg upgrades", "pieces in storage that would win a slot" },
   { "/vg set <set> <slot> <item | auto>", "change one slot of a built set (auto: the builder picks again)" },
   { "/vg wear <set>", "put a built set on now" },
-  { "/vanatrust", "trust gear on Vanadreams (vc-vanatrust mod): /vanatrust help" },
+  { "/vanatrust, /vt", "trust gear window (vc-vanatrust); /vanatrust help for commands and status" },
   { "/gs c <word>, /gs equip <set>", "the same as /vg <word> and /vg wear <set>, so GearSwap macros keep working" },
   { "/vg mode <hybrid | acc | pdt | mdt | mb | macc | off>", "Gearshift's toggles" },
   { "/vg file, /vg reload", "which gear file is loaded / read it again" },
@@ -61,7 +61,7 @@ local function status(ctx)
   say(run.active() and "Wearing the built sets." or "Showing the built sets; Wear These Sets is off in the window.")
   local f = ctx.file()
   if f then say("Gear file: " .. f) end
-  say("Trust gear: /vanatrust (vc-vanatrust mod).")
+  say("Trust gear: /vt or /vanatrust (vc-vanatrust mod).")
 end
 
 -- args: the words after /vg. ctx: window(), reload(), file() from init.lua.
