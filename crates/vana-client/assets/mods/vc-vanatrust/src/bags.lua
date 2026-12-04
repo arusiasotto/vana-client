@@ -67,6 +67,7 @@ function M.sig() return hash end
 function M.worn_weapons()
   local out, eq = {}, M.H.equipment() or {}
   for slot = 0, 3 do
+    pick.pace()
     local w = eq[slot]
     local rec = w and w.id and w.id > 0 and pick.item(w.id)
     if rec then out[slot] = rec.name end

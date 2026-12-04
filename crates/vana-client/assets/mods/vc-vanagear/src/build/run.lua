@@ -782,15 +782,24 @@ local function keep_usable(pieces)
   end
 end
 
+local function pieces_copy(pieces)
+  local copy = {}
+  for slot, p in pairs(pieces) do
+    copy[slot] = p and { name = p.name, augments = p.augments } or nil
+  end
+  return copy
+end
+
 -- Returns how many slots it changed, and slots resolve could not find.
-local function wear(pieces, style)
+local function wear(pieces, style, resolve_opt)
   if pieces[3] and keep_ammo() then pieces[3] = nil end
   -- A locked slot (/vg lock) is left as it is.
   for slot in pairs(M.locks()) do pieces[slot] = nil end
   keep_usable(pieces)
-  local list, left = core.resolve(wants(pieces), { log_names = false })
+  local want = wants(pieces)
+  local list, left = core.resolve(want, { log_names = false, force = resolve_opt and resolve_opt.force })
   core.send(core.packets(list, style or "auto", 8))
-  return #list, left
+  return #list, left, want
 end
 
 -- Wears a set now (the window's Wear Now).
@@ -800,12 +809,20 @@ function M.wear_set(name)
     chat.add(("vanagear: %s has no built gear yet — Rebuild first."):format(name or "?"))
     return 0
   end
-  local n, left = wear(pieces, "auto")
-  if n == 0 then
+  -- Force: compare to real equipment and resend even if a prior swap is still in flight.
+  local n, left, want = wear(pieces_copy(pieces), "auto", { force = true })
+  if n == 0 and not core.wants_met(want, { log_names = false }) then
+    n, left = wear(pieces_copy(pieces), "auto", { force = true })
+  end
+  if n > 0 then
+    chat.add(("vanagear: wearing %s (%d piece%s)."):format(name or "?", n, n == 1 and "" or "s"))
+  elseif n == 0 then
     if left and next(left) then
       chat.add(("vanagear: could not find pieces for %s in your bags (check wardrobes)."):format(name or "?"))
-    else
+    elseif core.wants_met(want, { log_names = false }) then
       chat.add(("vanagear: %s is already what you are wearing."):format(name or "?"))
+    else
+      chat.add(("vanagear: %s did not equip — try again or check you are not locked from swapping."):format(name or "?"))
     end
   end
   return n
@@ -1186,8 +1203,8 @@ function M.tick()
   for slot = 0, 15 do sig[#sig + 1] = pieces[slot] and pieces[slot].name or "" end
   sig = name .. "|" .. table.concat(sig, "|")
   if sig == last_sig and not restore then return end
-  last_sig, restore = sig, false
   wear(pieces, "auto")
+  last_sig, restore = sig, false
 end
 
 function M.current() return last_default end

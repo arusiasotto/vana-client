@@ -2,6 +2,7 @@
 
 local trusts = require("src.trusts")
 local bridge = require("src.bridge")
+local bags = require("src.bags")
 local grid = require("src.equip_grid")
 local lineups = require("src.lineups")
 local control = require("src.control")
@@ -55,7 +56,9 @@ local LINEUP_ROW = 18
 local lineup_slot_hits = {}
 local POLL_BUILD, POLL_OTHER = 1.0, 0.5
 local poll_last_stamp, poll_last_draw = nil, 0
+local redraw_queued = false
 local UI_SHARE = 0.0015
+local item_ids_cache_sig, item_ids_by_name = nil, nil
 
 local function pace_ui()
   local t0 = clock()
@@ -98,10 +101,20 @@ local function set_entry(t)
   return plan[view.set], plan
 end
 
+local function rebuild_item_id_cache()
+  local sig = bags.sig()
+  if sig == item_ids_cache_sig and item_ids_by_name then return end
+  item_ids_cache_sig, item_ids_by_name = sig, {}
+  for _, o in ipairs(bags.owned()) do
+    pick.pace()
+    if o.name and o.id and not item_ids_by_name[o.name] then item_ids_by_name[o.name] = o.id end
+  end
+end
+
 local function id_of_name(name)
   if not name or name == "-" then return nil end
-  local ids = bridge.item_ids(name)
-  return ids and ids[1]
+  rebuild_item_id_cache()
+  return item_ids_by_name[name]
 end
 
 local function trust_grid(t, entry)
@@ -439,7 +452,7 @@ end
 
 function M.install()
   ui.on(M.WIN, function(_, e)
-    local redraw = function() M.draw() end
+    local redraw = function() M.redraw() end
     if e.kind == "set" and e.id == "tabs" then
       view.tab = e.index
       redraw()
@@ -468,8 +481,10 @@ function M.install()
     elseif e.kind == "press" and e.id == "l_actions" then
       if e.index == 1 then
         local lead = view.lineup_name ~= "" and lineups.get_lead(view.lineup_name) or nil
-        lineups.call(lineups.trim(view.lineup_slots), say_line, { lead = lead })
-        redraw()
+        timer.after(0, function()
+          lineups.call(lineups.trim(view.lineup_slots), say_line, { lead = lead })
+          M.redraw()
+        end)
       elseif e.index == 2 then
         view.lineup_name = lineup_name_text()
         local ok, msg = lineups.save_lineup(view.lineup_name, lineups.trim(view.lineup_slots))
@@ -587,7 +602,13 @@ function M.toggle()
 end
 
 function M.redraw()
-  if ui.is_open(M.WIN) then M.draw() end
+  if not ui.is_open(M.WIN) or redraw_queued then return end
+  redraw_queued = true
+  timer.after(0, function()
+    redraw_queued = false
+    if not ui.is_open(M.WIN) then return end
+    M.draw()
+  end)
 end
 
 function M.reset_poll()

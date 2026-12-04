@@ -196,8 +196,17 @@ local function needed(groups, into)
 end
 
 -- Our own sets as names (set name -> slot -> item name), from vc-vanagear; none without it.
+local player_sets_cache = nil
+
+local function invalidate_player_sets()
+  player_sets_cache = nil
+end
+
 local function player_sets()
-  return M.client.player_sets and M.client.player_sets() or {}
+  if player_sets_cache == nil then
+    player_sets_cache = M.client.player_sets and M.client.player_sets() or {}
+  end
+  return player_sets_cache
 end
 
 -- The weapons and ammo we wear now: not ours to give away.
@@ -231,6 +240,7 @@ local function pool_for(order, upto)
   local left, pool = {}, {}
   for k, n in pairs(held) do left[k] = n end
   for _, o in ipairs(bags.owned()) do
+    pick.pace()
     local key = (o.name or ""):lower()
     if (left[key] or 0) > 0 then
       left[key] = left[key] - 1
@@ -323,6 +333,7 @@ local function prep_build(t, i, sig, pool)
   end
   local owned_index = {}
   for _, o in ipairs(bags.owned()) do
+    pick.pace()
     local key = (o.name or ""):lower()
     if not owned_index[key] then owned_index[key] = o.id end
   end
@@ -500,11 +511,13 @@ function M.rebuild()
   pick.clear_stats_cache()
   for id in pairs(built) do built[id].sig = nil end
   checked_at = 0
+  invalidate_player_sets()
 end
 
 
 function M.note_pick()
   checked_at = 0
+  invalidate_player_sets()
 end
 
 -- What a trust's sets are now: {name, key, def, when}, in order (empty until it has answered).

@@ -1,5 +1,5 @@
 name = "vc-vanatrust"
-version = "0.1.9"
+version = "0.1.10"
 description = "Vanadreams server: builds gear sets for trusts you call from pieces in your bags and sends them with !trustgear. Scores them itself; with vc-vanagear on, pieces your own sets use are left out."
 permissions = ["packets.read", "packets.write", "automation"]
 

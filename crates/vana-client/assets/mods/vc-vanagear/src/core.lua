@@ -112,7 +112,8 @@ function M.put_by_us(slot, w)
   return m ~= nil and w ~= nil and m.bag == w.bag and m.index == w.index and m.id == w.id
 end
 
-function M.worn()
+function M.worn(opt)
+  opt = opt or {}
   local now, eq = M.H.now(), M.H.equipment() or {}
   local out = {}
   for s = 0, 15 do
@@ -127,7 +128,7 @@ function M.worn()
       end
       M.sent[s], p = nil, nil
     end
-    if p then
+    if p and not opt.actual then
       out[s] = p.index ~= 0 and { bag = p.bag, index = p.index, id = p.id } or nil
     elseif cur.id then
       out[s] = { bag = cur.bag, index = cur.slot, id = cur.id }
@@ -155,20 +156,59 @@ local function wearable(r, slot, p)
 end
 
 local function named(r, name, log_names)
-  if not r then return false end
+  if not r or not name or name == "" then return false end
   local n = name:lower()
   return (r.name and r.name:lower() == n) or (log_names and r.log_name and r.log_name:lower() == n) or false
 end
 
 -- `wants`: {[slot] = {name=, augments=, bag=, priority=, test=, remove=true}} (`test(extdata)`: a further check on the
--- item); `opt`: {log_names, bags (search order)}.
+-- item); `opt`: {log_names, bags (search order), force (ignore in-flight sends; retry manual wears)}.
 -- Returns the changes, in send order: {slot, bag, index, id, priority} (index 0 takes the slot off).
+local function ext_at(items, bag, index)
+  for _, it in ipairs(items(bag)) do
+    if it.slot == index then return it.extdata end
+  end
+end
+
+function M.piece_fits(cur, w, items, opt)
+  if not cur then return false end
+  local r = M.record(cur.id)
+  local ext = ext_at(items, cur.bag, cur.index)
+  local log = opt and opt.log_names
+  return named(r, w.name, log) and (not w.bag or w.bag == cur.bag) and M.augments_match(ext, w.augments, cur.id)
+    and (not w.test or w.test(ext))
+end
+
+-- Whether what is on the character now matches `wants` (not optimistic in-flight sends).
+function M.wants_met(wants, opt)
+  opt = opt or {}
+  local bags = {}
+  local function items(bag)
+    local l = bags[bag]
+    if not l then
+      l = M.H.items(bag) or {}
+      bags[bag] = l
+    end
+    return l
+  end
+  local worn = M.worn({ actual = true })
+  for slot, w in pairs(wants) do
+    if w.remove then
+      if worn[slot] then return false end
+    elseif not M.piece_fits(worn[slot], w, items, opt) then
+      return false
+    end
+  end
+  return true
+end
+
 function M.resolve(wants, opt)
+  opt = opt or {}
   -- A new wear: refusals of earlier ones are not sent again (this one decides each slot).
   M.gen = M.gen + 1
   M.refused = {}
   local p = M.H.player() or {}
-  local worn = M.worn()
+  local worn = M.worn({ actual = true })
   -- Each bag read once: a read is a call into the game, and a wear runs inside the action packet's hook.
   local bags = {}
   local function items(bag)
@@ -179,26 +219,32 @@ function M.resolve(wants, opt)
     end
     return l
   end
+  local now = M.H.now()
   local out, used, left = {}, {}, {}
   local function key(bag, index) return bag * 256 + index end
+  local function pending_ok(slot, w)
+    if opt.force then return false end
+    local pend = M.sent[slot]
+    if not pend or now - pend.at > M.SENT_HOLD then return false end
+    if w.remove then return pend.index == 0 end
+    if pend.index == 0 then return false end
+    local r = M.record(pend.id)
+    local ext = ext_at(items, pend.bag, pend.index)
+    return named(r, w.name, opt.log_names) and M.augments_match(ext, w.augments, pend.id)
+      and (not w.test or w.test(ext))
+  end
   for slot, w in pairs(wants) do
     local cur = worn[slot]
     if w.remove then
       if cur then out[#out + 1] = { slot = slot, bag = 0, index = 0, priority = w.priority or 0 } end
+    elseif M.piece_fits(cur, w, items, opt) then
+      used[key(cur.bag, cur.index)] = true
+    elseif pending_ok(slot, w) then
+      local pend = M.sent[slot]
+      if pend.index ~= 0 then used[key(pend.bag, pend.index)] = true end
+      if cur then used[key(cur.bag, cur.index)] = true end
     else
-      local r = cur and M.record(cur.id)
-      local ext
-      if cur then
-        for _, it in ipairs(items(cur.bag)) do
-          if it.slot == cur.index then ext = it.extdata break end
-        end
-      end
-      if cur and named(r, w.name, opt.log_names) and (not w.bag or w.bag == cur.bag) and M.augments_match(ext, w.augments, cur.id)
-        and (not w.test or w.test(ext)) then
-        used[key(cur.bag, cur.index)] = true
-      else
-        left[slot] = w
-      end
+      left[slot] = w
     end
   end
   -- Worn items another wanted slot keeps are not taken.
