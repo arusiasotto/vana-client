@@ -28,6 +28,14 @@ local function page(e, tab)
   return e
 end
 
+-- One button showing the current pick; click opens ui.menu (no dropdown/choice arrow glyphs).
+local function picker_button(id, label, text, tip, tab)
+  return page({
+    type = "buttons", id = id, label = label, items = { text or "-" },
+    tip = tip or "Click to open the list.",
+  }, tab)
+end
+
 local function say_line(text) chat.add("Trust gear: " .. text) end
 
 local SLOT_LABEL = { [0] = "Main", "Sub", "Range", "Ammo", "Head", "Body", "Hands", "Legs", "Feet", "Neck", "Waist",
@@ -333,7 +341,7 @@ local function lineup_elements()
       text = string.format(
         "Summon slots: %d. Learned trust spells: %d (game.spells, ids 896–1023). Lineups use the first %d slots.",
         nsum, lineups.known_count(), nsum) }, TAB_LINEUP),
-    page({ type = "dropdown", id = "l_pick", label = "Saved lineup", items = pick_items, at = view.lineup_at }, TAB_LINEUP),
+    picker_button("l_pick", "Saved lineup", pick_items[view.lineup_at], "Saved lineups — click to pick one.", TAB_LINEUP),
     page({ type = "input", id = "l_name", label = "Lineup name", text = name_text, max = 24 }, TAB_LINEUP),
     page({ type = "canvas", id = "l_slots", w = lineup_canvas_w(), h = LINEUP_ROW * (nsum + 1) + 4,
       draw = lineup_slots_draw() }, TAB_LINEUP),
@@ -371,11 +379,11 @@ function M.draw()
     { type = "tabs", id = "tabs", items = { "Lineups", "Gear" }, at = view.tab },
   }
   for _, e in ipairs(lineup_elements()) do els[#els + 1] = e end
-  els[#els + 1] = page({ type = "dropdown", id = "t_trust", label = "Trust", items = #names > 0 and names or { "-" },
-    at = view.trust }, TAB_GEAR)
+  els[#els + 1] = picker_button("t_trust", "Trust", names[view.trust] or (#names == 0 and "-" or names[1]),
+    "Trusts in your party — click to switch.", TAB_GEAR)
   els[#els + 1] = page({ type = "text", id = "t_info", text = info_text, colour = info_colour or false }, TAB_GEAR)
-  els[#els + 1] = page({ type = "dropdown", id = "t_set", label = "Set", items = #labels > 0 and labels or { "-" },
-    at = view.set }, TAB_GEAR)
+  local set_label = labels[view.set] or (#labels == 0 and "-" or labels[1])
+  els[#els + 1] = picker_button("t_set", "Set", set_label, "Sets for this trust — click to switch.", TAB_GEAR)
   els[#els + 1] = page({ type = "text", id = "t_when", text = entry and ("Worn for " .. entry.when .. ".") or (t and trusts.info_of(t) and
     (#plan == 0 and "Building sets from your bags (item index may still be warming)…"
       or "Pick a set when the list fills in.") or "Waiting for the server's answer."),
@@ -435,9 +443,17 @@ function M.install()
     if e.kind == "set" and e.id == "tabs" then
       view.tab = e.index
       redraw()
-    elseif e.kind == "set" and e.id == "l_pick" then
-      load_lineup_at(e.index, lineups.lineup_names())
-      redraw()
+    elseif e.kind == "press" and e.id == "l_pick" then
+      local saved = lineups.lineup_names()
+      if #saved == 0 then
+        say_line("no saved lineups yet")
+        return
+      end
+      ui.menu(saved, function(i)
+        if not i then return end
+        load_lineup_at(i, saved)
+        redraw()
+      end)
     elseif (e.kind == "edit" or e.kind == "change") and e.id == "l_name" then
       view.lineup_name = e.text or ""
     elseif e.kind == "click" and e.id == "l_slots" and e.button == "left" then
@@ -498,15 +514,32 @@ function M.install()
       elseif e.index == 3 then control.trustengage({}) end
     elseif e.kind == "press" and e.id == "l_lead" and e.index == 1 then
       control.trustlead({ "first" })
-    elseif e.kind == "set" and e.id == "t_trust" then
-      view.trust, view.set, view.slot, view.uses_top = e.index, 1, nil, 0
-      redraw()
-    elseif e.kind == "set" and e.id == "t_set" then
-      view.set, view.slot = e.index, nil
+    elseif e.kind == "press" and e.id == "t_trust" then
+      local _, list = current()
+      if #list == 0 then return end
+      local menu_labels = {}
+      for i, u in ipairs(list) do
+        menu_labels[i] = string.format("%s (%s%d)", u.name, u.job, u.level)
+      end
+      ui.menu(menu_labels, function(i)
+        if not i then return end
+        view.trust, view.set, view.slot, view.uses_top = i, 1, nil, 0
+        redraw()
+      end)
+    elseif e.kind == "press" and e.id == "t_set" then
       local t = current()
-      local entry = t and set_entry(t)
-      if t and entry then trusts.want_set_visible(t, entry) end
-      redraw()
+      if not t then return end
+      local plan = trusts.plan_of(t)
+      if #plan == 0 then return end
+      local menu_labels = {}
+      for i, ent in ipairs(plan) do menu_labels[i] = ent.name end
+      ui.menu(menu_labels, function(i)
+        if not i then return end
+        view.set, view.slot = i, nil
+        local entry = set_entry(t)
+        if entry then trusts.want_set_visible(t, entry) end
+        redraw()
+      end)
     elseif e.kind == "click" and e.id == "t_gear" and e.button == "left" then
       local x0 = uses_x0()
       if e.x >= x0 - 8 then
