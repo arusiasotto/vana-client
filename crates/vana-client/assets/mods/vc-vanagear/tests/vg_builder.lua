@@ -53,11 +53,11 @@ local run = require("src.build.run")
 local core = require("src.core")
 run.RANGES = { { 1101, 1110 } }
 local function settle()
-  run.refresh()
+  run.refresh_bags(false)
   run.pump_idle()
 end
 settle()
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 local modes = run.modes()
 
@@ -83,7 +83,7 @@ assert(run.state.built.Idle_Regen and run.state.built.Idle_Regen.slots[4].pick.i
 -- Treasure Hunter is built when asked for (Movement is in a mage's sets already); their pieces go over the status set.
 assert(not run.state.built.TH, "TH built before it was asked for")
 modes.kite, modes.th = true, true
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 assert(run.state.built.Movement and run.state.built.TH, "the toggles bring their sets in")
 assert(run.state.built.Movement.slots[8].pick.id == 1102 and run.state.built.TH.slots[6].pick.id == 1103)
@@ -138,7 +138,7 @@ assert(run.slot_index("ear1") == 11 and run.slot_index("ring2") == 14 and run.sl
 -- Status sets laid over the status set (vanagear's include.Default): Dt below 40% HP and by /vg dt, your own Town,
 -- Sleeping and Doomed sets, each only where it holds a piece.
 modes.kite, modes.th, modes.idle = nil, nil, nil
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 local BUFFS = {}
 game.buffs = function() return BUFFS end

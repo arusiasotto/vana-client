@@ -53,11 +53,11 @@ fs = {
 local run = require("src.build.run")
 run.RANGES = { { 1, 2 } }
 local function settle()
-  run.refresh()
+  run.refresh_bags(false)
   run.pump_idle()
 end
 settle()
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 
 -- Sets with a mode are the engine's.

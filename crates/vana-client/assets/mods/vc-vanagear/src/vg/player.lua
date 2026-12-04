@@ -161,7 +161,7 @@ function M.def(name, ctx)
     or entry.Weaponskill and ("weapon skill: " .. entry.Weaponskill)
     or entry.Spell and ("spell: " .. entry.Spell)
     or entry.Empty and "yours to fill"
-    or "vanagear's " .. name
+    or "Vanagear's " .. name
   return { label = name, when = when, weights = {}, engine = true }
 end
 

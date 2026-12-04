@@ -85,22 +85,32 @@ events.on("frame", function()
   core.decode_augments()
   if not started and main_job() and main_job() ~= 0 then start() end
 end)
-local refresh_due = 0
+local TIMER_SHARE = 0.0015
+
+local function with_timer_pace(fn)
+  local t0 = clock()
+  local prev = pick.pace
+  pick.pace = function() end
+  builder.set_frame_pace(function()
+    if clock() - t0 > TIMER_SHARE then
+      sleep_frames(1)
+      t0 = clock()
+    end
+  end)
+  fn()
+  builder.set_frame_pace()
+  pick.pace = prev
+end
 
 timer.every(0.4, function()
-  if refresh_due > 0 and clock() >= refresh_due then
-    refresh_due = 0
-    builder.refresh()
-  end
+  builder.refresh_light()
   core.retry()
   lac.tick()
-  if not file_loaded() then builder.tick() end
+  if not file_loaded() then with_timer_pace(builder.tick) end
 end)
-timer.every(3.0, function() builder.refresh() end)
 timer.every(0.5, function()
   if ui.is_open(builder_window.WIN) and builder_window.needs_poll() then builder_window.redraw() end
 end)
-events.on("item_change", function() refresh_due = clock() + 0.75 end)
 events.on("settings_changed", function(key)
   if key == "grid_scale" then builder_window.redraw() end
 end)

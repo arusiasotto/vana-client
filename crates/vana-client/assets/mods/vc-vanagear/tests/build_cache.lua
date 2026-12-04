@@ -38,11 +38,11 @@ local run = require("src.build.run")
 local cache = require("src.build.cache")
 run.RANGES = { { 1101, 1101 } }
 
-run.refresh()
+run.refresh_bags(false)
 run.pump_idle()
 assert(not run.state.built.Idle, "manual: nothing built until Rebuild")
 
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 assert(run.state.built.Idle, "rebuild built Idle")
 assert(fs.data and fs.data:find("WHM"), "saved to file")
@@ -62,5 +62,5 @@ game.items = function(bag)
   if bag ~= 0 then return {} end
   return { { bag = 0, slot = 1, id = 1101, count = 1, locked = 0 }, { bag = 0, slot = 2, id = 1101, count = 1, locked = 0 } }
 end
-run.refresh()
+run.refresh_bags(false)
 assert(not run.state.built.Idle, "new gear clears in-memory sets until rebuild or load")

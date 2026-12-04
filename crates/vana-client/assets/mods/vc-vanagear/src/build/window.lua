@@ -14,9 +14,120 @@ local BAG_LABEL = { [1] = "Mog Safe", [2] = "Storage", [4] = "Mog Locker", [5] =
   [7] = "Mog Case", [9] = "Mog Safe 2" }
 local GOOD, FAIR, LOW = { 240, 170, 60, 255 }, { 230, 220, 110, 255 }, { 120, 170, 230, 255 }
 
-local view = { tab = 1, set = 1, slot = nil, job = nil }
+local view = { tab = 1, set = 1, group = 1, slot = nil, job = nil }
+local groups_cache = { key = nil, groups = nil }
+
+local GROUP_ORDER = { "Status", "Melee & range", "Casting", "Spells", "Weapon skills", "Job abilities",
+  "Element & obi", "Utility", "Other" }
 local warn_cache = { key = nil, text = "" }
 local warn_inv = { owned = nil, elsewhere = 0 }
+local UI_SHARE = 0.0015
+
+local function pace_ui()
+  local t0 = clock()
+  local prev = pick.pace
+  pick.pace = function()
+    if clock() - t0 > UI_SHARE then
+      sleep_frames(1)
+      t0 = clock()
+    end
+  end
+  return function() pick.pace = prev end
+end
+
+local function is_status_set(name)
+  return name == "Idle" or name:match("^Idle_") or name == "Resting" or name == "Movement" or name == "Town"
+    or name:match("^Dt") or name == "PDT" or name == "MDT" or name == "TH" or name == "Doomed" or name == "Sleeping"
+    or name == "Reraise" or name == "HolyWater" or name:match("^PetD") or name == "Idle_Pet" or name == "Idle_Luopan"
+    or name == "Idle_Avatar"
+end
+
+local function is_melee_set(name)
+  return name:match("^Tp_") or name:match("^Ws_") or name:match("^Preshot") or name:match("^Midshot")
+    or name:match("^WS:") or name:match("^PetT") or name:match("^PetA") or name == "Waltz" or name == "Steps"
+    or name == "Jump" or name == "Automaton" or name == "WS" or name == "RangedWS" or name == "TP"
+    or name == "TP_Hybrid" or name == "TP_Acc" or name == "TP_MNK" or name == "TP_Pet"
+end
+
+local function is_casting_template(name)
+  if name:match("^Precast") or name == "Interim" or name:match("Precast$") then return true end
+  if name:match("^Cure") or name == "Healing" or name == "NaSpells" then return true end
+  if name:match("^Enhancing") or name == "Stoneskin" or name == "Phalanx" or name == "Regen" or name:match("^Refresh")
+    or name == "Enspell" or name == "Helix" then return true end
+  if name:match("^Enfeebling") or name == "Macc" or name == "Stun" then return true end
+  if name:match("^Nuke") or name == "Burst" or name:match("^MagicAcc") then return true end
+  if name == "Dark" or name:match("^Drain") or name == "Divine" or name == "Absorb" or name == "DreadSpikes" then return true end
+  if name:match("^Song") or name == "March" or name == "Madrigal" or name == "Ballad" or name == "Minuet"
+    or name == "Paeon" or name == "Etude" or name == "Carol" or name == "Mazurka" or name == "Lullaby"
+    or name == "Elegy" or name == "Requiem" or name == "Threnody" or name == "Finale" or name == "Scherzo"
+    or name == "Prelude" or name == "Hymnus" or name == "Virelai" or name == "Nocturne" then return true end
+  if name:match("^Ninjutsu") or name == "Utsusemi" then return true end
+  if name:match("^Blue") or name == "WhiteWind" then return true end
+  if name:match("^Geo") or name == "Indi" or name == "BluPhys" or name == "BluMag" or name == "BluDebuff"
+    or name == "BluHeal" or name == "BluBuff" then return true end
+  if name == "BloodPact" or name == "BP_Delay" or name == "Ready" or name == "Reward" or name == "Charm"
+    or name == "Roll" or name == "QuickDraw" then return true end
+  return false
+end
+
+local function set_group(name, plan_by)
+  local entry = plan_by and plan_by[name]
+  if entry then
+    if entry.Spell then return "Spells" end
+    if entry.Weaponskill then return "Weapon skills" end
+    if entry.Ability then return "Job abilities" end
+    if entry.Empty then return "Utility" end
+  end
+  if name:match("^Obi") then return "Element & obi" end
+  if is_status_set(name) then return "Status" end
+  if is_melee_set(name) then return "Melee & range" end
+  if is_casting_template(name) then return "Casting" end
+  return "Other"
+end
+
+local function groups_cache_key(list, plan_by)
+  return table.concat({ run.state.job or "", run.state.owned_sig or "", tostring(#list),
+    plan_by and "1" or "0", list[1] or "", list[#list] or "" }, "|")
+end
+
+-- Sets in plan order, split into broad groups for the window pickers.
+local function set_groups(list, plan_by)
+  local key = groups_cache_key(list, plan_by)
+  if groups_cache.key == key and groups_cache.groups then return groups_cache.groups end
+  local buckets = {}
+  for _, g in ipairs(GROUP_ORDER) do buckets[g] = { label = g, indices = {} } end
+  for i, name in ipairs(list) do
+    pick.pace()
+    local g = set_group(name, plan_by)
+    buckets[g].indices[#buckets[g].indices + 1] = i
+  end
+  local out = {}
+  for _, g in ipairs(GROUP_ORDER) do
+    if #buckets[g].indices > 0 then out[#out + 1] = buckets[g] end
+  end
+  groups_cache.key, groups_cache.groups = key, out
+  return out
+end
+
+local function group_for_index(groups, global_idx)
+  for gi, g in ipairs(groups) do
+    for si, idx in ipairs(g.indices) do
+      if idx == global_idx then return gi, si end
+    end
+  end
+  return 1, 1
+end
+
+local function sync_group_view(groups, list)
+  if #groups == 0 then view.group = 1 return end
+  view.group = math.max(1, math.min(view.group, #groups))
+  local g = groups[view.group]
+  local in_group = false
+  for _, idx in ipairs(g.indices) do
+    if idx == view.set then in_group = true break end
+  end
+  if not in_group then view.set = g.indices[1] or 1 end
+end
 
 local function preferred_set_index(list)
   local job, lvl = run.state.job, run.state.level or 99
@@ -34,12 +145,20 @@ local function preferred_set_index(list)
   return 1
 end
 
-local function sync_set_view(list)
+local function sync_set_view(list, groups)
   local job = run.state.job
   if job ~= view.job then
-    view.job, view.set = job, preferred_set_index(list)
+    view.job = job
+    groups_cache.key, groups_cache.groups = nil, nil
+    view.set = preferred_set_index(list)
+    if groups and #groups > 0 then
+      view.group = group_for_index(groups, view.set)
+    else
+      view.group = 1
+    end
   else
     view.set = math.max(1, math.min(view.set, math.max(1, #list)))
+    if groups then sync_group_view(groups, list) end
   end
 end
 
@@ -98,8 +217,8 @@ local function set_label(name)
   return def and def.label or name
 end
 
-local function current(list)
-  sync_set_view(list)
+local function current(list, groups)
+  sync_set_view(list, groups)
   local name = list[view.set] or list[1]
   return name, name and run.set_def(name)
 end
@@ -112,6 +231,26 @@ local function warn_key(name, r)
     parts[#parts + 1] = o and o.pick and tostring(o.pick.id) or ""
   end
   return table.concat(parts, "|")
+end
+
+local function warnings(name, def, r)
+  local out = {}
+  local p = run.H.player() or {}
+  local me = run.H.me() or {}
+  for _, e in ipairs(run.state.elsewhere or {}) do
+    local rec = pick.item(e.id)
+    for slot = 0, 15 do
+      local o = r and r.slots[slot]
+      if o and pick.fits(rec, slot, p.main_job or 0, me.race, run.state.level, p.sub_job) then
+        local mine = o.pick and (o.pick.owned and run.rate(name, def, o.pick.owned, slot) or pick.score(o.pick.s, def)) or 0
+        if run.rate(name, def, e, slot) > mine and #out < 3 then
+          out[#out + 1] = ("%s is in your %s (%s)."):format(rec.name, BAG_LABEL[e.bag] or "bags", SLOT_LABEL[slot])
+          break
+        end
+      end
+    end
+  end
+  return table.concat(out, " ")
 end
 
 local function warnings_cached(name, def, r)
@@ -174,63 +313,57 @@ local function player_grid(name, def, r)
   return draw
 end
 
-local function warnings(name, def, r)
-  local out = {}
-  local p = run.H.player() or {}
-  local me = run.H.me() or {}
-  for _, e in ipairs(run.state.elsewhere or {}) do
-    local rec = pick.item(e.id)
-    for slot = 0, 15 do
-      local o = r and r.slots[slot]
-      if o and pick.fits(rec, slot, p.main_job or 0, me.race, run.state.level, p.sub_job) then
-        local mine = o.pick and (o.pick.owned and run.rate(name, def, o.pick.owned, slot) or pick.score(o.pick.s, def)) or 0
-        if run.rate(name, def, e, slot) > mine and #out < 3 then
-          out[#out + 1] = ("%s is in your %s (%s)."):format(rec.name, BAG_LABEL[e.bag] or "bags", SLOT_LABEL[slot])
-          break
-        end
-      end
-    end
-  end
-  return table.concat(out, " ")
+local BUILD_LIST_ROWS = 10
+
+-- Status line plus, while rebuilding, a scrollable list of every set (+ done, > building, · queued).
+local function rebuild_list_label(name, plan_by)
+  local e = plan_by and plan_by[name]
+  if e and e.Spell then return e.Spell end
+  if e and e.Weaponskill then return e.Weaponskill end
+  if e and e.Ability then return e.Ability end
+  return name
 end
 
-local function build_status_block(list)
+local function build_status_parts(list, plan_by)
   local n, total, active = run.build_progress()
   if active and total > 0 then
-    local lines = { ("Rebuilding: %d / %d sets."):format(n, total) }
     local t = run.state.build_track
     local cur = run.state.current_build
     local queued = {}
     for _, s in ipairs(run.state.queue) do queued[s] = true end
-    for _, name in ipairs(list) do
-      local label = set_label(name)
+    local rows, scroll_at = {}, 1
+    for i, name in ipairs(list) do
+      pick.pace()
+      local mark, colour = " ", nil
       if t and t.done[name] then
-        lines[#lines + 1] = "+ " .. label
+        mark, colour = "+", GOOD
       elseif name == cur then
-        lines[#lines + 1] = "> " .. label
+        mark, colour = ">", FAIR
+        scroll_at = i
       elseif queued[name] then
-        lines[#lines + 1] = "· " .. label
+        mark = "·"
       end
+      rows[#rows + 1] = { mark, rebuild_list_label(name, plan_by), colour = colour }
     end
-    return table.concat(lines, "\n"), FAIR
+    return ("Rebuilding: %d / %d sets."):format(n, total), FAIR, rows, scroll_at
   end
   if not run.state.cands_ready then
-    return "Reading your gear and the item list…", nil
+    return run.warmup_status() or "Reading your gear and the item list…", nil, nil, nil
   end
   local cs = run.cache_status()
   if cs == "loaded" or cs == "file" then
-    return "Sets loaded from save for this job; Rebuild after new gear.", nil
+    return "Sets loaded from save for this job; Rebuild after new gear.", nil, nil, nil
   end
   if cs == "none" and #list > 0 then
-    return "No save for this job yet — press Rebuild once, then again only when gear changes.", FAIR
+    return "No save for this job yet — press Rebuild once, then again only when gear changes.", FAIR, nil, nil
   end
-  return "", nil
+  return "", nil, nil, nil
 end
 
 local function score_line(r)
-  if not r then return "Reading your gear and the item list...", nil end
+  if not r then return run.warmup_status() or "Reading your gear and the item list…", nil end
   if r.engine then
-    return ("Set score %.1f (vanagear's engine)."):format(r.score or 0), GOOD
+    return ("Set score %.1f (Vanagear's engine)."):format(r.score or 0), GOOD
   end
   local reach = r.reach_score or 0
   if reach <= 0 then return ("Score %d"):format(math.floor(r.score + 0.5)), nil end
@@ -257,22 +390,30 @@ local function detail(name, def, r)
   return table.concat(parts, " ")
 end
 
-local function player_elements(list)
-  local name, def = current(list)
-  local labels = {}
-  for i, s in ipairs(list) do labels[i] = set_label(s) end
+local function player_elements(list, groups, plan_by)
+  local name, def = current(list, groups)
   local r = name and run.state.built[name]
   if name and not r then run.want_first(name) end
   local score, colour = score_line(r)
   local eng = r and r.engine
+  local g = groups[view.group]
+  local pos_in_group = 1
+  if g then
+    for si, idx in ipairs(g.indices) do
+      if idx == view.set then pos_in_group = si break end
+    end
+  end
+  local list_hint = (#list == 0 and run.H.engine()) and "Preparing your set list…" or nil
   local out = {
     page({ type = "choice", id = "active", label = "Wear These Sets", items = { "Off", "On" }, at = run.active() and 2 or 1,
       tip = "On: wears these sets around your actions and between them. Off: they are only shown." }),
-    -- Looks like a dropdown; opens ui.menu, which scrolls when the job has many sets (the built-in dropdown does not).
+    page({ type = "buttons", id = "set_group", label = "Category", items = {
+      #groups > 0 and g and ("%s (%d/%d)"):format(g.label, view.group, #groups) or "-" },
+      tip = "Broad group: click for the scrollable list (status, melee, casting, spells, weapon skills, …)." }),
     page({ type = "buttons", id = "set", label = "Set", items = {
-      #list > 0 and ("%s (%d/%d)"):format(labels[view.set] or "-", view.set, #list) or "-" },
-      tip = "The job's sets: click to open the scrollable list. Engaged melee uses Tp_Default / Tp_Acc / Tp_Hybrid; "
-        .. "Tp_Proc is an empty slot you fill by hand, not the fighting set." }),
+      g and #g.indices > 0 and ("%s (%d/%d)"):format(name and set_label(name) or "-", pos_in_group, #g.indices) or "-" },
+      tip = "Sets in this category only — click for the scrollable list." }),
+    page({ type = "text", id = "list_wait", text = list_hint or "", hidden = not list_hint, dim = true }),
     page({ type = "text", id = "when", text = def and ("Worn " .. (def.when or "") .. ".") or "", dim = true }),
     page({ type = "text", id = "score", text = score, colour = colour or false }),
     page({ type = "canvas", id = "gear", w = M.canvas_w(), h = grid.SIZE,
@@ -284,28 +425,40 @@ local function player_elements(list)
     out[#out + 1] = page({ type = "text", id = "warn", text = name and def and warnings_cached(name, def, r) or "",
       colour = FAIR })
   end
-  local build_text, build_colour = build_status_block(list)
+  local build_text, build_colour, build_rows, build_at = build_status_parts(list, plan_by)
   if build_text ~= "" then
     out[#out + 1] = page({ type = "text", id = "build", text = build_text, colour = build_colour or false,
       dim = not build_colour })
+  end
+  if build_rows and #build_rows > 0 then
+    out[#out + 1] = page({
+      type = "list", id = "build_sets", rows = build_rows,
+      height = math.min(BUILD_LIST_ROWS, #build_rows), at = build_at or 1,
+      columns = { { width = 20 }, {} },
+      tip = "+ finished, > building now, · waiting in the queue.",
+    })
   end
   out[#out + 1] = page({ type = "buttons", id = "actions", items = { "Rebuild", "Wear Now", "Close" } })
   return out
 end
 
 function M.draw()
+  local done = pace_ui()
   M.apply_layout_scale()
   sync_warn_inv()
   local list = run.state.job and run.job_sets(run.state.job) or {}
-  sync_set_view(list)
-  local title = run.state.job and ("vanagear: %s %d"):format(run.state.job, run.state.level or 0) or "vanagear"
+  local plan_by = run.plan_entries()
+  local groups = set_groups(list, plan_by)
+  sync_set_view(list, groups)
+  local title = run.state.job and ("Vanagear: %s %d"):format(run.state.job, run.state.level or 0) or "Vanagear"
   local els = {}
-  for _, e in ipairs(player_elements(list)) do els[#els + 1] = e end
+  for _, e in ipairs(player_elements(list, groups, plan_by)) do els[#els + 1] = e end
   ui.window(M.WIN, {
     title = title, width = M.canvas_w() + 32,
     help = "Your sets built from what you carry. Grid scale is on this mod's Extras page. Trust gear: /vt or /vanatrust.",
     elements = els,
   })
+  done()
 end
 
 local function alternatives(name, def, slot)
@@ -331,8 +484,8 @@ local function alternatives(name, def, slot)
   return cands
 end
 
-local function choose_slot(slot, list)
-  local name, def = current(list)
+local function choose_slot(slot, list, groups)
+  local name, def = current(list, groups)
   if not name then return end
   local cands = alternatives(name, def, slot)
   local items = { "Automatic" }
@@ -359,6 +512,10 @@ function M.toggle()
   view.tab = 1
   M.draw()
   ui.open(M.WIN)
+  timer.after(0, function()
+    run.refresh_bags()
+    if ui.is_open(M.WIN) then M.draw() end
+  end)
 end
 
 function M.redraw()
@@ -377,6 +534,11 @@ end
 
 function M.install()
   ui.on(M.WIN, function(_, e)
+    local function ctx()
+      local list = run.state.job and run.job_sets(run.state.job) or {}
+      local plan_by = run.plan_entries()
+      return list, set_groups(list, plan_by), plan_by
+    end
     local redraw = function() M.draw() end
     if e.kind == "set" and e.id == "tabs" then
       view.tab = e.index
@@ -384,13 +546,35 @@ function M.install()
     elseif e.kind == "set" and e.id == "active" then
       run.set_active(e.index == 2)
       redraw()
-    elseif e.kind == "press" and e.id == "set" then
-      local list = run.state.job and run.job_sets(run.state.job) or {}
+    elseif e.kind == "press" and e.id == "set_group" then
+      local list, groups = ctx()
+      if #groups == 0 then return end
       local labels = {}
-      for i, s in ipairs(list) do labels[i] = set_label(s) end
+      for i, gr in ipairs(groups) do labels[i] = ("%s (%d)"):format(gr.label, #gr.indices) end
       ui.menu(labels, function(i)
         if not i then return end
-        view.set, view.slot = i, nil
+        view.group = i
+        sync_group_view(groups, list)
+        view.slot = nil
+        redraw()
+      end)
+    elseif e.kind == "press" and e.id == "set" then
+      local list, groups, plan_by = ctx()
+      local g = groups[view.group]
+      if not g or #g.indices == 0 then return end
+      local done = pace_ui()
+      local labels, indices = {}, {}
+      for si, global_idx in ipairs(g.indices) do
+        pick.pace()
+        local n = list[global_idx]
+        local ent = plan_by and plan_by[n]
+        labels[si] = (ent and ent.Spell) or (ent and ent.Weaponskill) or (ent and ent.Ability) or set_label(n)
+        indices[si] = global_idx
+      end
+      done()
+      ui.menu(labels, function(i)
+        if not i then return end
+        view.set, view.slot = indices[i], nil
         redraw()
       end)
     elseif e.kind == "click" and e.id == "gear" and e.button == "left" then
@@ -398,7 +582,8 @@ function M.install()
       if slot then
         view.slot = slot
         redraw()
-        choose_slot(slot, run.state.job and run.job_sets(run.state.job) or {})
+        local list, groups = ctx()
+        choose_slot(slot, list, groups)
       end
     elseif e.kind == "press" and e.id == "actions" then
       if e.index == 1 then
@@ -406,8 +591,8 @@ function M.install()
         warn_cache.key = nil
         redraw()
       elseif e.index == 2 then
-        local list = run.state.job and run.job_sets(run.state.job) or {}
-        local name = current(list)
+        local list, groups = ctx()
+        local name = current(list, groups)
         if name then run.wear_set(name) end
       else
         ui.close(M.WIN)

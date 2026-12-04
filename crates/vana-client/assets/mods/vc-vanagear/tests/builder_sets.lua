@@ -56,16 +56,16 @@ local run = require("src.build.run")
 local core = require("src.core")
 run.RANGES = { { 1001, 1010 } }
 local function settle()
-  run.refresh()
+  run.refresh_bags(false)
   run.pump_idle()
 end
 settle()
-run.rebuild()
+run.rebuild(false)
 run.pump_idle()
 local nuke = run.state.built.Cure
 assert(nuke, "the Cure set is built")
 -- Rebuild clears in memory until each set is built again; the one an action asks for goes first.
-run.rebuild()
+run.rebuild(false)
 assert(not run.state.built.Cure, "rebuild clears sets until they are built again")
 run.pieces("Cure")
 assert(run.state.queue[1] == "Cure", "the asked-for set not first")
@@ -155,8 +155,8 @@ EQUIP[rs] = nil
 -- (20, not held) is worth getting.
 level = 30
 core.sent = {}
-run.refresh()
-run.rebuild()
+run.refresh_light()
+run.rebuild(false)
 run.pump_idle()
 local cure = run.state.built.Cure.slots[4]
 local low = ITEMS[cure.pick.id].name .. " " .. cure.how .. " / " .. (cure.worth and ITEMS[cure.worth.id].name or "none")
