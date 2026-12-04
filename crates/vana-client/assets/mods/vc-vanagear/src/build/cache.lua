@@ -5,6 +5,37 @@ local pick = require("src.build.pick")
 local M = {}
 
 local FILE = "built_sets.json"
+-- Empty augment extdata on disk (nil extdata scans as no suffix).
+local EMPTY_EXT = "000000000000000000000000"
+
+local function norm_ext_hex(h)
+  if not h or h == "" then return EMPTY_EXT end
+  if #h > 24 then h = h:sub(1, 24) end
+  return h .. string.rep("0", 24 - #h)
+end
+
+local function normalize_owned_sig(sig)
+  if not sig or sig == "" then return "" end
+  local parts = {}
+  for piece in sig:gmatch("[^,]+") do
+    local slash = piece:find("/", 1, true)
+    if slash then
+      parts[#parts + 1] = piece:sub(1, slash - 1) .. "/" .. norm_ext_hex(piece:sub(slash + 1))
+    else
+      parts[#parts + 1] = piece
+    end
+  end
+  return table.concat(parts, ",")
+end
+
+function M.sigs_match(a, b)
+  return normalize_owned_sig(a) == normalize_owned_sig(b)
+end
+
+function M.saved_sig(job)
+  local e = job and load_db().jobs[job]
+  return e and e.owned_sig
+end
 
 local function load_db()
   local text = fs.read(FILE)
@@ -63,7 +94,8 @@ function M.read_job(state)
   local sig = state.owned_sig
   if not job or not sig or sig == "" then return nil end
   local e = load_db().jobs[job]
-  if not e or e.owned_sig ~= sig or not e.sets then return nil end
+  if not e or not e.sets then return nil end
+  if not M.sigs_match(e.owned_sig, sig) then return nil end
   return e.sets
 end
 

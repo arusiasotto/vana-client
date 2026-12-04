@@ -10,6 +10,7 @@
 
 local stats = require("src.build.stats")
 local server = require("src.build.server")
+local lru = require("src.build.lru")
 
 local M = {}
 
@@ -35,40 +36,31 @@ M.pace = function() end
 -- An item's record, read once (records never change; each read is a call into the game), with the server's level,
 -- jobs, slots and weapon figures over the client's where the server's tables know the item.
 local records = {}
-local records_n = 0
-local RECORD_MAX = 8000
-
-local function trim_records()
-  if records_n <= RECORD_MAX then return end
-  records, records_n = {}, 0
-end
+local RECORD_MAX = 6000
+local records_lru = lru.new(RECORD_MAX)
 
 function M.item(id)
-  if records[id] ~= nil then
-    local r = records[id]
-    return r or nil
-  end
-  local r = M.H.item(id)
+  local r = lru.get(records_lru, records, id)
+  if r ~= nil then return r or nil end
+  r = M.H.item(id)
   r = r and server.apply(id, r) or false
-  trim_records()
-  records[id] = r
-  records_n = records_n + 1
+  lru.set(records_lru, records, id, r)
   return r or nil
 end
 
 
 local cache = {}
-local cache_n = 0
-local STATS_MAX = 4000
+local STATS_MAX = 3000
+local stats_lru = lru.new(STATS_MAX)
 
-local function trim_stats()
-  if cache_n <= STATS_MAX then return end
-  cache, cache_n = {}, 0
+-- Drop parsed stat rows (rebuild and new augments); item records stay warm.
+function M.clear_stats_cache()
+  cache = {}
+  stats_lru = lru.new(STATS_MAX)
 end
 
 function M.clear_caches()
-  records, records_n = {}, 0
-  cache, cache_n = {}, 0
+  M.clear_stats_cache()
 end
 
 -- An item's stats: by id, or by id and augment lines for an owned piece with them. The server's figures where its
@@ -76,7 +68,7 @@ end
 function M.stats_of(id, augments)
   local key = id
   if augments and #augments > 0 then key = id .. "|" .. table.concat(augments, "|") end
-  local s = cache[key]
+  local s = lru.get(stats_lru, cache, key)
   if not s then
     local base = server.stats(id)
     if base then
@@ -85,11 +77,23 @@ function M.stats_of(id, augments)
       local r = M.item(id)
       s = stats.parse(r and r.description or "", augments)
     end
-    trim_stats()
-    cache[key] = s
-    cache_n = cache_n + 1
+    lru.set(stats_lru, cache, key, s)
   end
   return s
+end
+
+-- Slim index candidates store id only; owned rows may carry augments. Fill rec/s once a row is kept.
+local function cand_rec(c)
+  if c.rec then return c.rec end
+  c.rec = M.item(c.id)
+  return c.rec
+end
+
+local function cand_s(c)
+  if c.s then return c.s end
+  local aug = c.owned and c.owned.augments
+  c.s = M.stats_of(c.id, aug)
+  return c.s
 end
 
 -- A stat's value on parsed stats: "acc", or a pet's "avatar.acc" (a "Pet:" line counts for every pet).
@@ -202,12 +206,19 @@ function M.best_by_score(cands, set)
         local twin = PAIR[slot] and picks[PAIR[slot]]
         for _, c in ipairs(list) do
           if not (twin and c.key and c.key == twin.key) then
-            local v = pass == 1 and M.score(c.s, set) or marginal(c.s, set, others)
+            local s = cand_s(c)
+            local v = pass == 1 and M.score(s, set) or marginal(s, set, others)
             if v > best_v then best, best_v = c, v end
           end
           M.pace()
         end
-        if best and best_v > 0 then picks[slot] = best else picks[slot] = nil end
+        if best and best_v > 0 then
+          cand_rec(best)
+          cand_s(best)
+          picks[slot] = best
+        else
+          picks[slot] = nil
+        end
       end
     end
   end
@@ -221,20 +232,21 @@ local function by_share(cands, ref, set, used)
   for _, c in ipairs(cands) do
     M.pace()
     if not (c.key and used[c.key]) then
-      local sh, al = M.share(c.s, ref, set)
+      local sh, al = M.share(cand_s(c), ref, set)
       if sh >= M.MIN_SHARE and al > best_al then best, best_sh, best_al = c, sh, al end
     end
   end
+  if best then cand_rec(best) cand_s(best) end
   return best, best_sh
 end
 
 -- One equipment slot's wearable pieces at a level (nil: any), from the index. Paced.
+-- Rows are { id, key } only; stats are resolved when a piece is scored or picked.
 function M.candidates_slot(index, slot, job_id, race, level, sub_id)
   local list = {}
   for _, id in ipairs(index[slot] or {}) do
-    local rec = M.item(id)
-    if M.fits(rec, slot, job_id, race, level, sub_id) then
-      list[#list + 1] = { id = id, key = id, rec = rec, s = M.stats_of(id) }
+    if M.fits(M.item(id), slot, job_id, race, level, sub_id) then
+      list[#list + 1] = { id = id, key = id }
     end
     M.pace()
   end
@@ -313,9 +325,9 @@ function M.build(ctx, set, set_name)
     end
     if not pick and by_score[slot] and not (by_score[slot].key and used[by_score[slot].key]) then
       pick, how = by_score[slot], "score"
-      share = r and (M.share(pick.s, r.s, set)) or nil
+      share = r and (M.share(cand_s(pick), r.s, set)) or nil
     end
-    if pick and M.score(pick.s, set) <= 0 then pick, how = nil, nil end
+    if pick and M.score(cand_s(pick), set) <= 0 then pick, how = nil, nil end
     if not pick then share = nil end
     if pick and pick.key then used[pick.key] = true end
     out.slots[slot] = { pick = pick, share = share, how = how, ref = r }
@@ -350,13 +362,14 @@ function M.build(ctx, set, set_name)
       if not w then
         local best, bv = nil, 0
         for _, c in ipairs(cands) do
-          local v = M.score(c.s, set)
+          local v = M.score(cand_s(c), set)
           if v > bv then best, bv = c, v end
           M.pace()
         end
+        if best then cand_rec(best) cand_s(best) end
         w = best
       end
-      if w and (not o.pick or M.score(w.s, set) > M.score(o.pick.s, set)) then o.worth = w end
+      if w and (not o.pick or M.score(cand_s(w), set) > M.score(cand_s(o.pick), set)) then o.worth = w end
     end
   end
 

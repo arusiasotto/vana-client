@@ -22,6 +22,8 @@ local GROUP_ORDER = { "Status", "Melee & range", "Casting", "Spells", "Weapon sk
 local warn_cache = { key = nil, text = "" }
 local warn_inv = { owned = nil, elsewhere = 0 }
 local UI_SHARE = 0.0015
+local POLL_WARMUP, POLL_REBUILD, POLL_OTHER = 0.4, 1.0, 0.5
+local poll_last_stamp, poll_last_draw = nil, 0
 
 local function pace_ui()
   local t0 = clock()
@@ -508,18 +510,50 @@ local function choose_slot(slot, list, groups)
 end
 
 function M.toggle()
-  if ui.is_open(M.WIN) then ui.close(M.WIN) return end
+  if ui.is_open(M.WIN) then M.reset_poll(); ui.close(M.WIN) return end
   view.tab = 1
   M.draw()
   ui.open(M.WIN)
   timer.after(0, function()
-    run.refresh_bags()
+    if not run.state.owned_sig then run.refresh_bags() end
     if ui.is_open(M.WIN) then M.draw() end
   end)
 end
 
 function M.redraw()
   if ui.is_open(M.WIN) then M.draw() end
+end
+
+function M.reset_poll()
+  poll_last_stamp, poll_last_draw = nil, 0
+end
+
+-- What the //vg status area would change on; skip redundant full redraws between worker ticks.
+function M.poll_stamp()
+  local st = run.state
+  if not st.ready or not st.cands_ready then
+    return ("w:%s:%s:%s:%s:%s:%s"):format(tostring(st.ready), tostring(st.range), tostring(st.next_id),
+      tostring(st.cands_slot), tostring(st.cands_phase), tostring(st.owned_sig))
+  end
+  local t = st.build_track
+  if t and t.active then
+    local n = 0
+    for _ in pairs(t.done) do n = n + 1 end
+    return ("b:%d:%d:%s"):format(n, t.total, st.current_build or "")
+  end
+  if #st.queue > 0 or st.queue_fill or st.build_all then
+    return ("q:%d:%s:%s"):format(#st.queue, tostring(st.current_build), tostring(st.plan_refresh))
+  end
+  if st.plan_refresh then return ("p:%s"):format(st.plan_refresh) end
+  return nil
+end
+
+function M.poll_interval()
+  local st = run.state
+  if not st.ready or not st.cands_ready then return POLL_WARMUP end
+  local t = st.build_track
+  if t and t.active then return POLL_REBUILD end
+  return POLL_OTHER
 end
 
 function M.needs_poll()
@@ -530,6 +564,19 @@ function M.needs_poll()
   if #st.queue > 0 or st.queue_fill or st.build_all then return true end
   if st.plan_refresh then return true end
   return false
+end
+
+function M.poll_tick()
+  if not M.needs_poll() then
+    M.reset_poll()
+    return
+  end
+  local now = clock()
+  if now - poll_last_draw < M.poll_interval() then return end
+  local stamp = M.poll_stamp()
+  if stamp == poll_last_stamp then return end
+  poll_last_stamp, poll_last_draw = stamp, now
+  M.redraw()
 end
 
 function M.install()

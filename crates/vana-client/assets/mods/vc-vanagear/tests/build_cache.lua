@@ -53,6 +53,9 @@ run.state.want_cache = true
 for _ = 1, 200 do run.frame() end
 assert(run.state.built.Idle, "loaded from file for same job and gear")
 
+local cache_mod = cache
+assert(cache_mod.sigs_match("0:1=1101/", "0:1=1101/000000000000000000000000"), "ext sig normalization")
+
 game.player = function() return { main_job = 3, main_level = 76, sub_job = 0 } end
 run.refresh()
 assert(run.state.built.Idle, "level up alone keeps saved sets")
@@ -64,3 +67,8 @@ game.items = function(bag)
 end
 run.refresh_bags(false)
 assert(not run.state.built.Idle, "new gear clears in-memory sets until rebuild or load")
+
+run.rebuild(false)
+run.pump_idle()
+assert(run.state.built.Idle, "rebuild after gear change")
+assert(run.state.ready and run.state.cands_ready, "index and candidates stay warm after idle")

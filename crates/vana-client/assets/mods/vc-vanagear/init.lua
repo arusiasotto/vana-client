@@ -102,14 +102,20 @@ local function with_timer_pace(fn)
   pick.pace = prev
 end
 
+local bags_scanned = false
+
 timer.every(0.4, function()
   builder.refresh_light()
+  if started and not bags_scanned and settings.get("on") then
+    bags_scanned = true
+    with_timer_pace(function() builder.refresh_bags() end)
+  end
   core.retry()
   lac.tick()
   if not file_loaded() then with_timer_pace(builder.tick) end
 end)
-timer.every(0.5, function()
-  if ui.is_open(builder_window.WIN) and builder_window.needs_poll() then builder_window.redraw() end
+timer.every(0.25, function()
+  if ui.is_open(builder_window.WIN) then builder_window.poll_tick() end
 end)
 events.on("settings_changed", function(key)
   if key == "grid_scale" then builder_window.redraw() end

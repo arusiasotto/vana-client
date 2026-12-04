@@ -238,11 +238,11 @@ function M.equip_packet(c)
   return packets.build(0x050, string.pack("BBBB", c.index, c.slot, c.bag, 0))
 end
 
+-- Same shape as the client's /equipset: count then each change {index, slot, bag, 0} (not sixteen fixed slots).
 function M.equipset_packet(list)
   local body = { string.pack("BBBB", #list, 0, 0, 0) }
-  for i = 1, 16 do
-    local c = list[i]
-    body[#body + 1] = c and string.pack("BBBB", c.index, c.slot, c.bag, 0) or string.pack("BBBB", 0, 0, 0, 0)
+  for _, c in ipairs(list) do
+    body[#body + 1] = string.pack("BBBB", c.index, c.slot, c.bag, 0)
   end
   return packets.build(0x051, table.concat(body))
 end
