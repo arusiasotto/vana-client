@@ -1,5 +1,7 @@
 -- Server item tables (data/items.lua) override client stats when present.
 
+local lru = require("src.build.lru")
+
 local M = {}
 
 -- The data, read on first use (tests replace M.H).
@@ -97,13 +99,16 @@ end
 -- inslot[slot][mod] is a mod that counts only in that slot (the server's slot numbers, Main 0 to Back 15).
 -- jobs counts job n as bit n (the client's way; the server's is bit n-1).
 local records = {}
+local RECORD_MAX = 8000
+local records_lru = lru.new(RECORD_MAX)
+
 function M.item(id)
-  local r = records[id]
+  local r = lru.get(records_lru, records, id)
   if r ~= nil then return r or nil end
   load()
   local line = items[id]
   if not line then
-    records[id] = false
+    lru.set(records_lru, records, id, false)
     return nil
   end
   local level, jobs, slot, skill, delay, dmg, mods, pets, inslot =
@@ -124,7 +129,7 @@ function M.item(id)
     r.inslot[slot_id] = r.inslot[slot_id] or {}
     r.inslot[slot_id][tonumber(k)] = tonumber(v)
   end
-  records[id] = r
+  lru.set(records_lru, records, id, r)
   return r
 end
 
@@ -147,12 +152,15 @@ end
 -- The stats the server gives an item, in the shape stats.parse returns ({stats, pet, cond, unknown}); nil when the
 -- server's tables do not know it.
 local cache = {}
+local STATS_MAX = 5000
+local stats_lru = lru.new(STATS_MAX)
+
 function M.stats(id)
-  local c = cache[id]
+  local c = lru.get(stats_lru, cache, id)
   if c ~= nil then return c or nil end
   local s = M.item(id)
   if not s then
-    cache[id] = false
+    lru.set(stats_lru, cache, id, false)
     return nil
   end
   local r = { stats = {}, pet = {}, cond = {}, unknown = {} }
@@ -170,7 +178,7 @@ function M.stats(id)
     r.pet[kind] = r.pet[kind] or {}
     add(r.pet[kind], mods)
   end
-  cache[id] = r
+  lru.set(stats_lru, cache, id, r)
   return r
 end
 

@@ -11,14 +11,33 @@ M.H = {
 
 M.EQUIP_BAGS = { 0, 8, 10, 11, 12, 13, 14, 15, 16 }
 
-local owned, sig, hash = nil, nil, nil
+local owned, sig, hash, raw_sig = nil, nil, nil, nil
 M.due = false
+
+local function build_raw_sig()
+  local parts = {}
+  for _, bag in ipairs(M.EQUIP_BAGS) do
+    for _, it in ipairs(M.H.items(bag) or {}) do
+      pick.pace()
+      if it.id and it.id > 0 then
+        local key = bag .. ":" .. it.slot
+        local aug = type(it.extdata) == "string" and it.extdata:sub(1, 12) or ""
+        parts[#parts + 1] = key .. "=" .. it.id .. "/" .. aug
+      end
+    end
+  end
+  return table.concat(parts, ",")
+end
 
 -- Rescans; the list is kept (with the pieces scored from it) while the signature stays the same.
 function M.refresh()
+  local raw = build_raw_sig()
+  if owned and raw == raw_sig then return owned end
+  raw_sig = raw
   local list, parts = {}, {}
   for _, bag in ipairs(M.EQUIP_BAGS) do
     for _, it in ipairs(M.H.items(bag) or {}) do
+      pick.pace()
       local rec = it.id and it.id > 0 and pick.item(it.id)
       if rec and rec.slots and rec.slots ~= 0 then
         local key = bag .. ":" .. it.slot

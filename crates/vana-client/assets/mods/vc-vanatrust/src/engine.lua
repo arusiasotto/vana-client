@@ -317,6 +317,7 @@ local function prep_build(t, i, sig, pool)
   for slot = 1, 16 do slots[slot] = slot end
   local pieces = {}
   for _, o in ipairs(pool) do
+    pick.pace()
     local piece = pieces_of.of(o)
     if piece then pieces[#pieces + 1] = piece end
   end
@@ -496,6 +497,7 @@ end
 -- Your own picks changed or the sets were asked for again: everything is built and checked again.
 function M.rebuild()
   cache.forget_all()
+  pick.clear_stats_cache()
   for id in pairs(built) do built[id].sig = nil end
   checked_at = 0
 end
@@ -541,6 +543,7 @@ function M.alternatives(t, set_name, slot)
   if compiled then compiled.Who = who end
   local list, seen = {}, {}
   for _, o in ipairs(bags.owned()) do
+    pick.pace()
     local piece = pieces_of.of(o)
     if piece and not seen[o.name] and pieces_of.can_wear(piece, slot + 1, who, true) then
       seen[o.name] = true

@@ -5,6 +5,7 @@ local bridge = require("src.bridge")
 local grid = require("src.equip_grid")
 local lineups = require("src.lineups")
 local control = require("src.control")
+local pick = require("src.build.pick")
 
 local M = {}
 M.WIN = "vc-vanatrust"
@@ -44,6 +45,21 @@ local USES_HEAD = 36
 local use_hits = {}
 local LINEUP_ROW = 18
 local lineup_slot_hits = {}
+local POLL_BUILD, POLL_OTHER = 1.0, 0.5
+local poll_last_stamp, poll_last_draw = nil, 0
+local UI_SHARE = 0.0015
+
+local function pace_ui()
+  local t0 = clock()
+  local prev = pick.pace
+  pick.pace = function()
+    if clock() - t0 > UI_SHARE then
+      sleep_frames(1)
+      t0 = clock()
+    end
+  end
+  return function() pick.pace = prev end
+end
 
 function M.apply_layout_scale()
   local pct = settings.get("grid_scale")
@@ -337,13 +353,15 @@ local function lineup_elements()
 end
 
 function M.draw()
+  local done = pace_ui()
   M.apply_layout_scale()
   local t, list = current()
   local names = {}
   for i, u in ipairs(list) do names[i] = string.format("%s (%s%d)", u.name, u.job, u.level) end
   local entry, plan = t and set_entry(t) or nil, t and trusts.plan_of(t) or {}
   if t and entry then trusts.want_set_visible(t, entry) end
-  local built_n, built_total = t and trusts.build_progress(t) or 0, 0
+  local built_n, built_total = 0, 0
+  if t then built_n, built_total = trusts.build_progress(t) end
   local labels = {}
   for i, e in ipairs(plan) do labels[i] = e.name end
   local info_text, info_colour = t and describe(t) or "No trusts in the party. Call one and its sets appear here.", nil
@@ -383,26 +401,31 @@ function M.draw()
     help = "Lineups: click a row with a trust to toggle Lead (check in the box); empty row picks a spell; Set trust changes a slot.",
     elements = els,
   })
+  done()
 end
 
 local function choose_slot(slot, redraw)
   local t = current()
   local entry = t and set_entry(t)
   if not entry then return end
-  local cands = trusts.alternatives(t, entry.name, slot)
-  local items = { "Automatic", "Empty" }
-  for _, c in ipairs(cands) do items[#items + 1] = c.name end
-  ui.menu(items, function(i)
-    if not i then return end
-    local slot_name = bridge.slot_name(slot)
-    if i == 1 then
-      trusts.set_pick(t, entry.name, slot_name, nil)
-    elseif i == 2 then
-      trusts.set_pick(t, entry.name, slot_name, "remove")
-    else
-      trusts.set_pick(t, entry.name, slot_name, cands[i - 2].name)
-    end
-    redraw()
+  timer.after(0, function()
+    local restore = pace_ui()
+    local cands = trusts.alternatives(t, entry.name, slot)
+    restore()
+    local items = { "Automatic", "Empty" }
+    for _, c in ipairs(cands) do items[#items + 1] = c.name end
+    ui.menu(items, function(i)
+      if not i then return end
+      local slot_name = bridge.slot_name(slot)
+      if i == 1 then
+        trusts.set_pick(t, entry.name, slot_name, nil)
+      elseif i == 2 then
+        trusts.set_pick(t, entry.name, slot_name, "remove")
+      else
+        trusts.set_pick(t, entry.name, slot_name, cands[i - 2].name)
+      end
+      redraw()
+    end)
   end)
 end
 
@@ -523,7 +546,7 @@ function M.install()
 end
 
 function M.toggle()
-  if ui.is_open(M.WIN) then ui.close(M.WIN) return end
+  if ui.is_open(M.WIN) then M.reset_poll(); ui.close(M.WIN) return end
   view.tab = TAB_LINEUP
   load_lineup_at(view.lineup_at, lineups.lineup_names())
   M.draw()
@@ -532,6 +555,53 @@ end
 
 function M.redraw()
   if ui.is_open(M.WIN) then M.draw() end
+end
+
+function M.reset_poll()
+  poll_last_stamp, poll_last_draw = nil, 0
+end
+
+function M.poll_stamp()
+  if lineups.busy() then return ("l:%s"):format(tostring(lineups.busy())) end
+  local q = trusts.queued()
+  if q > 0 then return ("q:%d"):format(q) end
+  if view.tab ~= TAB_GEAR then return nil end
+  local list = trusts.called()
+  if #list == 0 then return nil end
+  local parts = {}
+  for ti, t in ipairs(list) do
+    local n, total = trusts.build_progress(t)
+    parts[#parts + 1] = ("%d:%d:%d"):format(t.id, n, total)
+    if ti == view.trust then
+      local p = trusts.plan_of(t)
+      parts[#parts + 1] = ("v:%d:%d"):format(view.set, #p)
+    end
+  end
+  return table.concat(parts, ",")
+end
+
+function M.poll_interval()
+  if view.tab == TAB_GEAR then
+    local t = current()
+    if t then
+      local n, total = trusts.build_progress(t)
+      if total > 0 and n < total then return POLL_BUILD end
+    end
+  end
+  return POLL_OTHER
+end
+
+function M.poll_tick()
+  if not M.needs_poll() then
+    M.reset_poll()
+    return
+  end
+  local now = clock()
+  if now - poll_last_draw < M.poll_interval() then return end
+  local stamp = M.poll_stamp()
+  if stamp == poll_last_stamp then return end
+  poll_last_stamp, poll_last_draw = stamp, now
+  M.redraw()
 end
 
 -- Full ui.window() rebuild is expensive and resets inputs unless we ui.get them back; poll only while something moves.

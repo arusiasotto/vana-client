@@ -12,6 +12,7 @@ MODS = Path(__file__).resolve().parents[1] / "assets" / "mods"
 SRC, DST = MODS / "vc-vanagear", MODS / "vc-vanatrust"
 
 FILES = [
+    "src/build/lru.lua",
     "src/build/pick.lua",
     "src/build/server.lua",
     "src/build/stats.lua",

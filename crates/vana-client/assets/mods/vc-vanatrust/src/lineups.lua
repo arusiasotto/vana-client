@@ -181,7 +181,7 @@ end
 
 function M.same_spell(a, b)
   if not a or not b or a == "" or b == "" then return false end
-  return key(a) == key(b)
+  return party_key(a) == party_key(b)
 end
 
 function M.get_lead(lineup_name)

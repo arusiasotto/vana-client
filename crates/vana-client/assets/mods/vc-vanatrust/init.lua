@@ -25,12 +25,42 @@ engine.client = {
   player_sets = bridge.player_sets,
   on_built = function(name, from_cache)
     trusts.trust_built(name, from_cache)
-    if ui.is_open(trust_window.WIN) then trust_window.redraw() end
   end,
 }
 
 -- The worker: score.Build paces itself by sleeping, which only a coroutine can do.
 local SHARE = 0.0015
+local bag_scan_active = false
+
+local function paced_bags_refresh()
+  if bag_scan_active then
+    bags.due = true
+    return
+  end
+  bag_scan_active = true
+  timer.after(0, function()
+    local t0 = clock()
+    local prev = pick.pace
+    pick.pace = function()
+      if clock() - t0 > SHARE then
+        sleep_frames(1)
+        t0 = clock()
+      end
+    end
+    bags.refresh()
+    pick.pace = prev
+    bag_scan_active = false
+    if bags.due then
+      bags.due = false
+      paced_bags_refresh()
+    end
+  end)
+end
+
+timer.after(0, function()
+  if not bags.ready() then paced_bags_refresh() end
+end)
+
 timer.after(0, function()
   local t0 = clock()
   pick.pace = function()
@@ -51,11 +81,14 @@ timer.every(0.4, function()
   trusts.tick()
   if bags.due or (scan_due > 0 and clock() >= scan_due) then
     scan_due, bags.due = 0, false
-    bags.refresh()
+    paced_bags_refresh()
   end
 end)
 timer.every(5.0, function()
-  if trusts.enabled() and #trusts.called() > 0 then bags.refresh() end
+  if trusts.enabled() and #trusts.called() > 0 then
+    bags.due = true
+    paced_bags_refresh()
+  end
 end)
 events.on("item_change", function() scan_due = clock() + 0.75 end)
 events.on("party_change", function()
@@ -65,8 +98,8 @@ events.on("settings_changed", function(key)
   if key == "grid_scale" and ui.is_open(trust_window.WIN) then trust_window.redraw() end
 end)
 -- Gear tab: send queue, set builds, lineup Call. Lineups tab: only while calling trusts (not every 0.5s).
-timer.every(0.5, function()
-  if ui.is_open(trust_window.WIN) and trust_window.needs_poll() then trust_window.redraw() end
+timer.every(0.25, function()
+  if ui.is_open(trust_window.WIN) then trust_window.poll_tick() end
 end)
 
 commands.register("vanatrust", function(...) trusts.command({ ... }) end)
