@@ -32,11 +32,6 @@ function M.sigs_match(a, b)
   return normalize_owned_sig(a) == normalize_owned_sig(b)
 end
 
-function M.saved_sig(job)
-  local e = job and load_db().jobs[job]
-  return e and e.owned_sig
-end
-
 local function load_db()
   local text = fs.read(FILE)
   if not text or text == "" then return { jobs = {} } end
@@ -48,6 +43,11 @@ end
 
 local function save_db(data)
   fs.write(FILE, json.encode(data))
+end
+
+function M.saved_sig(job)
+  local e = job and load_db().jobs[job]
+  return e and e.owned_sig
 end
 
 -- Identity for a save: job, bags, and support job (Vanadreams: which extra pieces count).
