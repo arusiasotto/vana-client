@@ -33,7 +33,7 @@ local mouse_filter
 local bags_open
 local binds_registered
 
-local BAG_KEYS = { "^!i", "!^i" }
+local BAG_KEYS = { "^i" }
 
 local function layout_mode()
   return settings.get("layout_all_panels")

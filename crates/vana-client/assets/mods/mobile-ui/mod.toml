@@ -32,7 +32,7 @@ help = "Monsters fighting you or your party (from combat actions, claims, and ag
 type = "bool"
 default = true
 label = "Bags manager"
-help = "Item grids per bag you have. Ctrl+Alt+I toggles the bags window (not the stock Items menu). Layout all panels also shows it for placement."
+help = "Item grids per bag you have. Ctrl+I toggles the bags window instead of the stock Items menu while this mod is on. Layout all panels also shows it for placement."
 
 [settings.targets_hide_native]
 type = "bool"
