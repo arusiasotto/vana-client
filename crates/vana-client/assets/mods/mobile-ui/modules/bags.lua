@@ -3,7 +3,7 @@
 local S = require("modules.bags.style")
 
 local WIN, CANVAS, BAG_PICK, SORT_BTN = "mui_bags", "grid", "bag", "sort"
-local WINDOW_LAYOUT = 4
+local WINDOW_LAYOUT = 5
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
