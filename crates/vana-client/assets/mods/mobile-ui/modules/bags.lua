@@ -74,37 +74,6 @@ local function clamp_scroll()
   if scroll_row < 0 then scroll_row = 0 end
 end
 
-local function nudge_scroll(delta)
-  local bag = current_bag()
-  if not bag or not scrollable(bag.size) or not delta or delta == 0 then return false end
-  local m = max_scroll_row(bag.size)
-  local step = math.max(1, math.min(5, math.floor(math.abs(delta) + 0.5)))
-  local row = scroll_row
-  if delta > 0 then
-    row = math.max(0, row - step)
-  else
-    row = math.min(m, row + step)
-  end
-  if row == scroll_row then return false end
-  scroll_row = row
-  last_sig = nil
-  return true
-end
-
-local function pointer_on_canvas(x, y)
-  if not ui.is_open(WIN) then return false end
-  local b = ui.bounds(WIN, CANVAS)
-  if not b then return false end
-  return x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h
-end
-
-local function on_mouse(e)
-  if not active or e.kind ~= "wheel" then return end
-  if not should_show() then return end
-  if not pointer_on_canvas(e.x, e.y) then return end
-  if nudge_scroll(e.delta) then return true end
-end
-
 local function refresh_bags()
   local out = {}
   for _, def in ipairs(BAG_DEFS) do
@@ -347,6 +316,37 @@ local function should_show()
     if name == "items" then return true end
   end
   return false
+end
+
+local function nudge_scroll(delta)
+  local bag = current_bag()
+  if not bag or not scrollable(bag.size) or not delta or delta == 0 then return false end
+  local m = max_scroll_row(bag.size)
+  local step = math.max(1, math.min(5, math.floor(math.abs(delta) + 0.5)))
+  local row = scroll_row
+  if delta > 0 then
+    row = math.max(0, row - step)
+  else
+    row = math.min(m, row + step)
+  end
+  if row == scroll_row then return false end
+  scroll_row = row
+  last_sig = nil
+  return true
+end
+
+local function pointer_on_canvas(x, y)
+  if not ui.is_open(WIN) then return false end
+  local b = ui.bounds(WIN, CANVAS)
+  if not b then return false end
+  return x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h
+end
+
+local function on_mouse(e)
+  if not active or e.kind ~= "wheel" then return end
+  if not should_show() then return end
+  if not pointer_on_canvas(e.x, e.y) then return end
+  if nudge_scroll(e.delta) then return true end
 end
 
 local function window_elements(bag)
