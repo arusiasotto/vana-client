@@ -526,7 +526,8 @@ function M.redraw()
   redraw_queued = true
   timer.after(0, function()
     redraw_queued = false
-    if ui.is_open(M.WIN) then M.draw() end
+    if not ui.is_open(M.WIN) then return end
+    M.draw()
   end)
 end
 

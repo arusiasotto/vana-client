@@ -10,11 +10,15 @@ builder_window.install()
 
 -- Our sets as names (set name -> slot -> item name: what was built, then what we picked by hand), for vc-vanatrust to
 -- keep out of the trusts' pool.
-local player_sets_sig, player_sets_cache = nil, nil
+local player_sets_cache, player_sets_key
 
-local function rebuild_player_sets()
+mods.provide("player_sets", function()
+  local st = builder.state
+  local key = (st.owned_sig or "") .. "|" .. (st.job or "") .. "|" .. tostring(st.level or 0)
+  for name in pairs(st.built or {}) do key = key .. "|" .. name end
+  if key == player_sets_key and player_sets_cache then return player_sets_cache end
   local out = {}
-  for name, r in pairs(builder.state.built or {}) do
+  for name, r in pairs(st.built or {}) do
     pick.pace()
     local set = {}
     for slot, o in pairs(r.slots) do
@@ -24,7 +28,7 @@ local function rebuild_player_sets()
     end
     out[name] = set
   end
-  local job = builder.state.job
+  local job = st.job
   local saved = job and builder.H.storage().builder and builder.H.storage().builder.jobs[job] or {}
   for name, picks in pairs(saved) do
     pick.pace()
@@ -34,20 +38,8 @@ local function rebuild_player_sets()
       if h and h.name then out[name][slot] = h.name end
     end
   end
+  player_sets_key, player_sets_cache = key, out
   return out
-end
-
-local function player_sets_signature()
-  local n = 0
-  for _ in pairs(builder.state.built or {}) do n = n + 1 end
-  return string.format("%s|%s|%d", tostring(builder.state.job), tostring(builder.state.owned_sig), n)
-end
-
-mods.provide("player_sets", function()
-  local sig = player_sets_signature()
-  if player_sets_cache and sig == player_sets_sig then return player_sets_cache end
-  player_sets_sig, player_sets_cache = sig, rebuild_player_sets()
-  return player_sets_cache
 end)
 
 timer.after(0, function() builder.worker() end)
@@ -103,11 +95,12 @@ events.on("frame", function()
   core.decode_augments()
   if not started and main_job() and main_job() ~= 0 then start() end
 end)
+
 local bags_scanned = false
 local function maybe_scan_bags()
   if not started or bags_scanned or not settings.get("on") then return end
   bags_scanned = true
-  player_sets_sig, player_sets_cache = nil, nil
+  player_sets_key, player_sets_cache = nil, nil
   builder.refresh_bags()
 end
 
@@ -131,7 +124,7 @@ events.on("settings_changed", function(key)
   if key == "grid_scale" then builder_window.redraw() end
   if key == "on" or key == "builder" then
     bags_scanned = false
-    player_sets_sig, player_sets_cache = nil, nil
+    player_sets_key, player_sets_cache = nil, nil
   end
 end)
 
