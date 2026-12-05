@@ -27,6 +27,7 @@ local last_place
 local place_sig
 local dock_side
 local last_canvas_w
+local mouse_filter
 
 local function layout_mode()
   return settings.get("layout_all_panels")
@@ -71,6 +72,37 @@ local function clamp_scroll()
   local m = max_scroll_row(bag.size)
   if scroll_row > m then scroll_row = m end
   if scroll_row < 0 then scroll_row = 0 end
+end
+
+local function nudge_scroll(delta)
+  local bag = current_bag()
+  if not bag or not scrollable(bag.size) or not delta or delta == 0 then return false end
+  local m = max_scroll_row(bag.size)
+  local step = math.max(1, math.min(5, math.floor(math.abs(delta) + 0.5)))
+  local row = scroll_row
+  if delta > 0 then
+    row = math.max(0, row - step)
+  else
+    row = math.min(m, row + step)
+  end
+  if row == scroll_row then return false end
+  scroll_row = row
+  last_sig = nil
+  return true
+end
+
+local function pointer_on_canvas(x, y)
+  if not ui.is_open(WIN) then return false end
+  local b = ui.bounds(WIN, CANVAS)
+  if not b then return false end
+  return x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h
+end
+
+local function on_mouse(e)
+  if not active or e.kind ~= "wheel" then return end
+  if not should_show() then return end
+  if not pointer_on_canvas(e.x, e.y) then return end
+  if nudge_scroll(e.delta) then return true end
 end
 
 local function refresh_bags()
@@ -425,5 +457,9 @@ events.on("item_change", function() last_sig = nil end)
 events.on("item_add", function() last_sig = nil end)
 events.on("item_remove", function() last_sig = nil end)
 events.on("zone_change", function() last_sig = nil end)
+
+if input and input.on_mouse then
+  mouse_filter = input.on_mouse(on_mouse)
+end
 
 return M

@@ -2,7 +2,7 @@ name = "Mobile UI"
 version = "0.1.5"
 description = "Modular HUD in an XIV-like look for mobile and overlay play. Each module hides the stock panel it replaces. Visual style only — not a port of the xiv-ui mod's behaviour."
 authors = ["Arusia"]
-permissions = ["ui.native", "actions"]
+permissions = ["ui.native", "actions", "input.capture"]
 
 [settings.on]
 type = "bool"
