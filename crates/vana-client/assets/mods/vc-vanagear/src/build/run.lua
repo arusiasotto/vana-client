@@ -797,7 +797,11 @@ local function wear(pieces, style, resolve_opt)
   for slot in pairs(M.locks()) do pieces[slot] = nil end
   keep_usable(pieces)
   local want = wants(pieces)
-  local list, left = core.resolve(want, { log_names = false, force = resolve_opt and resolve_opt.force })
+  local list, left = core.resolve(want, {
+    log_names = false,
+    force = resolve_opt and resolve_opt.force,
+    owned = state.owned,
+  })
   core.send(core.packets(list, style or "auto", 8))
   return #list, left, want
 end
@@ -999,6 +1003,8 @@ end
 
 function M.action(act)
   if not M.loaded() or act.kind == "item" then return end
+  -- Packet hooks have a short budget; skip bag scans until the paced inventory read has finished.
+  if not state.owned_sig or not state.owned then return end
   local r = M.route(act)
   if not r or (not r[1] and not r[2]) then
     if act.category == 7 and M.H.ws_line() then

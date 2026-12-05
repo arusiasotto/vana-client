@@ -10,9 +10,15 @@ builder_window.install()
 
 -- Our sets as names (set name -> slot -> item name: what was built, then what we picked by hand), for vc-vanatrust to
 -- keep out of the trusts' pool.
+local player_sets_cache, player_sets_key
+
 mods.provide("player_sets", function()
+  local st = builder.state
+  local key = (st.owned_sig or "") .. "|" .. (st.job or "") .. "|" .. tostring(st.level or 0)
+  for name in pairs(st.built or {}) do key = key .. "|" .. name end
+  if key == player_sets_key and player_sets_cache then return player_sets_cache end
   local out = {}
-  for name, r in pairs(builder.state.built or {}) do
+  for name, r in pairs(st.built or {}) do
     local set = {}
     for slot, o in pairs(r.slots) do
       local rec = o.pick and pick.item(o.pick.id)
@@ -20,7 +26,7 @@ mods.provide("player_sets", function()
     end
     out[name] = set
   end
-  local job = builder.state.job
+  local job = st.job
   local saved = job and builder.H.storage().builder and builder.H.storage().builder.jobs[job] or {}
   for name, picks in pairs(saved) do
     out[name] = out[name] or {}
@@ -29,6 +35,7 @@ mods.provide("player_sets", function()
       if h and h.name then out[name][slot] = h.name end
     end
   end
+  player_sets_key, player_sets_cache = key, out
   return out
 end)
 
@@ -102,17 +109,17 @@ local function with_timer_pace(fn)
   pick.pace = prev
 end
 
-local bags_scanned = false
-
 timer.every(0.4, function()
   builder.refresh_light()
-  if started and not bags_scanned and settings.get("on") then
-    bags_scanned = true
-    with_timer_pace(function() builder.refresh_bags() end)
-  end
   core.retry()
   lac.tick()
   if not file_loaded() then with_timer_pace(builder.tick) end
+end)
+
+-- Initial bag read: its own coroutine so it does not share a tick with status wear or //vg redraw.
+timer.after(0, function()
+  if not settings.get("on") then return end
+  with_timer_pace(function() builder.refresh_bags() end)
 end)
 timer.every(0.25, function()
   if ui.is_open(builder_window.WIN) then builder_window.poll_tick() end

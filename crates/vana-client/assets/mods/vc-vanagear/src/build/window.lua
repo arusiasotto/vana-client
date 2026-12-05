@@ -24,6 +24,7 @@ local warn_inv = { owned = nil, elsewhere = 0 }
 local UI_SHARE = 0.0015
 local POLL_WARMUP, POLL_REBUILD, POLL_OTHER = 0.4, 1.0, 0.5
 local poll_last_stamp, poll_last_draw = nil, 0
+local redraw_queued = false
 
 local function pace_ui()
   local t0 = clock()
@@ -521,7 +522,13 @@ function M.toggle()
 end
 
 function M.redraw()
-  if ui.is_open(M.WIN) then M.draw() end
+  if not ui.is_open(M.WIN) or redraw_queued then return end
+  redraw_queued = true
+  timer.after(0, function()
+    redraw_queued = false
+    if not ui.is_open(M.WIN) then return end
+    M.draw()
+  end)
 end
 
 function M.reset_poll()
@@ -586,7 +593,7 @@ function M.install()
       local plan_by = run.plan_entries()
       return list, set_groups(list, plan_by), plan_by
     end
-    local redraw = function() M.draw() end
+    local redraw = function() M.redraw() end
     if e.kind == "set" and e.id == "tabs" then
       view.tab = e.index
       redraw()

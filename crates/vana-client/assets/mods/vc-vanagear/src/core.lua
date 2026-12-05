@@ -170,10 +170,19 @@ local function ext_at(items, bag, index)
   end
 end
 
+local function ext_for(cur, items, owned)
+  if cur and owned then
+    for _, o in ipairs(owned) do
+      if o.bag == cur.bag and o.index == cur.index then return o.extdata end
+    end
+  end
+  return cur and ext_at(items, cur.bag, cur.index)
+end
+
 function M.piece_fits(cur, w, items, opt)
   if not cur then return false end
   local r = M.record(cur.id)
-  local ext = ext_at(items, cur.bag, cur.index)
+  local ext = ext_for(cur, items, opt and opt.owned)
   local log = opt and opt.log_names
   return named(r, w.name, log) and (not w.bag or w.bag == cur.bag) and M.augments_match(ext, w.augments, cur.id)
     and (not w.test or w.test(ext))
@@ -250,6 +259,23 @@ function M.resolve(wants, opt)
   -- Worn items another wanted slot keeps are not taken.
   for s, c in pairs(worn) do
     if not left[s] and not wants[s] then used[key(c.bag, c.index)] = true end
+  end
+  if next(left) and opt.owned then
+    for slot, w in pairs(left) do
+      local want_name = (w.name or ""):lower()
+      for _, o in ipairs(opt.owned) do
+        if (o.name or ""):lower() == want_name and not used[key(o.bag, o.index)] then
+          local r = M.record(o.id)
+          if wearable(r, slot, p) and M.augments_match(o.extdata, w.augments, o.id)
+            and (not w.test or w.test(o.extdata)) then
+            out[#out + 1] = { slot = slot, bag = o.bag, index = o.index, id = o.id, priority = w.priority or 0 }
+            used[key(o.bag, o.index)] = true
+            left[slot] = nil
+            break
+          end
+        end
+      end
+    end
   end
   if next(left) then
     for _, bag in ipairs(opt.bags or M.EQUIP_BAGS) do
