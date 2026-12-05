@@ -24,6 +24,7 @@ local bags = {}       -- { id, label } available now
 local last_sig
 local last_place
 local place_sig
+local dock_side
 local function layout_mode()
   return settings.get("layout_all_panels")
 end
@@ -116,7 +117,7 @@ local function signature()
       parts[#parts + 1] = ("%d@%d=%d"):format(b.id, it.slot, it.id) .. "x" .. (it.count or 1)
     end
   end
-  return table.concat(parts, "|")
+  return table.concat(parts, "|") .. "#" .. (dock_side or "")
 end
 
 local function slot_at(x, y, bag)
@@ -247,6 +248,12 @@ local function define_window()
   hooked = true
   ui.on(WIN, function(_, e)
     if not active then return end
+    if e.kind == "dock" then
+      dock_side = e.side
+      last_sig = nil
+      place_sig = nil
+      return
+    end
     if e.kind == "set" and e.id == TABS then
       tab_at = e.index
       last_sig = nil
@@ -275,10 +282,8 @@ local function refresh()
   local gh = grid_h(bag.size)
   define_window()
   if not ui.is_open(WIN) then
-    local place = last_place or storage.account[PLACE]
     ui.window(WIN, {
-      edge = true, resize = true, title = "Bags",
-      x = place and place.x, y = place and place.y,
+      edge = true, grow = "up", resize = true, title = "Bags",
       elements = {
         { type = "tabs", id = TABS, items = tab_labels(), at = tab_at },
         { type = "canvas", id = CANVAS, w = grid_w(), h = gh, draw = draw_grid(bag) },
@@ -322,7 +327,7 @@ end
 function M.disable()
   active = false
   ui.close(WIN)
-  last_sig, last_place, place_sig, tab_at = nil, nil, nil, 1
+  last_sig, last_place, place_sig, dock_side, tab_at = nil, nil, nil, nil, 1
 end
 
 events.on("frame", tick)
