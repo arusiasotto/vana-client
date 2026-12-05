@@ -30,6 +30,10 @@ local dock_side
 local last_canvas_w
 local last_layout
 local mouse_filter
+local bags_open
+local binds_registered
+
+local BAG_KEYS = { "^!i", "!^i" }
 
 local function layout_mode()
   return settings.get("layout_all_panels")
@@ -320,13 +324,27 @@ local function should_show()
   local p = game.player()
   if not p or p.name == "" then return false end
   if layout_mode() then return true end
-  if not ui.native or not ui.native.windows then return false end
-  local ok, wins = pcall(ui.native.windows)
-  if not ok or not wins then return false end
-  for _, name in ipairs(wins) do
-    if name == "items" then return true end
+  return bags_open
+end
+
+local function register_binds()
+  if binds_registered or not binds or not binds.set then return end
+  binds_registered = true
+  for _, k in ipairs(BAG_KEYS) do
+    binds.set(k, function()
+      if not active then return end
+      bags_open = not bags_open
+      scroll_row = 0
+      last_sig = nil
+      if not bags_open and ui.is_open(WIN) then ui.close(WIN) end
+    end)
   end
-  return false
+end
+
+local function unregister_binds()
+  if not binds_registered or not binds or not binds.unset then return end
+  binds_registered = nil
+  for _, k in ipairs(BAG_KEYS) do binds.unset(k) end
 end
 
 local function nudge_scroll(delta)
@@ -373,6 +391,11 @@ local function define_window()
   hooked = true
   ui.on(WIN, function(_, e)
     if not active then return end
+    if e.kind == "close" then
+      if not layout_mode() then bags_open = false end
+      last_sig = nil
+      return
+    end
     if e.kind == "dock" then
       dock_side = e.side
       last_sig = nil
@@ -460,14 +483,18 @@ local M = {}
 
 function M.enable()
   active = true
+  bags_open = false
   last_sig, place_sig, last_canvas_w, last_layout = nil, nil, nil, nil
   local place = storage.account[PLACE]
   if place and type(place.x) == "number" then last_place = place end
+  register_binds()
   tick()
 end
 
 function M.disable()
   active = false
+  bags_open = false
+  unregister_binds()
   ui.close(WIN)
   last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, last_canvas_w, last_layout =
     nil, nil, nil, nil, 1, 0, nil, nil
