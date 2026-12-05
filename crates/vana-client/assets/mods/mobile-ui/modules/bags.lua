@@ -102,7 +102,7 @@ local function draw_grid(bag)
         icon = { kind = "item", id = it.id } }
       if it.count and it.count > 1 then
         d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 13, text = tostring(it.count), size = 0.68,
-          colour = S.INK, align = "right", outline = true }
+          colour = S.INK, align = "right", outline = S.OUTLINE }
       end
     end
   end

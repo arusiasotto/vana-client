@@ -8,6 +8,7 @@ return {
   INK = P.INK,
   MUTED = P.MUTED,
   GOLD = P.GOLD,
+  OUTLINE = { 0, 0, 0, 170 },
   TRACK = P.TRACK,
   PAD = P.PAD,
   FRAME_W = P.FRAME_W,
