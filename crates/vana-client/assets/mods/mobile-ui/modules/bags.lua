@@ -2,7 +2,8 @@
 
 local S = require("modules.bags.style")
 
-local WIN, CANVAS, BAG_PICK = "mui_bags", "grid", "bag"
+local WIN, CANVAS, BAG_PICK, SORT_BTN = "mui_bags", "grid", "bag", "sort"
+local WINDOW_LAYOUT = 2
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
@@ -27,6 +28,7 @@ local last_place
 local place_sig
 local dock_side
 local last_canvas_w
+local last_layout
 local mouse_filter
 
 local function layout_mode()
@@ -352,6 +354,7 @@ end
 local function window_elements(bag)
   return {
     { type = "dropdown", id = BAG_PICK, label = "Bag", items = bag_labels(), at = bag_at },
+    { type = "buttons", id = SORT_BTN, label = "", items = { "Sort" } },
     { type = "canvas", id = CANVAS, w = canvas_w(bag.size), h = viewport_h(), draw = draw_canvas(bag, scroll_row) },
   }
 end
@@ -369,6 +372,13 @@ local function define_window()
     end
     if e.kind == "set" and e.id == BAG_PICK then
       bag_at = e.index
+      scroll_row = 0
+      last_sig = nil
+      return
+    end
+    if e.kind == "press" and e.id == SORT_BTN and e.index == 1 then
+      local bag = current_bag()
+      if bag then actions.sort(bag.id) end
       scroll_row = 0
       last_sig = nil
       return
@@ -405,13 +415,14 @@ local function refresh()
   local cw = canvas_w(bag.size)
   local els = window_elements(bag)
   define_window()
-  if not ui.is_open(WIN) or cw ~= last_canvas_w then
+  if not ui.is_open(WIN) or cw ~= last_canvas_w or last_layout ~= WINDOW_LAYOUT then
     ui.window(WIN, {
       edge = true, grow = "up", resize = true, title = "Bags",
       elements = els,
     })
     ui.open(WIN)
     last_canvas_w = cw
+    last_layout = WINDOW_LAYOUT
   else
     ui.update(WIN, BAG_PICK, { items = bag_labels(), at = bag_at })
     ui.update(WIN, CANVAS, { w = cw, h = viewport_h(), draw = draw_canvas(bag, scroll_row) })
@@ -440,7 +451,7 @@ local M = {}
 
 function M.enable()
   active = true
-  last_sig, place_sig, last_canvas_w = nil, nil, nil
+  last_sig, place_sig, last_canvas_w, last_layout = nil, nil, nil, nil
   local place = storage.account[PLACE]
   if place and type(place.x) == "number" then last_place = place end
   tick()
@@ -449,7 +460,8 @@ end
 function M.disable()
   active = false
   ui.close(WIN)
-  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, last_canvas_w = nil, nil, nil, nil, 1, 0, nil
+  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, last_canvas_w, last_layout =
+    nil, nil, nil, nil, 1, 0, nil, nil
 end
 
 events.on("frame", tick)
