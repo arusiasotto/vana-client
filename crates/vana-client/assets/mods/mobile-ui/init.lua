@@ -3,12 +3,14 @@
 local party = require("modules.party")
 local where = require("modules.where")
 local targets = require("modules.targets")
+local bags = require("modules.bags")
 
 local function sync()
   local on = settings.get("on")
   if on and settings.get("mod_party") then party.enable() else party.disable() end
   if on and settings.get("mod_where") then where.enable() else where.disable() end
   if on and settings.get("mod_targets") then targets.enable() else targets.disable() end
+  if on and settings.get("mod_bags") then bags.enable() else bags.disable() end
 end
 
 sync()

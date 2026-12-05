@@ -1,5 +1,5 @@
 name = "Mobile UI"
-version = "0.1.4"
+version = "0.1.5"
 description = "Modular HUD in an XIV-like look for mobile and overlay play. Each module hides the stock panel it replaces. Visual style only — not a port of the xiv-ui mod's behaviour."
 authors = ["Arusia"]
 permissions = ["ui.native", "actions"]
@@ -27,6 +27,12 @@ type = "bool"
 default = true
 label = "Combat targets"
 help = "Monsters fighting you or your party (from combat actions, claims, and aggro), your target on top, with debuff icons from combat packets. Click a row to target it."
+
+[settings.mod_bags]
+type = "bool"
+default = true
+label = "Bags manager"
+help = "Item grids with a tab per bag you have. Opens with the stock Items menu, or while Layout all panels is on."
 
 [settings.targets_hide_native]
 type = "bool"
