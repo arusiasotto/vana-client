@@ -1,9 +1,8 @@
--- Bags grid chrome (hotbar icon grid: 52 px tiles, 6 px gap).
+-- Bags grid chrome (retail layout: 5 columns; hotbar-sized 52 px tiles, 6 px gap).
 
 local P = require("modules.party.style")
 
-local CW, CELL, GAP = 480, 52, 6
-local COLS = math.floor((CW + GAP) / (CELL + GAP))
+local CELL, GAP, COLS = 52, 6, 5
 
 return {
   EDGE = P.EDGE,
@@ -15,7 +14,6 @@ return {
   TRACK = P.TRACK,
   PAD = P.PAD,
   FRAME_W = P.FRAME_W,
-  CW = CW,
   CELL = CELL,
   GAP = GAP,
   COLS = COLS,
