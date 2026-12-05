@@ -334,7 +334,7 @@ local function refresh_window(panel, list)
   hook_panel(panel, panel == PANELS.party and "party" or "alliance")
   if not ui.is_open(panel.win) then
     ui.window(panel.win, {
-      edge = true, grow = "up", resize = true, title = panel.title,
+      edge = true, resize = true, title = panel.title,
       elements = { { type = "canvas", id = panel.canvas, w = S.FRAME_W, h = h, draw = canvas_draw(list) } },
     })
     ui.open(panel.win)
@@ -352,11 +352,11 @@ local function overlay_origin(panel, u, list)
   end
   local scr = hud.screen()
   local frame_w = math.floor(S.FRAME_W * u)
-  local total = #list * math.floor(S.ROW_H * u)
+  local row_h = math.floor(S.ROW_H * u)
   local x = math.floor(scr.width - frame_w - 16 * u)
-  local y = math.floor(scr.height - total - 52 * u)
+  local y = math.floor(52 * u)
   if panel == PANELS.alliance then
-    y = y - total - 8 * u
+    y = y + #panel_members("party") * row_h + math.floor(8 * u)
   end
   return x, y
 end
