@@ -1,6 +1,9 @@
--- Bags grid chrome (matches the suite's XIV-like palette).
+-- Bags grid chrome (hotbar icon grid: 52 px tiles, 6 px gap).
 
 local P = require("modules.party.style")
+
+local CW, CELL, GAP = 480, 52, 6
+local COLS = math.floor((CW + GAP) / (CELL + GAP))
 
 return {
   EDGE = P.EDGE,
@@ -12,8 +15,9 @@ return {
   TRACK = P.TRACK,
   PAD = P.PAD,
   FRAME_W = P.FRAME_W,
-  CELL = 36,
-  GAP = 2,
-  COLS = 5,
-  TAB_H = 22,
+  CW = CW,
+  CELL = CELL,
+  GAP = GAP,
+  COLS = COLS,
+  MAX_VIEW_ROWS = 6,
 }

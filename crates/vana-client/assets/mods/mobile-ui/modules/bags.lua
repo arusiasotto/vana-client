@@ -1,8 +1,8 @@
--- Bags manager: one tab per available bag, item icons in a grid with stack counts, right-click actions.
+-- Bags manager: bag picker, item icons in a hotbar-sized grid, scroll when tall, right-click actions.
 
 local S = require("modules.bags.style")
 
-local WIN, CANVAS, TABS = "mui_bags", "grid", "tabs"
+local WIN, CANVAS, BAG_PICK, SCROLL = "mui_bags", "grid", "bag", "scroll"
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
@@ -19,12 +19,15 @@ local EQUIP_SLOTS = { "main", "sub", "range", "ammo", "head", "body", "hands", "
 
 local active
 local hooked
-local tab_at = 1
-local bags = {}       -- { id, label } available now
+local bag_at = 1
+local scroll_row = 0
+local bags = {}       -- { id, label, size } available now
 local last_sig
 local last_place
 local place_sig
 local dock_side
+local scroll_slider
+
 local function layout_mode()
   return settings.get("layout_all_panels")
 end
@@ -37,8 +40,23 @@ local function rows_for(size)
   return math.max(1, math.ceil(size / S.COLS))
 end
 
-local function grid_h(size)
-  return rows_for(size) * (S.CELL + S.GAP) - S.GAP
+local function viewport_h()
+  return S.MAX_VIEW_ROWS * (S.CELL + S.GAP) - S.GAP
+end
+
+local function max_scroll_row(size)
+  return math.max(0, rows_for(size) - S.MAX_VIEW_ROWS)
+end
+
+local function clamp_scroll()
+  local bag = bags[bag_at]
+  if not bag then
+    scroll_row = 0
+    return
+  end
+  local m = max_scroll_row(bag.size)
+  if scroll_row > m then scroll_row = m end
+  if scroll_row < 0 then scroll_row = 0 end
 end
 
 local function refresh_bags()
@@ -52,11 +70,12 @@ local function refresh_bags()
   end
   -- Currency tab: add a { id = "currency", label = "Currency" } entry here in a later phase.
   bags = out
-  if tab_at > #bags then tab_at = math.max(1, #bags) end
+  if bag_at > #bags then bag_at = math.max(1, #bags) end
+  clamp_scroll()
 end
 
 local function current_bag()
-  return bags[tab_at]
+  return bags[bag_at]
 end
 
 local function items_map(bag_id)
@@ -83,14 +102,17 @@ local function item_tip(it)
   return title, text
 end
 
-local function draw_grid(bag)
+local function draw_grid(bag, scroll)
   local d = {}
   if not bag then return d end
   local by_slot = items_map(bag.id)
+  local pitch = S.CELL + S.GAP
   for slot = 1, bag.size do
     local idx = slot - 1
     local col, row = idx % S.COLS, idx // S.COLS
-    local x, y = col * (S.CELL + S.GAP), row * (S.CELL + S.GAP)
+    if row < scroll or row >= scroll + S.MAX_VIEW_ROWS then goto continue end
+    local y = (row - scroll) * pitch
+    local x = col * pitch
     d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, colour = { 0, 0, 0, 90 } }
     d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, line = 1, colour = S.EDGE_MUTED }
     local it = by_slot[slot]
@@ -101,16 +123,17 @@ local function draw_grid(bag)
       d[#d + 1] = { type = "tip", x = x, y = y, w = S.CELL, h = S.CELL, title = title, text = text,
         icon = { kind = "item", id = it.id } }
       if it.count and it.count > 1 then
-        d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 13, text = tostring(it.count), size = 0.68,
+        d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 15, text = tostring(it.count), size = 0.72,
           colour = S.INK, align = "right", outline = S.OUTLINE }
       end
     end
+    ::continue::
   end
   return d
 end
 
 local function signature()
-  local parts = { tab_at }
+  local parts = { bag_at, scroll_row }
   for _, b in ipairs(bags) do
     parts[#parts + 1] = b.id .. ":" .. (game.bag_size(b.id) or 0)
     for _, it in ipairs(game.items(b.id) or {}) do
@@ -120,10 +143,11 @@ local function signature()
   return table.concat(parts, "|") .. "#" .. (dock_side or "")
 end
 
-local function slot_at(x, y, bag)
+local function slot_at(x, y, bag, scroll)
   if not bag then return nil end
-  local col = math.floor(x / (S.CELL + S.GAP)) + 1
-  local row = math.floor(y / (S.CELL + S.GAP)) + 1
+  local pitch = S.CELL + S.GAP
+  local col = math.floor(x / pitch) + 1
+  local row = math.floor(y / pitch) + scroll + 1
   if col < 1 or col > S.COLS or row < 1 then return nil end
   local slot = (row - 1) * S.COLS + col
   if slot < 1 or slot > bag.size then return nil end
@@ -223,7 +247,7 @@ local function remember_place()
   storage.save()
 end
 
-local function tab_labels()
+local function bag_labels()
   local out = {}
   for _, b in ipairs(bags) do out[#out + 1] = b.label end
   return out
@@ -243,6 +267,18 @@ local function should_show()
   return false
 end
 
+local function window_elements(bag)
+  local els = {
+    { type = "dropdown", id = BAG_PICK, label = "Bag", items = bag_labels(), at = bag_at },
+    { type = "canvas", id = CANVAS, w = grid_w(), h = viewport_h(), draw = draw_grid(bag, scroll_row) },
+  }
+  local m = max_scroll_row(bag.size)
+  if m > 0 then
+    els[#els + 1] = { type = "slider", id = SCROLL, label = "Scroll", steps = m + 1, at = scroll_row + 1, shown = "" }
+  end
+  return els
+end
+
 local function define_window()
   if hooked then return end
   hooked = true
@@ -254,15 +290,21 @@ local function define_window()
       place_sig = nil
       return
     end
-    if e.kind == "set" and e.id == TABS then
-      tab_at = e.index
+    if e.kind == "set" and e.id == BAG_PICK then
+      bag_at = e.index
+      scroll_row = 0
+      last_sig = nil
+      return
+    end
+    if e.kind == "set" and e.id == SCROLL then
+      scroll_row = math.max(0, (e.index or 1) - 1)
       last_sig = nil
       return
     end
     if e.id ~= CANVAS then return end
     local bag = current_bag()
     if e.kind == "click" and e.button == "right" then
-      local slot = slot_at(e.x, e.y, bag)
+      local slot = slot_at(e.x, e.y, bag, scroll_row)
       if not slot then return end
       local it = items_map(bag.id)[slot]
       if it then context_menu(bag.id, slot, it) end
@@ -278,21 +320,24 @@ local function refresh()
     return
   end
   local bag = current_bag()
+  clamp_scroll()
   local sig = signature()
-  local gh = grid_h(bag.size)
+  local want_scroll = max_scroll_row(bag.size) > 0
+  local els = window_elements(bag)
   define_window()
-  if not ui.is_open(WIN) then
+  if not ui.is_open(WIN) or want_scroll ~= scroll_slider then
     ui.window(WIN, {
       edge = true, grow = "up", resize = true, title = "Bags",
-      elements = {
-        { type = "tabs", id = TABS, items = tab_labels(), at = tab_at },
-        { type = "canvas", id = CANVAS, w = grid_w(), h = gh, draw = draw_grid(bag) },
-      },
+      elements = els,
     })
     ui.open(WIN)
+    scroll_slider = want_scroll
   else
-    ui.update(WIN, TABS, { items = tab_labels(), at = tab_at })
-    ui.update(WIN, CANVAS, { h = gh, draw = draw_grid(bag) })
+    ui.update(WIN, BAG_PICK, { items = bag_labels(), at = bag_at })
+    ui.update(WIN, CANVAS, { w = grid_w(), h = viewport_h(), draw = draw_grid(bag, scroll_row) })
+    if want_scroll then
+      ui.update(WIN, SCROLL, { steps = max_scroll_row(bag.size) + 1, at = scroll_row + 1 })
+    end
   end
   remember_place()
   last_sig = sig
@@ -327,7 +372,7 @@ end
 function M.disable()
   active = false
   ui.close(WIN)
-  last_sig, last_place, place_sig, dock_side, tab_at = nil, nil, nil, nil, 1
+  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, scroll_slider = nil, nil, nil, nil, 1, 0, nil
 end
 
 events.on("frame", tick)
