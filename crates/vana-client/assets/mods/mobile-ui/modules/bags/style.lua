@@ -20,4 +20,7 @@ return {
   GAP = GAP,
   COLS = COLS,
   MAX_VIEW_ROWS = 6,
+  SBAR_GAP = 6,
+  SBAR_W = 10,
+  THUMB_MIN = 22,
 }

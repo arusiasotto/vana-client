@@ -1,8 +1,8 @@
--- Bags manager: bag picker, item icons in a hotbar-sized grid, scroll when tall, right-click actions.
+-- Bags manager: bag picker, item icons in a hotbar-sized grid, side scrollbar, right-click actions.
 
 local S = require("modules.bags.style")
 
-local WIN, CANVAS, BAG_PICK, SCROLL = "mui_bags", "grid", "bag", "scroll"
+local WIN, CANVAS, BAG_PICK = "mui_bags", "grid", "bag"
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
@@ -26,7 +26,7 @@ local last_sig
 local last_place
 local place_sig
 local dock_side
-local scroll_slider
+local last_canvas_w
 
 local function layout_mode()
   return settings.get("layout_all_panels")
@@ -46,6 +46,20 @@ end
 
 local function max_scroll_row(size)
   return math.max(0, rows_for(size) - S.MAX_VIEW_ROWS)
+end
+
+local function scrollable(size)
+  return max_scroll_row(size) > 0
+end
+
+local function canvas_w(size)
+  local w = grid_w()
+  if scrollable(size) then w = w + S.SBAR_GAP + S.SBAR_W end
+  return w
+end
+
+local function sb_origin()
+  return grid_w() + S.SBAR_GAP
 end
 
 local function clamp_scroll()
@@ -102,7 +116,27 @@ local function item_tip(it)
   return title, text
 end
 
-local function draw_grid(bag, scroll)
+local function thumb_geom(bag, scroll)
+  local track = viewport_h()
+  local total = rows_for(bag.size)
+  local thumb_h = math.max(S.THUMB_MIN, math.floor(track * S.MAX_VIEW_ROWS / total + 0.5))
+  local m = max_scroll_row(bag.size)
+  local travel = math.max(0, track - thumb_h)
+  local thumb_y = m > 0 and (scroll / m) * travel or 0
+  return thumb_y, thumb_h, m, travel
+end
+
+local function draw_scrollbar(d, bag, scroll)
+  if not scrollable(bag.size) then return end
+  local x, track = sb_origin(), viewport_h()
+  local thumb_y, thumb_h = thumb_geom(bag, scroll)
+  d[#d + 1] = { type = "rect", x = x, y = 0, w = S.SBAR_W, h = track, colour = S.TRACK }
+  d[#d + 1] = { type = "rect", x = x, y = 0, w = S.SBAR_W, h = track, line = 1, colour = S.EDGE_MUTED }
+  d[#d + 1] = { type = "rect", x = x, y = thumb_y, w = S.SBAR_W, h = thumb_h, colour = S.GOLD }
+  d[#d + 1] = { type = "rect", x = x, y = thumb_y, w = S.SBAR_W, h = thumb_h, line = 1, colour = S.EDGE }
+end
+
+local function draw_canvas(bag, scroll)
   local d = {}
   if not bag then return d end
   local by_slot = items_map(bag.id)
@@ -129,6 +163,7 @@ local function draw_grid(bag, scroll)
     end
     ::continue::
   end
+  draw_scrollbar(d, bag, scroll)
   return d
 end
 
@@ -144,7 +179,7 @@ local function signature()
 end
 
 local function slot_at(x, y, bag, scroll)
-  if not bag then return nil end
+  if not bag or x >= grid_w() then return nil end
   local pitch = S.CELL + S.GAP
   local col = math.floor(x / pitch) + 1
   local row = math.floor(y / pitch) + scroll + 1
@@ -152,6 +187,21 @@ local function slot_at(x, y, bag, scroll)
   local slot = (row - 1) * S.COLS + col
   if slot < 1 or slot > bag.size then return nil end
   return slot
+end
+
+local function scrollbar_click(y, bag, scroll)
+  local thumb_y, thumb_h, m, travel = thumb_geom(bag, scroll)
+  if m <= 0 then return scroll end
+  local page = math.max(1, math.floor(S.MAX_VIEW_ROWS / 2))
+  if y < thumb_y then
+    return math.max(0, scroll - page)
+  end
+  if y > thumb_y + thumb_h then
+    return math.min(m, scroll + page)
+  end
+  if travel <= 0 then return scroll end
+  local t = math.max(0, math.min(1, (y - thumb_h / 2) / travel))
+  return math.floor(t * m + 0.5)
 end
 
 local function usable(id)
@@ -268,15 +318,10 @@ local function should_show()
 end
 
 local function window_elements(bag)
-  local els = {
+  return {
     { type = "dropdown", id = BAG_PICK, label = "Bag", items = bag_labels(), at = bag_at },
-    { type = "canvas", id = CANVAS, w = grid_w(), h = viewport_h(), draw = draw_grid(bag, scroll_row) },
+    { type = "canvas", id = CANVAS, w = canvas_w(bag.size), h = viewport_h(), draw = draw_canvas(bag, scroll_row) },
   }
-  local m = max_scroll_row(bag.size)
-  if m > 0 then
-    els[#els + 1] = { type = "slider", id = SCROLL, label = "Scroll", steps = m + 1, at = scroll_row + 1, shown = "" }
-  end
-  return els
 end
 
 local function define_window()
@@ -296,13 +341,16 @@ local function define_window()
       last_sig = nil
       return
     end
-    if e.kind == "set" and e.id == SCROLL then
-      scroll_row = math.max(0, (e.index or 1) - 1)
-      last_sig = nil
-      return
-    end
     if e.id ~= CANVAS then return end
     local bag = current_bag()
+    if e.kind == "click" and e.button == "left" and bag and e.x >= sb_origin() then
+      local row = scrollbar_click(e.y, bag, scroll_row)
+      if row ~= scroll_row then
+        scroll_row = row
+        last_sig = nil
+      end
+      return
+    end
     if e.kind == "click" and e.button == "right" then
       local slot = slot_at(e.x, e.y, bag, scroll_row)
       if not slot then return end
@@ -322,22 +370,19 @@ local function refresh()
   local bag = current_bag()
   clamp_scroll()
   local sig = signature()
-  local want_scroll = max_scroll_row(bag.size) > 0
+  local cw = canvas_w(bag.size)
   local els = window_elements(bag)
   define_window()
-  if not ui.is_open(WIN) or want_scroll ~= scroll_slider then
+  if not ui.is_open(WIN) or cw ~= last_canvas_w then
     ui.window(WIN, {
       edge = true, grow = "up", resize = true, title = "Bags",
       elements = els,
     })
     ui.open(WIN)
-    scroll_slider = want_scroll
+    last_canvas_w = cw
   else
     ui.update(WIN, BAG_PICK, { items = bag_labels(), at = bag_at })
-    ui.update(WIN, CANVAS, { w = grid_w(), h = viewport_h(), draw = draw_grid(bag, scroll_row) })
-    if want_scroll then
-      ui.update(WIN, SCROLL, { steps = max_scroll_row(bag.size) + 1, at = scroll_row + 1 })
-    end
+    ui.update(WIN, CANVAS, { w = cw, h = viewport_h(), draw = draw_canvas(bag, scroll_row) })
   end
   remember_place()
   last_sig = sig
@@ -363,7 +408,7 @@ local M = {}
 
 function M.enable()
   active = true
-  last_sig, place_sig = nil, nil
+  last_sig, place_sig, last_canvas_w = nil, nil, nil
   local place = storage.account[PLACE]
   if place and type(place.x) == "number" then last_place = place end
   tick()
@@ -372,7 +417,7 @@ end
 function M.disable()
   active = false
   ui.close(WIN)
-  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, scroll_slider = nil, nil, nil, nil, 1, 0, nil
+  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, last_canvas_w = nil, nil, nil, nil, 1, 0, nil
 end
 
 events.on("frame", tick)
