@@ -1,0 +1,91 @@
+name = "Team-mate"
+version = "1.1.3"
+description = "Follows a character in another window and, while started, raises, wakes, removes ailments, cures and keeps the buffs you name. Warps by Home Point, Survival Guide or Waypoint in this window or the others, including a trip you take yourself."
+permissions = ["actions", "automation", "multibox"]
+
+[settings.on]
+type = "bool"
+default = false
+label = "Team-mate"
+help = "A Team window: Follow me, Target, Start or Stop, and Unfollow. //tm follow [name | me | on | off], //tm target, //tm start and //tm stop, //tm rest, //tm buff, //tm warp. Following and warping can be on while automation is stopped."
+
+[settings.follow_max]
+type = "int"
+default = 40
+min = 5
+max = 500
+step = 5
+label = "Follow Range"
+help = "Stops following while the leader is farther than this many yalms, so a zone line is not chased."
+
+[settings.cure_at]
+type = "int"
+default = 75
+min = 1
+max = 99
+step = 5
+label = "Cure Below"
+help = "Cure a party member whose HP percent is under this."
+
+[settings.rest_mp]
+type = "int"
+default = 40
+min = 1
+max = 99
+step = 5
+label = "Rest Below"
+help = "While started and //tm rest is on, rest when your MP percent is under this."
+
+[settings.rest_full]
+type = "int"
+default = 90
+min = 1
+max = 100
+step = 5
+label = "Stand At"
+help = "Stand up from that rest once your MP percent reaches this."
+
+[settings.fare]
+type = "enum"
+default = "Gil"
+options = ["Gil", "Tabs"]
+label = "Survival Guide fare"
+help = "What a Survival Guide trip is paid with when the guide asks."
+
+[settings.gear_back]
+type = "bool"
+default = true
+label = "Wear the old gear again"
+help = "After a warp ring or cudgel takes you away, put back what that slot held."
+
+[settings.mirror]
+type = "bool"
+default = true
+label = "Share manual warps"
+help = "A Home Point, Survival Guide or Waypoint trip you take yourself is sent to your other windows on this machine."
+
+[settings.stagger]
+type = "int"
+default = 1
+min = 0
+max = 10
+step = 1
+label = "Warp Stagger"
+help = "How many seconds each other window waits, times its own slot, before it starts the same warp. 0 starts them together."
+
+[commands.tm]
+help = "Follows a party or alliance member, including one whose window is on this machine, and warps with them."
+args = "follow [name | me | on | off]"
+forms = [
+  { args = "start [name | all]", help = "Turns automation on in this window, in one other window, or in every window." },
+  { args = "stop [name | all]", help = "Turns automation off in this window, in one other window, or in every window." },
+  { args = "rest [on | off]", help = "Rests when MP is low. Only acts while automation is on." },
+  { args = "buff <spell> <me | p1 | name | off>", help = "Keeps a learned spell on someone until you turn that buff off." },
+  { args = "target", help = "Gives your current target to the other windows on this machine." },
+  { args = "warp [hp | sg | wp] <zone> [number or place]", help = "Warps by Home Point, Survival Guide or Waypoint.", params = [{ name = "hp", type = "enum", options = ["hp", "sg", "wp"] }, { name = "zone", type = "zone" }] },
+  { args = "warp home", help = "Warps home with the Warp spell or a warp item." },
+  { args = "warp dim <holla | dem | mea>", help = "Uses a Dimensional Ring.", params = [{ name = "holla", type = "enum", options = ["holla", "dem", "mea"] }] },
+  { args = "warp <all | others | name> [hp | sg | wp] <zone> [number or place]", help = "The same warp in your other windows on this machine, each a moment apart." },
+  { args = "warp <all | others | name> home", help = "Warps those windows home too." },
+  { args = "warp <all | others | name> dim <holla | dem | mea>", help = "Uses a Dimensional Ring in those windows too." },
+]
