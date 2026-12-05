@@ -3,7 +3,7 @@
 local S = require("modules.bags.style")
 
 local WIN, CANVAS, BAG_PICK, SORT_BTN = "mui_bags", "grid", "bag", "sort"
-local WINDOW_LAYOUT = 3
+local WINDOW_LAYOUT = 4
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
@@ -39,25 +39,36 @@ local function grid_w()
   return S.COLS * (S.CELL + S.GAP) - S.GAP
 end
 
-local function rows_for(size)
-  return math.max(1, math.ceil(size / S.COLS))
-end
-
 local function viewport_h()
   return S.MAX_VIEW_ROWS * (S.CELL + S.GAP) - S.GAP
 end
 
-local function max_scroll_row(size)
-  return math.max(0, rows_for(size) - S.MAX_VIEW_ROWS)
+-- Retail lists bags in view order (game.items), not by physical slot index in a fixed grid.
+local function bag_entries(bag_id)
+  local out = {}
+  for _, it in ipairs(game.items(bag_id) or {}) do
+    if it.slot and it.slot ~= 0 and it.id then out[#out + 1] = it end
+  end
+  return out
 end
 
-local function scrollable(size)
-  return max_scroll_row(size) > 0
+local function display_rows(bag)
+  local n = #bag_entries(bag.id)
+  return math.max(1, math.ceil(n / S.COLS))
 end
 
-local function canvas_w(size)
+local function max_scroll_row(bag)
+  if not bag then return 0 end
+  return math.max(0, display_rows(bag) - S.MAX_VIEW_ROWS)
+end
+
+local function scrollable(bag)
+  return max_scroll_row(bag) > 0
+end
+
+local function canvas_w(bag)
   local w = grid_w()
-  if scrollable(size) then w = w + S.SBAR_GAP + S.SBAR_W end
+  if bag and scrollable(bag) then w = w + S.SBAR_GAP + S.SBAR_W end
   return w
 end
 
@@ -71,7 +82,7 @@ local function clamp_scroll()
     scroll_row = 0
     return
   end
-  local m = max_scroll_row(bag.size)
+  local m = max_scroll_row(bag)
   if scroll_row > m then scroll_row = m end
   if scroll_row < 0 then scroll_row = 0 end
 end
@@ -121,16 +132,16 @@ end
 
 local function thumb_geom(bag, scroll)
   local track = viewport_h()
-  local total = rows_for(bag.size)
+  local total = display_rows(bag)
   local thumb_h = math.max(S.THUMB_MIN, math.floor(track * S.MAX_VIEW_ROWS / total + 0.5))
-  local m = max_scroll_row(bag.size)
+  local m = max_scroll_row(bag)
   local travel = math.max(0, track - thumb_h)
   local thumb_y = m > 0 and (scroll / m) * travel or 0
   return thumb_y, thumb_h, m, travel
 end
 
 local function draw_scrollbar(d, bag, scroll)
-  if not scrollable(bag.size) then return end
+  if not scrollable(bag) then return end
   local x, track = sb_origin(), viewport_h()
   local thumb_y, thumb_h = thumb_geom(bag, scroll)
   d[#d + 1] = { type = "rect", x = x, y = 0, w = S.SBAR_W, h = track, colour = S.TRACK }
@@ -139,31 +150,29 @@ local function draw_scrollbar(d, bag, scroll)
   d[#d + 1] = { type = "rect", x = x, y = thumb_y, w = S.SBAR_W, h = thumb_h, line = 1, colour = S.EDGE }
 end
 
+local function draw_tile(d, x, y, it)
+  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, colour = { 0, 0, 0, 90 } }
+  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, line = 1, colour = S.EDGE_MUTED }
+  local isz = S.CELL - 6
+  d[#d + 1] = { type = "icon", x = x + 3, y = y + 3, size = isz, kind = "item", id = it.id }
+  local title, text = item_tip(it)
+  d[#d + 1] = { type = "tip", x = x, y = y, w = S.CELL, h = S.CELL, title = title, text = text,
+    icon = { kind = "item", id = it.id } }
+  if it.count and it.count > 1 then
+    d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 15, text = tostring(it.count), size = 0.72,
+      colour = S.INK, align = "right", outline = S.OUTLINE }
+  end
+end
+
 local function draw_canvas(bag, scroll)
   local d = {}
   if not bag then return d end
-  local by_slot = items_map(bag.id)
   local pitch = S.CELL + S.GAP
-  for slot = 1, bag.size do
-    local idx = slot - 1
+  for i, it in ipairs(bag_entries(bag.id)) do
+    local idx = i - 1
     local col, row = idx % S.COLS, idx // S.COLS
     if row < scroll or row >= scroll + S.MAX_VIEW_ROWS then goto continue end
-    local y = (row - scroll) * pitch
-    local x = col * pitch
-    d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, colour = { 0, 0, 0, 90 } }
-    d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, line = 1, colour = S.EDGE_MUTED }
-    local it = by_slot[slot]
-    if it and it.id then
-      local isz = S.CELL - 6
-      d[#d + 1] = { type = "icon", x = x + 3, y = y + 3, size = isz, kind = "item", id = it.id }
-      local title, text = item_tip(it)
-      d[#d + 1] = { type = "tip", x = x, y = y, w = S.CELL, h = S.CELL, title = title, text = text,
-        icon = { kind = "item", id = it.id } }
-      if it.count and it.count > 1 then
-        d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 15, text = tostring(it.count), size = 0.72,
-          colour = S.INK, align = "right", outline = S.OUTLINE }
-      end
-    end
+    draw_tile(d, col * pitch, (row - scroll) * pitch, it)
     ::continue::
   end
   draw_scrollbar(d, bag, scroll)
@@ -187,9 +196,9 @@ local function slot_at(x, y, bag, scroll)
   local col = math.floor(x / pitch) + 1
   local row = math.floor(y / pitch) + scroll + 1
   if col < 1 or col > S.COLS or row < 1 then return nil end
-  local slot = (row - 1) * S.COLS + col
-  if slot < 1 or slot > bag.size then return nil end
-  return slot
+  local i = (row - 1) * S.COLS + col
+  local it = bag_entries(bag.id)[i]
+  return it and it.slot
 end
 
 local function scrollbar_click(y, bag, scroll)
@@ -322,8 +331,8 @@ end
 
 local function nudge_scroll(delta)
   local bag = current_bag()
-  if not bag or not scrollable(bag.size) or not delta or delta == 0 then return false end
-  local m = max_scroll_row(bag.size)
+  if not bag or not scrollable(bag) or not delta or delta == 0 then return false end
+  local m = max_scroll_row(bag)
   local step = math.max(1, math.min(5, math.floor(math.abs(delta) + 0.5)))
   local row = scroll_row
   if delta > 0 then
@@ -355,7 +364,7 @@ local function window_elements(bag)
   return {
     { type = "dropdown", id = BAG_PICK, label = "Bag", items = bag_labels(), at = bag_at },
     { type = "buttons", id = SORT_BTN, label = "", items = { "Sort" } },
-    { type = "canvas", id = CANVAS, w = canvas_w(bag.size), h = viewport_h(), draw = draw_canvas(bag, scroll_row) },
+    { type = "canvas", id = CANVAS, w = canvas_w(bag), h = viewport_h(), draw = draw_canvas(bag, scroll_row) },
   }
 end
 
@@ -412,7 +421,7 @@ local function refresh()
   local bag = current_bag()
   clamp_scroll()
   local sig = signature()
-  local cw = canvas_w(bag.size)
+  local cw = canvas_w(bag)
   local els = window_elements(bag)
   define_window()
   if not ui.is_open(WIN) or cw ~= last_canvas_w or last_layout ~= WINDOW_LAYOUT then
