@@ -3,11 +3,21 @@
 local M = {}
 
 local TTL = 15
+local PARTY_IDS_TTL = 1
 local seen = {}
+local party_cache, party_cache_at = nil, 0
 
 local function party_ids()
+  local now = clock()
+  if party_cache and now - party_cache_at < PARTY_IDS_TTL then
+    return party_cache
+  end
+  party_cache_at = now
   local me = game.player()
-  if not me then return {} end
+  if not me then
+    party_cache = {}
+    return party_cache
+  end
   local out = { [me.id] = true }
   if me.pet then out[me.pet] = true end
   local masters = { [me.index] = true }
@@ -18,6 +28,7 @@ local function party_ids()
   for _, e in ipairs(game.entities({ distance = 50 }) or {}) do
     if e.master and masters[e.master] then out[e.id] = true end
   end
+  party_cache = out
   return out
 end
 
@@ -80,6 +91,7 @@ end
 
 function M.clear()
   for k in pairs(seen) do seen[k] = nil end
+  party_cache = nil
 end
 
 return M

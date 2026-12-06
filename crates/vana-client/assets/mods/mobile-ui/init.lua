@@ -4,6 +4,8 @@ local party = require("modules.party")
 local where = require("modules.where")
 local targets = require("modules.targets")
 local bags = require("modules.bags")
+local notify = require("modules.notify")
+local dock = require("modules.dock")
 
 local function sync()
   local on = settings.get("on")
@@ -11,6 +13,8 @@ local function sync()
   if on and settings.get("mod_where") then where.enable() else where.disable() end
   if on and settings.get("mod_targets") then targets.enable() else targets.disable() end
   if on and settings.get("mod_bags") then bags.enable() else bags.disable() end
+  if on and settings.get("mod_notify") then notify.enable() else notify.disable() end
+  if on and settings.get("mod_dock") then dock.enable() else dock.disable() end
 end
 
 sync()

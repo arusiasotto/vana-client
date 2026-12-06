@@ -1,14 +1,10 @@
 -- Status effects on mobs we are fighting, from action / battle_message packets.
 
 local Dur = require("modules.targets.duration")
+local Pk = require("modules.status_packets")
 
 local M = {}
 
-local LANDED = { [127] = true, [186] = true, [230] = true, [236] = true, [237] = true, [242] = true, [243] = true,
-  [266] = true, [267] = true, [268] = true, [271] = true, [277] = true, [278] = true, [319] = true, [320] = true }
-local REMOVED = { [83] = true, [123] = true, [159] = true, [321] = true, [341] = true, [343] = true, [378] = true,
-  [453] = true }
-local WORN = { [204] = true, [206] = true }
 local DEFEATED = { [6] = true, [20] = true, [97] = true }
 
 local on = {}
@@ -37,22 +33,17 @@ end
 
 function M.on_action(a)
   for _, t in ipairs(a.targets or {}) do
-    for _, r in ipairs(t.results or {}) do
-      if LANDED[r.message] and r.value and r.value > 0 then
-        put(t.id, r.value)
-      elseif REMOVED[r.message] then
-        take(t.id, r.value)
-      end
-      local p = r.proc
-      if p and (p.message == 160 or p.message == 164) and p.value and p.value > 0 then
-        put(t.id, p.value)
-      end
-    end
+    local tid = t.id
+    if not tid or tid == 0 then goto next end
+    Pk.apply_results(t.results,
+      function(status) put(tid, status) end,
+      function(status) take(tid, status) end)
+    ::next::
   end
 end
 
 function M.on_battle_message(target, message, param1)
-  if WORN[message] then
+  if Pk.WORN[message] then
     take(target, param1)
   elseif DEFEATED[message] then
     on[target] = nil

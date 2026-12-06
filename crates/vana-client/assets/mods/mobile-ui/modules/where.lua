@@ -3,34 +3,17 @@
 --   Sun. 14:35        Clear - 3:42 PM
 
 local W = require("modules.where.style")
+local F = require("modules.frame")
+local hide_native = require("modules.native_hide").track({ "compass" }, "where_hide_native", { require_setting = true })
 
 local WIN, CANVAS = "mui_where", "c"
 local HUD_PREFIX = "mui_where_"
 local HUD_PARTS = { "bg", "dir", "zone", "grid", "vana", "right" }
 
-local active, native_hidden
-local last_sig, last_place, place_sig, dock_side
+local active
+local last_sig, last_place, place_sig, dock_side, next_place_check
 
 local DUMMY = { dir = "N", zone = "Preview Zone", grid = "F-7", vana = "Sun. 12:00", right = "Clear - 12:00" }
-
-local function overlay_mode()
-  return settings.get("party_display") == "Overlay"
-end
-
-local function layout_mode()
-  return settings.get("layout_all_panels")
-end
-
-local function hide_native(want)
-  if not settings.get("where_hide_native") then return end
-  if want and not native_hidden then
-    ui.native.hide("compass", true)
-    native_hidden = true
-  elseif not want and native_hidden then
-    ui.native.hide("compass", false)
-    native_hidden = nil
-  end
-end
 
 local function compass_dir(h)
   if not h then return "?" end
@@ -38,14 +21,10 @@ local function compass_dir(h)
   return labels[math.floor(h / (math.pi / 4) + 0.5) % 8 + 1]
 end
 
-local function shorten(s, n)
-  if #s <= n then return s end
-  return s:sub(1, n - 1) .. "..."
-end
 
 local function content()
   local p = game.player()
-  if not p or p.name == "" then return layout_mode() and DUMMY or nil end
+  if not p or p.name == "" then return F.layout_mode() and DUMMY or nil end
   local zid = game.zone()
   local t = game.time()
   local wid = game.weather()
@@ -54,7 +33,7 @@ local function content()
   if clock and clock.earth and clock.earth ~= "" then right = right .. " - " .. clock.earth end
   return {
     dir = compass_dir(p.heading),
-    zone = shorten((zid and res.zone(zid)) or "?", W.ZONE_MAX),
+    zone = F.shorten((zid and res.zone(zid)) or "?", W.ZONE_MAX),
     grid = game.info().map_grid or "",
     vana = t and ("%s %02d:%02d"):format(res.day(t.weekday) or "?", t.hour, t.minute) or "",
     right = right,
@@ -158,13 +137,19 @@ local function tick()
   local p = game.player()
   if not p or p.name == "" then return end
   local c = content()
-  local sig = sig_of(c) .. "#" .. (dock_side or "") .. (overlay_mode() and "O" or "W")
+  local sig = sig_of(c) .. "#" .. (dock_side or "") .. (F.overlay_mode() and "O" or "W")
   if sig == last_sig then
-    if not overlay_mode() then remember_window_place() end
+    if not F.overlay_mode() then
+      local now = clock()
+      if now >= next_place_check then
+        next_place_check = now + F.PLACE_SAVE_SEC
+        remember_window_place()
+      end
+    end
     return
   end
   last_sig = sig
-  if overlay_mode() then
+  if F.overlay_mode() then
     ui.close(WIN)
     draw_overlay(c)
   else
@@ -187,7 +172,7 @@ local M = {}
 function M.enable()
   active = true
   hide_native(true)
-  last_sig, place_sig = nil, nil
+  last_sig, place_sig, next_place_check = nil, nil, 0
   local place = storage.account.mui_where_place
   if place and type(place.x) == "number" then last_place = place end
   tick()

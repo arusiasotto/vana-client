@@ -1,17 +1,12 @@
 -- Party status: buff icons; debuffs in row tooltips; timers from packets and optional Timers mod.
 
 local Dur = require("modules.targets.duration")
+local Pk = require("modules.status_packets")
 
 local M = {}
 
 local MAX_ROW = 7
 local LIST_LAG = 3
-
-local LANDED = { [127] = true, [186] = true, [230] = true, [236] = true, [237] = true, [242] = true, [243] = true,
-  [266] = true, [267] = true, [268] = true, [271] = true, [277] = true, [278] = true, [319] = true, [320] = true }
-local REMOVED = { [83] = true, [123] = true, [159] = true, [321] = true, [341] = true, [343] = true, [378] = true,
-  [453] = true }
-local WORN = { [204] = true, [206] = true }
 
 local on = {} -- member id -> status id -> { landed, duration, remaining? }
 
@@ -67,23 +62,15 @@ function M.on_action(a)
   for _, t in ipairs(a.targets or {}) do
     local mid = t.id
     if not mid or mid == 0 then goto next_target end
-    for _, r in ipairs(t.results or {}) do
-      if LANDED[r.message] and r.value and r.value > 0 then
-        put(mid, r.value)
-      elseif REMOVED[r.message] then
-        take(mid, r.value)
-      end
-      local p = r.proc
-      if p and (p.message == 160 or p.message == 164) and p.value and p.value > 0 then
-        put(mid, p.value)
-      end
-    end
+    Pk.apply_results(t.results,
+      function(status) put(mid, status) end,
+      function(status) take(mid, status) end)
     ::next_target::
   end
 end
 
 function M.on_battle_message(target, message, param1)
-  if WORN[message] then take(target, param1) end
+  if Pk.WORN[message] then take(target, param1) end
 end
 
 function M.sync()

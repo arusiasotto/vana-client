@@ -1,10 +1,8 @@
--- Bags grid: five columns inside the mobile frame width (party/location panels).
+-- Bags grid: retail item cells (52px + 4px gap), five columns.
 
 local P = require("modules.party.style")
 
-local COLS, GAP = 5, 6
-local FRAME_W = P.FRAME_W
-local CELL = math.floor((FRAME_W - (COLS - 1) * GAP) / COLS)
+local COLS, GAP, CELL = 5, 4, 52
 
 return {
   EDGE = P.EDGE,
@@ -15,7 +13,7 @@ return {
   OUTLINE = { 0, 0, 0, 170 },
   TRACK = P.TRACK,
   PAD = P.PAD,
-  FRAME_W = FRAME_W,
+  FRAME_W = P.FRAME_W,
   CELL = CELL,
   GAP = GAP,
   COLS = COLS,

@@ -1,9 +1,12 @@
--- Bags manager: bag picker, item icons in a hotbar-sized grid, side scrollbar, right-click actions.
+-- Bags manager: search bar, bag picker, retail-sized icons, scrollbar, right-click actions.
 
 local S = require("modules.bags.style")
+local F = require("modules.frame")
+local Match = require("modules.bags.match")
+local Organize = require("modules.bags.organize")
 
-local WIN, CANVAS, BAG_PICK, SORT_BTN = "mui_bags", "grid", "bag", "sort"
-local WINDOW_LAYOUT = 5
+local WIN, CANVAS, BAG_PICK, SEARCH, SORT_BTN = "mui_bags", "grid", "bag", "q", "sort"
+local WINDOW_LAYOUT = 7
 local PLACE = "mui_bags_place"
 
 local BAG_DEFS = {
@@ -14,6 +17,17 @@ local BAG_DEFS = {
   { 14, "Ward. 6" }, { 15, "Ward. 7" }, { 16, "Ward. 8" },
   { 17, "Recycle" },
 }
+
+-- Bag dropdown order only (field → mog-house storage → wardrobes).
+local PICKER_RANK = {}
+do
+  local seq = {
+    0, 3, 5, 6, 7, 17,
+    1, 9, 2, 4,
+    8, 10, 11, 12, 13, 14, 15, 16,
+  }
+  for i, id in ipairs(seq) do PICKER_RANK[id] = i end
+end
 
 local EQUIP_SLOTS = { "main", "sub", "range", "ammo", "head", "body", "hands", "legs", "feet", "neck", "waist",
   "left_ear", "right_ear", "left_ring", "right_ring", "back" }
@@ -26,17 +40,22 @@ local bags = {}       -- { id, label, size } available now
 local last_sig
 local last_place
 local place_sig
-local dock_side
 local last_canvas_w
 local last_layout
 local mouse_filter
 local bags_open
 local binds_registered
+local search_text = ""
+local pick_map = {} -- dropdown index -> bags index (while a search filter is active)
 
 local BAG_KEYS = { "^i" }
 
-local function layout_mode()
-  return settings.get("layout_all_panels")
+-- Mog Safe, Storage, Locker and Safe 2 are only usable in a Mog House (same rule as the bag-manager mod).
+local MOG_ONLY = { [1] = true, [2] = true, [4] = true, [9] = true }
+local HIDE_WHEN_EMPTY = { [3] = true, [17] = true } -- Temp overflow, Recycle Bin
+
+local function query()
+  return Match.norm(search_text)
 end
 
 local function grid_w()
@@ -45,6 +64,19 @@ end
 
 local function viewport_h()
   return S.MAX_VIEW_ROWS * (S.CELL + S.GAP) - S.GAP
+end
+
+local function bag_fill_count(bag_id)
+  local n = 0
+  for _, it in ipairs(game.items(bag_id) or {}) do
+    if it.id then n = n + 1 end
+  end
+  return n
+end
+
+local function bag_usage_label(name, bag_id)
+  local cap = game.bag_size(bag_id) or 0
+  return ("%s %d/%d"):format(name, bag_fill_count(bag_id), cap)
 end
 
 -- Retail lists bags in view order (game.items), not by physical slot index in a fixed grid.
@@ -91,17 +123,50 @@ local function clamp_scroll()
   if scroll_row < 0 then scroll_row = 0 end
 end
 
+local function reachable(id)
+  local n = game.bag_size(id)
+  if not n or n == 0 then return false end
+  if MOG_ONLY[id] then
+    local info = game.info()
+    if not info or not info.mog_house then return false end
+  end
+  return true
+end
+
+local function bag_nonempty(id)
+  for _, it in ipairs(game.items(id) or {}) do
+    if it.id then return true end
+  end
+end
+
+local function list_bag(id)
+  if not reachable(id) then return false end
+  if HIDE_WHEN_EMPTY[id] and not bag_nonempty(id) then return false end
+  return true
+end
+
 local function refresh_bags()
+  local cur = bags[bag_at]
+  local cur_id = cur and cur.id
   local out = {}
   for _, def in ipairs(BAG_DEFS) do
     local id, label = def[1], def[2]
-    local size = game.bag_size(id)
-    if size and size > 0 then
-      out[#out + 1] = { id = id, label = label, size = size }
+    if list_bag(id) then
+      local cap = game.bag_size(id) or 0
+      out[#out + 1] = { id = id, label = label, size = cap }
     end
   end
   -- Currency tab: add a { id = "currency", label = "Currency" } entry here in a later phase.
   bags = out
+  bag_at = 1
+  if cur_id then
+    for i, b in ipairs(bags) do
+      if b.id == cur_id then
+        bag_at = i
+        break
+      end
+    end
+  end
   if bag_at > #bags then bag_at = math.max(1, #bags) end
   clamp_scroll()
 end
@@ -118,15 +183,63 @@ local function items_map(bag_id)
   return map
 end
 
-local function item_name(id)
-  local r = res.item(id)
-  return r and r.name or ("#" .. tostring(id))
+local function match_hits(bag_id, q)
+  if q == "" then return 1 end
+  local n = 0
+  for _, it in ipairs(bag_entries(bag_id)) do
+    if Match.matches(it.id, q) then n = n + 1 end
+  end
+  return n
+end
+
+local function picker_sort(indices)
+  table.sort(indices, function(a, b)
+    local ida, idb = bags[a].id, bags[b].id
+    local ra, rb = PICKER_RANK[ida] or 999, PICKER_RANK[idb] or 999
+    if ra ~= rb then return ra < rb end
+    return ida < idb
+  end)
+end
+
+-- Dropdown list while search is active: only bags with at least one matching item.
+local function bag_picker(q)
+  local indices = {}
+  if q == "" then
+    for i = 1, #bags do indices[i] = i end
+  else
+    for i, b in ipairs(bags) do
+      if match_hits(b.id, q) > 0 then indices[#indices + 1] = i end
+    end
+    if #indices == 0 then
+      return { "(no bags with matches)" }, {}, 1
+    end
+  end
+  picker_sort(indices)
+  local items, map = {}, {}
+  for _, bi in ipairs(indices) do
+    local b = bags[bi]
+    items[#items + 1] = bag_usage_label(b.label, b.id)
+    map[#items] = bi
+  end
+  local pick_at = 1
+  for k, bi in ipairs(map) do
+    if bi == bag_at then
+      pick_at = k
+      break
+    end
+  end
+  if q ~= "" and map[pick_at] ~= bag_at then
+    bag_at = map[1]
+    scroll_row = 0
+    pick_at = 1
+  end
+  return items, map, pick_at
 end
 
 local function item_tip(it)
   if not it or not it.id then return "Empty", "" end
   local r = res.item(it.id)
-  local title = r and r.name or item_name(it.id)
+  local title = r and r.name or Match.item_name(it.id) or ("#" .. tostring(it.id))
   local text = r and r.description or ""
   if it.count and it.count > 1 then
     text = ("Stack: %d\n%s"):format(it.count, text)
@@ -154,21 +267,25 @@ local function draw_scrollbar(d, bag, scroll)
   d[#d + 1] = { type = "rect", x = x, y = thumb_y, w = S.SBAR_W, h = thumb_h, line = 1, colour = S.EDGE }
 end
 
-local function draw_tile(d, x, y, it)
-  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, colour = { 0, 0, 0, 90 } }
-  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, line = 1, colour = S.EDGE_MUTED }
+local function draw_tile(d, x, y, it, q)
+  local match = Match.matches(it.id, q)
+  local edge = match and S.EDGE or { 100, 95, 85, 80 }
+  local icon_a = match and 255 or 48
+  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, colour = { 0, 0, 0, match and 90 or 45 } }
+  d[#d + 1] = { type = "rect", x = x, y = y, w = S.CELL, h = S.CELL, line = 1, colour = edge }
   local isz = S.CELL - 6
-  d[#d + 1] = { type = "icon", x = x + 3, y = y + 3, size = isz, kind = "item", id = it.id }
+  d[#d + 1] = { type = "icon", x = x + 3, y = y + 3, size = isz, kind = "item", id = it.id,
+    colour = { 255, 255, 255, icon_a } }
   local title, text = item_tip(it)
   d[#d + 1] = { type = "tip", x = x, y = y, w = S.CELL, h = S.CELL, title = title, text = text,
     icon = { kind = "item", id = it.id } }
   if it.count and it.count > 1 then
     d[#d + 1] = { type = "text", x = x + S.CELL - 4, y = y + S.CELL - 15, text = tostring(it.count), size = 0.72,
-      colour = S.INK, align = "right", outline = S.OUTLINE }
+      colour = { S.INK[1], S.INK[2], S.INK[3], icon_a }, align = "right", outline = S.OUTLINE }
   end
 end
 
-local function draw_canvas(bag, scroll)
+local function draw_canvas(bag, scroll, q)
   local d = {}
   if not bag then return d end
   local pitch = S.CELL + S.GAP
@@ -176,7 +293,7 @@ local function draw_canvas(bag, scroll)
     local idx = i - 1
     local col, row = idx % S.COLS, idx // S.COLS
     if row < scroll or row >= scroll + S.MAX_VIEW_ROWS then goto continue end
-    draw_tile(d, col * pitch, (row - scroll) * pitch, it)
+    draw_tile(d, col * pitch, (row - scroll) * pitch, it, q)
     ::continue::
   end
   draw_scrollbar(d, bag, scroll)
@@ -184,14 +301,14 @@ local function draw_canvas(bag, scroll)
 end
 
 local function signature()
-  local parts = { bag_at, scroll_row }
+  local parts = { bag_at, scroll_row, search_text }
   for _, b in ipairs(bags) do
     parts[#parts + 1] = b.id .. ":" .. (game.bag_size(b.id) or 0)
     for _, it in ipairs(game.items(b.id) or {}) do
       parts[#parts + 1] = ("%d@%d=%d"):format(b.id, it.slot, it.id) .. "x" .. (it.count or 1)
     end
   end
-  return table.concat(parts, "|") .. "#" .. (dock_side or "")
+  return table.concat(parts, "|")
 end
 
 local function slot_at(x, y, bag, scroll)
@@ -256,14 +373,19 @@ local function split_item(bag_id, slot, count)
   actions.move(bag_id, slot, bag_id, half)
 end
 
-local function move_submenu(bag_id, slot, count)
+local function move_targets(from_id)
   local labels, targets = {}, {}
   for _, b in ipairs(bags) do
-    if b.id ~= bag_id then
-      labels[#labels + 1] = b.label
+    if b.id ~= from_id and reachable(b.id) then
+      labels[#labels + 1] = bag_usage_label(b.label, b.id)
       targets[#targets + 1] = b.id
     end
   end
+  return labels, targets
+end
+
+local function move_submenu(bag_id, slot, count)
+  local labels, targets = move_targets(bag_id)
   if #labels == 0 then return end
   ui.menu(labels, function(i)
     if not i then return end
@@ -289,8 +411,10 @@ local function context_menu(bag_id, slot, it)
       handlers[#handlers + 1] = function() split_item(bag_id, slot, it.count) end
     end
   end
-  items[#items + 1] = "Move to another bag"
-  handlers[#handlers + 1] = function() move_submenu(bag_id, slot, it.count) end
+  if #move_targets(bag_id) > 0 then
+    items[#items + 1] = "Move to another bag"
+    handlers[#handlers + 1] = function() move_submenu(bag_id, slot, it.count) end
+  end
   if armor_or_weapon(it.id) then
     items[#items + 1] = "Equip"
     handlers[#handlers + 1] = function() equip_piece(bag_id, slot, it.id) end
@@ -313,17 +437,11 @@ local function remember_place()
   storage.save()
 end
 
-local function bag_labels()
-  local out = {}
-  for _, b in ipairs(bags) do out[#out + 1] = b.label end
-  return out
-end
-
 local function should_show()
   if not active then return false end
   local p = game.player()
   if not p or p.name == "" then return false end
-  if layout_mode() then return true end
+  if F.layout_mode() then return true end
   return bags_open
 end
 
@@ -378,11 +496,15 @@ local function on_mouse(e)
   if nudge_scroll(e.delta) then return true end
 end
 
-local function window_elements(bag)
+local function window_elements(bag, q, pick_items, pick_at)
+  local cw = canvas_w(bag)
+  local pick_tip = q == "" and "All bags." or "Only bags with matching items appear while search is active."
   return {
-    { type = "dropdown", id = BAG_PICK, label = "Bag", items = bag_labels(), at = bag_at },
-    { type = "buttons", id = SORT_BTN, label = "", items = { "Sort" } },
-    { type = "canvas", id = CANVAS, w = canvas_w(bag), h = viewport_h(), draw = draw_canvas(bag, scroll_row) },
+    { type = "input", id = SEARCH, label = "Search", text = search_text, max = 64, filter = true,
+      tip = "Click this window once if needed, then type (same match rules as /find). Icons dim when the item does not match." },
+    { type = "dropdown", id = BAG_PICK, label = "Bag", items = pick_items, at = pick_at, tip = pick_tip },
+    { type = "buttons", id = SORT_BTN, label = "", items = { "Sort", "Organize" } },
+    { type = "canvas", id = CANVAS, w = cw, h = viewport_h(), draw = draw_canvas(bag, scroll_row, q) },
   }
 end
 
@@ -392,27 +514,42 @@ local function define_window()
   ui.on(WIN, function(_, e)
     if not active then return end
     if e.kind == "close" then
-      if not layout_mode() then bags_open = false end
+      if not F.layout_mode() then bags_open = false end
       last_sig = nil
       return
     end
-    if e.kind == "dock" then
-      dock_side = e.side
+    if e.kind == "edit" and e.id == SEARCH then
+      search_text = e.text or ""
+      scroll_row = 0
       last_sig = nil
-      place_sig = nil
+      return
+    end
+    if e.kind == "change" and e.id == SEARCH then
+      search_text = e.text or ""
+      scroll_row = 0
+      last_sig = nil
       return
     end
     if e.kind == "set" and e.id == BAG_PICK then
-      bag_at = e.index
-      scroll_row = 0
-      last_sig = nil
+      local bi = pick_map[e.index]
+      if bi and bags[bi] and bi ~= bag_at then
+        bag_at = bi
+        scroll_row = 0
+        last_sig = nil
+      end
       return
     end
-    if e.kind == "press" and e.id == SORT_BTN and e.index == 1 then
-      local bag = current_bag()
-      if bag then actions.sort(bag.id) end
-      scroll_row = 0
-      last_sig = nil
+    if e.kind == "press" and e.id == SORT_BTN then
+      if e.index == 1 then
+        local bag = current_bag()
+        if bag then actions.sort(bag.id) end
+        scroll_row = 0
+        last_sig = nil
+      elseif e.index == 2 and not Organize.running() then
+        local ids = {}
+        for _, def in ipairs(BAG_DEFS) do ids[#ids + 1] = def[1] end
+        Organize.open_menu(reachable, ids, function() last_sig = nil end)
+      end
       return
     end
     if e.id ~= CANVAS then return end
@@ -434,34 +571,45 @@ local function define_window()
   end)
 end
 
-local function refresh()
-  refresh_bags()
+local function repaint()
   if #bags == 0 then
     ui.close(WIN)
     last_sig = nil
     return
   end
+  local q = query()
+  local pick_items, map, pick_at = bag_picker(q)
+  pick_map = map
   local bag = current_bag()
   clamp_scroll()
   local sig = signature()
   local cw = canvas_w(bag)
-  local els = window_elements(bag)
+  local els = window_elements(bag, q, pick_items, pick_at)
   define_window()
   if not ui.is_open(WIN) or cw ~= last_canvas_w or last_layout ~= WINDOW_LAYOUT then
     ui.window(WIN, {
-      edge = true, grow = "up", resize = true, title = "Bags",
+      resize = true, title = "Bags",
+      help = "Search filters by item name; click the window once if typing goes to the game instead of Search. Ctrl+I toggles this window instead of the stock Items menu.",
       elements = els,
     })
     ui.open(WIN)
     last_canvas_w = cw
     last_layout = WINDOW_LAYOUT
   else
-    ui.update(WIN, BAG_PICK, { items = bag_labels(), at = bag_at })
-    ui.update(WIN, CANVAS, { w = cw, h = viewport_h(), draw = draw_canvas(bag, scroll_row) })
+    -- Do not ui.update SEARCH text here: it fights the filter input while typing.
+    ui.update(WIN, BAG_PICK, { items = pick_items, at = pick_at })
+    ui.update(WIN, CANVAS, { w = cw, h = viewport_h(), draw = draw_canvas(bag, scroll_row, q) })
   end
   remember_place()
   last_sig = sig
 end
+
+local function refresh()
+  refresh_bags()
+  repaint()
+end
+
+local next_place_check = 0
 
 local function tick()
   if not active then return end
@@ -470,21 +618,38 @@ local function tick()
     last_sig = nil
     return
   end
+  if last_sig and ui.is_open(WIN) then
+    local now = clock()
+    if now >= next_place_check then
+      next_place_check = now + F.PLACE_SAVE_SEC
+      remember_place()
+    end
+    return
+  end
   refresh_bags()
   local sig = signature()
   if sig == last_sig and ui.is_open(WIN) then
     remember_place()
     return
   end
-  refresh()
+  repaint()
 end
 
 local M = {}
+
+function M.toggle()
+  if not active then return end
+  bags_open = not bags_open
+  scroll_row = 0
+  last_sig = nil
+  if not bags_open and ui.is_open(WIN) then ui.close(WIN) end
+end
 
 function M.enable()
   active = true
   bags_open = false
   last_sig, place_sig, last_canvas_w, last_layout = nil, nil, nil, nil
+  next_place_check = 0
   local place = storage.account[PLACE]
   if place and type(place.x) == "number" then last_place = place end
   register_binds()
@@ -494,10 +659,12 @@ end
 function M.disable()
   active = false
   bags_open = false
+  Organize.stop()
   unregister_binds()
   ui.close(WIN)
-  last_sig, last_place, place_sig, dock_side, bag_at, scroll_row, last_canvas_w, last_layout =
-    nil, nil, nil, nil, 1, 0, nil, nil
+  last_sig, last_place, place_sig, bag_at, scroll_row, last_canvas_w, last_layout =
+    nil, nil, nil, 1, 0, nil, nil
+  search_text, pick_map = "", {}
 end
 
 events.on("frame", tick)

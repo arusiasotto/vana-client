@@ -1,8 +1,8 @@
 name = "Mobile UI"
-version = "0.1.5"
+version = "0.1.31"
 description = "Modular HUD in an XIV-like look for mobile and overlay play. Each module hides the stock panel it replaces. Visual style only — not a port of the xiv-ui mod's behaviour."
 authors = ["Arusia"]
-permissions = ["ui.native", "actions", "input.capture"]
+permissions = ["ui.native", "actions", "automation", "input.capture", "packets.read", "mods"]
 
 [settings.on]
 type = "bool"
@@ -32,7 +32,43 @@ help = "Monsters fighting you or your party (from combat actions, claims, and ag
 type = "bool"
 default = true
 label = "Bags manager"
-help = "Item grids per bag you have. Ctrl+I toggles the bags window instead of the stock Items menu while this mod is on. Layout all panels also shows it for placement."
+help = "Retail-sized item icons, search, bag picker, Sort (this bag), Organize menu (sort gear into wardrobes / stack & sort). Ctrl+I toggles this window instead of the stock Items menu."
+
+[settings.mod_notify]
+type = "bool"
+default = true
+label = "Request alerts"
+help = "A pop-up with Accept and Decline when someone invites you to a party or alliance or asks to trade."
+
+[settings.mod_dock]
+type = "bool"
+default = true
+label = "Add-on dock"
+help = "Dock edge bar: Bags, Config, pinned shortcuts, optional scan. Use the gear for bar options."
+
+[settings.dock_scan]
+type = "bool"
+default = true
+label = "Scan loaded mod commands"
+help = "When on, adds buttons for loaded mods whose //commands are known to open a window (from a built-in list). Does not read other mods' mod.toml help text at runtime."
+
+[settings.notify_party]
+type = "bool"
+default = true
+label = "Party and alliance invites"
+help = "Show the request alert for party and alliance invitations."
+
+[settings.notify_trade]
+type = "bool"
+default = true
+label = "Trade requests"
+help = "Show the request alert when a player asks to trade. Decline only closes the pop-up; use main menu Trade to accept."
+
+[settings.notify_timeout]
+type = "int"
+default = 60
+label = "Alert timeout (seconds)"
+help = "The pop-up closes and declines the request when this time runs out (5–300)."
 
 [settings.targets_hide_native]
 type = "bool"

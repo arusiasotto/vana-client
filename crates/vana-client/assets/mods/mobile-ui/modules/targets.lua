@@ -1,6 +1,8 @@
 -- Combat list: every monster fighting us or the party, our attack target on top, with its debuffs as small icons.
 
 local S = require("modules.targets.style")
+local F = require("modules.frame")
+local hide_native = require("modules.native_hide").track({ "target" }, "targets_hide_native")
 local Combat = require("modules.targets.combat")
 local Debuffs = require("modules.targets.debuffs")
 
@@ -8,10 +10,10 @@ local WIN, CANVAS = "mui_targets", "c"
 local PREFIX = "mui_t_"
 local PLACE = "mui_targets_place"
 
-local active, native_hidden
+local active
 local last_sig, last_place, place_sig, dock_side
 local overlay_n = 0
-local next_poll = 0
+local next_poll, next_place_check = 0, 0
 local rows = {}
 
 local DUMMY = {
@@ -19,30 +21,6 @@ local DUMMY = {
   { id = 0, name = "Preview Bee", hpp = 100, claim = "aggro", debuffs = {}, _dummy = true },
   { id = 0, name = "Preview Bat", hpp = 35, claim = "ours", debuffs = { 4 }, _dummy = true },
 }
-
-local function overlay_mode()
-  return settings.get("party_display") == "Overlay"
-end
-
-local function layout_mode()
-  return settings.get("layout_all_panels")
-end
-
-local function hide_native(want)
-  if not settings.get("targets_hide_native") then want = false end
-  if want and not native_hidden then
-    ui.native.hide("target", true)
-    native_hidden = true
-  elseif not want and native_hidden then
-    ui.native.hide("target", false)
-    native_hidden = nil
-  end
-end
-
-local function shorten(s, n)
-  if #s <= n then return s end
-  return s:sub(1, n - 1) .. "..."
-end
 
 local function debuffs_of(id)
   return Debuffs.ids(id, S.MAX_ICONS)
@@ -102,7 +80,7 @@ end
 
 local function current_rows()
   local list = gather()
-  if #list == 0 and layout_mode() then return DUMMY end
+  if #list == 0 and F.layout_mode() then return DUMMY end
   return list
 end
 
@@ -127,7 +105,7 @@ local function row_pieces(r, y)
   local xr = S.FRAME_W - S.PAD - 2
   local bx = S.PAD + S.NAME_X
   local p = {
-    name = { x = bx, y = y + S.NAME_DY, text = shorten(r.name, S.NAME_MAX), colour = name_colour(r),
+    name = { x = bx, y = y + S.NAME_DY, text = F.shorten(r.name, S.NAME_MAX), colour = name_colour(r),
       font = r.top and "bold" or nil },
     pct = { x = xr, y = y + S.NAME_DY, text = r.hpp .. "%", colour = S.INK, align = "right" },
     bar = { x = bx, y = y + S.BAR_DY, w = S.BAR_W, h = S.BAR_H, frac = math.max(0, math.min(1, r.hpp / 100)) },
@@ -294,17 +272,20 @@ local function tick()
   if not active then return end
   local now = clock()
   if now < next_poll then
-    if not overlay_mode() then remember_window_place() end
+    if not F.overlay_mode() and now >= next_place_check then
+      next_place_check = now + F.PLACE_SAVE_SEC
+      remember_window_place()
+    end
     return
   end
   next_poll = now + S.POLL
   local p = game.player()
   if not p or p.name == "" then return end
   rows = current_rows()
-  local sig = sig_of(rows) .. "#" .. (dock_side or "") .. (overlay_mode() and "O" or "W") .. "#" .. Debuffs.tick_slice()
+  local sig = sig_of(rows) .. "#" .. (dock_side or "") .. (F.overlay_mode() and "O" or "W")
   if sig == last_sig then return end
   last_sig = sig
-  if overlay_mode() then
+  if F.overlay_mode() then
     ui.close(WIN)
     draw_overlay(rows)
   else
@@ -330,7 +311,7 @@ local M = {}
 function M.enable()
   active = true
   hide_native(true)
-  last_sig, place_sig, next_poll = nil, nil, 0
+  last_sig, place_sig, next_poll, next_place_check = nil, nil, 0, 0
   local place = storage.account[PLACE]
   if place and type(place.x) == "number" then last_place = place end
   tick()

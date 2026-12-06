@@ -2,6 +2,8 @@
 
 local S = require("modules.party.style")
 local St = require("modules.party.status")
+local F = require("modules.frame")
+local hide_native = require("modules.native_hide").track({ "party", "buffs" }, "party_hide_native")
 
 local PANELS = {
   party = {
@@ -15,9 +17,10 @@ local PANELS = {
 }
 
 local active
-local native_hidden
-local native_status_hidden
 local layout_key, vitals_key
+local next_status_sync, next_place_check, next_win_vitals = 0, 0, 0
+local STATUS_SYNC = 1
+local WIN_VITALS_SEC = 0.1
 
 local BAR_SUFFIX = { "hp", "mp", "tp" }
 
@@ -26,6 +29,64 @@ for _, sfx in ipairs(BAR_SUFFIX) do
   for _, part in ipairs({ "_t", "_f", "_o" }) do
     ROW_CLICK_PARTS[#ROW_CLICK_PARTS + 1] = "_" .. sfx .. part
   end
+end
+
+local function quote_name(name)
+  if name:find("%s") then return ('"%s"'):format(name:gsub('"', "")) end
+  return name
+end
+
+local function me_record()
+  local me = game.player()
+  if not me then return nil end
+  for _, m in ipairs(game.party()) do
+    if m.id == me.id then return m end
+  end
+  return nil
+end
+
+local function trust_member(m)
+  return m.index and m.index >= 0x700
+end
+
+local function can_lead_commands(me, m, alliance_panel)
+  if not me or trust_member(m) or m.id == me.id then return false end
+  if alliance_panel then
+    if me.alliance_leader then return true end
+    if me.leader and m.party == me.party then return true end
+    return false
+  end
+  return me.leader
+end
+
+local function open_member_menu(m, alliance_panel)
+  if not m or m._dummy or not m.name or m.name == "" then return end
+  local me = game.player()
+  if not me then return end
+  local prefix = alliance_panel and "/acmd" or "/pcmd"
+  local items, fn = {}, {}
+  local function item(label, run)
+    items[#items + 1] = label
+    fn[#fn + 1] = run
+  end
+  if trust_member(m) then
+    local who = quote_name(m.name)
+    item("Release", function() commands.run(("/refa %s"):format(who)) end)
+  elseif m.id == me.id then
+    item("Leave Party", function() actions.party_leave() end)
+  else
+    item("Send Tell", function() chat.set_line(("/tell %s "):format(quote_name(m.name)), true) end)
+    local rec = me_record()
+    if can_lead_commands(rec, m, alliance_panel) then
+      local who = quote_name(m.name)
+      item("Pass Lead", function() commands.run(("%s leader %s"):format(prefix, who)) end)
+      item("Remove Member", function() commands.run(("%s kick %s"):format(prefix, who)) end)
+    end
+  end
+  if #items == 0 then return end
+  ui.menu(items, function(i)
+    if i then fn[i]() end
+  end)
 end
 
 local function target_member(m)
@@ -45,14 +106,20 @@ local function target_member(m)
   if m.id and m.id > 0 then actions.target(m.id) end
 end
 
-local function bind_row_clicks(base, m)
-  if m._dummy or not m.in_zone then return end
+local function bind_row_clicks(base, m, alliance_panel)
+  if m._dummy then return end
   local function on_click(_, e)
-    if e.kind == "click" and e.button == "left" then target_member(m) end
+    if e.kind ~= "click" then return end
+    if e.button == "right" then
+      open_member_menu(m, alliance_panel)
+      return
+    end
+    if e.button == "left" then target_member(m) end
   end
   for _, sfx in ipairs(ROW_CLICK_PARTS) do
     hud.on(base .. sfx, on_click)
   end
+  hud.on(base .. "_hit", on_click)
 end
 
 local DUMMY_JOBS = { 1, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14 }
@@ -81,32 +148,6 @@ end
 
 local DUMMY_ALLIANCE = build_dummy_alliance()
 
-local function layout_mode()
-  return settings.get("layout_all_panels")
-end
-
-local function overlay_mode()
-  return settings.get("party_display") == "Overlay"
-end
-
-local function hide_native(want)
-  if not settings.get("party_hide_native") then want = false end
-  if want and not native_hidden then
-    ui.native.hide("party", true)
-    native_hidden = true
-  elseif not want and native_hidden then
-    ui.native.hide("party", false)
-    native_hidden = nil
-  end
-  if want and not native_status_hidden then
-    ui.native.hide("buffs", true)
-    native_status_hidden = true
-  elseif not want and native_status_hidden then
-    ui.native.hide("buffs", false)
-    native_status_hidden = nil
-  end
-end
-
 local function row_tip_text(m)
   if m._dummy then return "Layout preview" end
   local base = m.in_zone and (m.hpp .. "% HP") or "Elsewhere"
@@ -117,6 +158,17 @@ end
 
 local function row_tip_table(m)
   return { title = m.name or "", text = row_tip_text(m) }
+end
+
+local function split_party_raw()
+  local party, alliance = {}, {}
+  for _, m in ipairs(game.party()) do
+    if m.party == 0 then party[#party + 1] = m
+    else alliance[#alliance + 1] = m end
+  end
+  table.sort(party, function(a, b) return a.slot < b.slot end)
+  table.sort(alliance, function(a, b) return a.slot < b.slot end)
+  return party, alliance
 end
 
 local function real_members()
@@ -138,21 +190,30 @@ local function real_members()
   return party, alliance
 end
 
-local function panel_members(kind)
-  local party, alliance = real_members()
+local function panel_members(kind, party, alliance)
   if kind == "party" then return party end
   if #alliance > 0 then return alliance end
-  if layout_mode() then return DUMMY_ALLIANCE end
+  if F.layout_mode() then return DUMMY_ALLIANCE end
   return {}
 end
 
-local function visible_panels()
+local function visible_panels(alliance)
   local out = { PANELS.party }
-  local _, alliance = real_members()
-  if layout_mode() or settings.get("party_alliance") or #alliance > 0 then
+  if F.layout_mode() or settings.get("party_alliance") or #alliance > 0 then
     out[#out + 1] = PANELS.alliance
   end
   return out
+end
+
+local function vitals_sig(party, alliance, visible)
+  local parts = {}
+  for _, panel in ipairs(visible) do
+    local kind = panel == PANELS.party and "party" or "alliance"
+    for _, m in ipairs(panel_members(kind, party, alliance)) do
+      parts[#parts + 1] = (m.hpp or 0) .. "/" .. (m.mpp or 0) .. "/" .. (m.tp or 0)
+    end
+  end
+  return table.concat(parts, "|")
 end
 
 local function job_tag(m)
@@ -165,19 +226,19 @@ local function layout_sig(m)
     m.slot, m.id or 0, m.name or "", m.in_zone and 1 or 0, m.leader and 1 or 0, m.alliance_leader and 1 or 0, d)
 end
 
-local function keys(panels)
+local function keys(panels, party, alliance)
   local lay, vit = {}, {}
   for _, panel in ipairs(panels) do
     lay[#lay + 1] = panel.win
-    for _, m in ipairs(panel_members(panel == PANELS.party and "party" or "alliance")) do
+    for _, m in ipairs(panel_members(panel == PANELS.party and "party" or "alliance", party, alliance)) do
       lay[#lay + 1] = layout_sig(m)
       lay[#lay + 1] = St.sig(m)
       vit[#vit + 1] = (m.hpp or 0) .. "/" .. (m.mpp or 0) .. "/" .. (m.tp or 0)
     end
-    lay[#lay + 1] = (panel.dock or "") .. (overlay_mode() and "O" or "W")
+    lay[#lay + 1] = (panel.dock or "") .. (F.overlay_mode() and "O" or "W")
   end
-  local flags = (layout_mode() and "L" or "") .. (settings.get("party_alliance") and "A" or "")
-  return table.concat(lay, "|") .. "#" .. flags .. "#" .. St.tick_slice(), table.concat(vit, "|")
+  local flags = (F.layout_mode() and "L" or "") .. (settings.get("party_alliance") and "A" or "")
+  return table.concat(lay, "|") .. "#" .. flags, table.concat(vit, "|")
 end
 
 local function name_colour(m)
@@ -317,11 +378,18 @@ local function hook_panel(panel, kind)
       panel.place_sig = nil
       return
     end
-    if e.id ~= panel.canvas or e.kind ~= "click" or e.button ~= "left" then return end
-    local list = panel_members(kind)
+    if e.id ~= panel.canvas or e.kind ~= "click" then return end
+    local party, alliance = real_members()
+    local list = panel_members(kind, party, alliance)
     local i = row_at(e.y, #list)
     local m = i and list[i]
-    if m then target_member(m) end
+    if not m then return end
+    local alliance_panel = kind == "alliance"
+    if e.button == "right" then
+      open_member_menu(m, alliance_panel)
+      return
+    end
+    if e.button == "left" then target_member(m) end
   end)
 end
 
@@ -356,13 +424,14 @@ local function overlay_origin(panel, u, list)
   local x = math.floor(scr.width - frame_w - 16 * u)
   local y = math.floor(52 * u)
   if panel == PANELS.alliance then
-    y = y + #panel_members("party") * row_h + math.floor(8 * u)
+    local party = (select(1, real_members()))
+    y = y + #party * row_h + math.floor(8 * u)
   end
   return x, y
 end
 
 local function overlay_part_ids(base)
-  local ids = { base .. "_j", base .. "_n" }
+  local ids = { base .. "_hit", base .. "_j", base .. "_n" }
   for _, sfx in ipairs(BAR_SUFFIX) do
     ids[#ids + 1] = base .. "_" .. sfx .. "_t"
     ids[#ids + 1] = base .. "_" .. sfx .. "_f"
@@ -414,6 +483,7 @@ local function draw_panel_overlay(panel, list)
   local frame_w = math.floor(S.FRAME_W * u)
   local x0, y0 = overlay_origin(panel, u, list)
   local bx_off, _, bg, seg, bh = overlay_bar_geom(u, frame_w)
+  local alliance_panel = panel == PANELS.alliance
   for i, m in ipairs(list) do
     local y = y0 + (i - 1) * row_h
     local base = panel.prefix .. i
@@ -421,6 +491,9 @@ local function draw_panel_overlay(panel, list)
     local bx = x0 + bx_off
     local by = y + S.BAR_DY * u
     local tip = m._dummy and { title = m.name, text = "Layout preview (not a player)" } or row_tip_table(m)
+    if not m._dummy then
+      hud.rect(base .. "_hit", { x = x0, y = y, w = frame_w, h = row_h, colour = { 0, 0, 0, 0 }, layer = 2 })
+    end
     hud.text(base .. "_j", { x = x0 + 6 * u, y = y + S.NAME_DY * u, text = job_tag(m), size = 0.72, font = "bold",
       colour = S.GOLD, layer = 4, tip = tip })
     local name_spec = { x = x0 + 32 * u, y = y + (S.NAME_DY + 1) * u, text = display_name(m), size = 0.78,
@@ -431,7 +504,7 @@ local function draw_panel_overlay(panel, list)
     hud_bar_part(base, "mp", bx + seg + bg, by, seg, bh, bar_value(m.mpp), S.FILL_MP, edge, u)
     hud_bar_part(base, "tp", bx + 2 * (seg + bg), by, seg, bh, tp_value(m), S.FILL_TP, edge, u)
     if m.buffs and #m.buffs > 0 then hud_buff_icons(base, m, bx, y, u) end
-    bind_row_clicks(base, m)
+    bind_row_clicks(base, m, alliance_panel)
   end
 end
 
@@ -459,21 +532,55 @@ local function close_hidden_windows(visible)
   end
 end
 
+local function remember_visible_places(visible, now)
+  if F.overlay_mode() then return end
+  if now < next_place_check then return end
+  next_place_check = now + F.PLACE_SAVE_SEC
+  for _, panel in ipairs(visible) do remember_window_place(panel) end
+end
+
 local function tick()
   if not active then return end
-  St.sync()
+  local now = clock()
+  if now >= next_status_sync then
+    next_status_sync = now + STATUS_SYNC
+    St.sync()
+  end
   local p = game.player()
   if not p or p.name == "" then return end
-  local visible = visible_panels()
-  local lay, vit = keys(visible)
+  local party_r, alliance_r = split_party_raw()
+  local visible = visible_panels(alliance_r)
+  local vit_quick = vitals_sig(party_r, alliance_r, visible)
+  if layout_key and vit_quick == vitals_key then
+    remember_visible_places(visible, now)
+    return
+  end
+  local party, alliance = real_members()
+  local lay, vit = keys(visible, party, alliance)
   if lay == layout_key and vit == vitals_key then
-    if overlay_mode() then return end
-    for _, panel in ipairs(visible) do remember_window_place(panel) end
+    remember_visible_places(visible, now)
     return
   end
   local layout_changed = lay ~= layout_key
+  if not layout_changed then
+    vitals_key = vit
+    if F.overlay_mode() then
+      for _, panel in ipairs(visible) do
+        local kind = panel == PANELS.party and "party" or "alliance"
+        refresh_panel_vitals(panel, panel_members(kind, party, alliance))
+      end
+    else
+      if now < next_win_vitals then return end
+      next_win_vitals = now + WIN_VITALS_SEC
+      for _, panel in ipairs(visible) do
+        local kind = panel == PANELS.party and "party" or "alliance"
+        refresh_window(panel, panel_members(kind, party, alliance))
+      end
+    end
+    return
+  end
   layout_key, vitals_key = lay, vit
-  if overlay_mode() then
+  if F.overlay_mode() then
     close_hidden_windows(visible)
     local vis = {}
     for _, panel in ipairs(visible) do vis[panel] = true end
@@ -485,7 +592,7 @@ local function tick()
     for _, panel in ipairs(visible) do
       ui.close(panel.win)
       local kind = panel == PANELS.party and "party" or "alliance"
-      local list = panel_members(kind)
+      local list = panel_members(kind, party, alliance)
       if layout_changed or panel.overlay_n ~= #list or not overlay_alive(panel) then
         draw_panel_overlay(panel, list)
       else
@@ -497,7 +604,7 @@ local function tick()
     close_hidden_windows(visible)
     for _, panel in ipairs(visible) do
       local kind = panel == PANELS.party and "party" or "alliance"
-      refresh_window(panel, panel_members(kind))
+      refresh_window(panel, panel_members(kind, party, alliance))
     end
   end
 end
@@ -509,6 +616,7 @@ function M.enable()
   hide_native(true)
   St.sync()
   layout_key, vitals_key = nil, nil
+  next_status_sync, next_place_check, next_win_vitals = 0, 0, 0
   for _, panel in pairs(PANELS) do
     panel.place_sig = nil
     local place = storage.account[panel.place]
