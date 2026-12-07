@@ -1,8 +1,11 @@
 name = "Mobile UI"
-version = "0.1.31"
+version = "0.1.38"
 description = "Modular HUD in an XIV-like look for mobile and overlay play. Each module hides the stock panel it replaces. Visual style only — not a port of the xiv-ui mod's behaviour."
 authors = ["Arusia"]
 permissions = ["ui.native", "actions", "automation", "input.capture", "packets.read", "mods"]
+
+[commands."mui-rema-scan"]
+help = "Scan item tables for R/E/M/A upgrade materials (heuristic); writes data/rema_materials_scan.tsv."
 
 [settings.on]
 type = "bool"
@@ -20,7 +23,7 @@ help = "Party and (optionally) alliance rows as separate panels you can dock or 
 type = "bool"
 default = true
 label = "Location strip"
-help = "One line: compass heading, zone, map square, weather, Vana'diel time, and earth clock."
+help = "Zone, weather, and time strip; optional server connection row (meter, quality, S/R)."
 
 [settings.mod_targets]
 type = "bool"
@@ -81,6 +84,12 @@ type = "bool"
 default = true
 label = "Hide stock location panel"
 help = "Hides the built-in compass / location panel while the location strip is on."
+
+[settings.where_server_status]
+type = "bool"
+default = true
+label = "Server status on location strip"
+help = "Third row: world name, connection quality % with up/down trend, and S/R rates."
 
 [settings.party_hide_native]
 type = "bool"

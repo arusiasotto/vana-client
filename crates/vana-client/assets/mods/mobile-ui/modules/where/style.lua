@@ -12,4 +12,9 @@ return {
   ROW_H = 17,
   ZONE_X = 26,
   ZONE_MAX = 22,
+  SERVER_MAX = 12,
+  NET_GOOD = { 88, 208, 104, 255 },
+  NET_FAIR = { 216, 176, 64, 255 },
+  NET_POOR = { 210, 55, 55, 255 },
+  NET_OFF = { 120, 110, 90, 255 },
 }

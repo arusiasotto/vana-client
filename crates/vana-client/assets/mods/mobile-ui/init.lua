@@ -6,6 +6,7 @@ local targets = require("modules.targets")
 local bags = require("modules.bags")
 local notify = require("modules.notify")
 local dock = require("modules.dock")
+local RemaScan = require("modules.bags.rema_scan")
 
 local function sync()
   local on = settings.get("on")
@@ -19,3 +20,7 @@ end
 
 sync()
 events.on("settings_changed", sync)
+
+commands.register("mui-rema-scan", function()
+  RemaScan.run(true)
+end)
