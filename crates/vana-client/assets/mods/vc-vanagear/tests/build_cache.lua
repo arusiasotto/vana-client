@@ -55,6 +55,7 @@ assert(run.state.built.Idle, "loaded from file for same job and gear")
 
 local cache_mod = cache
 assert(cache_mod.sigs_match("0:1=1101/", "0:1=1101/000000000000000000000000"), "ext sig normalization")
+assert(cache_mod.saved_sig("WHM") == run.state.owned_sig, "saved_sig reads after load_db is defined")
 
 game.player = function() return { main_job = 3, main_level = 76, sub_job = 0 } end
 run.refresh()
