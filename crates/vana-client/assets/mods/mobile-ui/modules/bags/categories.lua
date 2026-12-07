@@ -7,6 +7,7 @@ local CAT = {
   shard = 15,
   cluster = 16,
   rema_stone = 17,
+  job_card = 18,
   ancient = 20,
   currency_token = 25,
   crystal = 30,
@@ -20,6 +21,7 @@ local GROUP_CATS = {
   [CAT.shard] = true,
   [CAT.cluster] = true,
   [CAT.rema_stone] = true,
+  [CAT.job_card] = true,
   [CAT.ancient] = true,
   [CAT.crystal] = true,
   [CAT.currency_token] = true,
@@ -36,6 +38,7 @@ local MOG_BY_CAT = {
   [CAT.shard] = { 2, 4, 9, 1 },
   [CAT.cluster] = { 2, 4, 9, 1 },
   [CAT.rema_stone] = { 4, 9, 2, 1 },
+  [CAT.job_card] = { 9, 2, 4, 1 },
   [CAT.ancient] = { 4, 9, 2, 1 },
   [CAT.currency_token] = { 4, 9, 2, 1 },
   [CAT.crystal] = { 2, 4, 1, 9 },
@@ -45,35 +48,55 @@ local function lower(s)
   return (s or ""):lower()
 end
 
+local classify_cache = {}
+
 function M.classify(id)
+  local hit = classify_cache[id]
+  if hit then return hit[1], hit[2] end
+  local cat, sub = CAT.general, ""
   local r = res.item(id)
-  if not r then return CAT.general, "" end
-  local name = r.name or ""
-  local lname = lower(name)
-  if name:find("^Abjuration") then
-    return CAT.abjuration, "abjuration"
+  if r then
+    local name = r.name or ""
+    local lname = lower(name)
+    sub = name
+    if name:find("^Abjuration") then
+      cat, sub = CAT.abjuration, "abjuration"
+    elseif lname:find(" shard", 1, true) or lname:match(" shard$") then
+      cat, sub = CAT.shard, "shard"
+    elseif lname:find(" cluster", 1, true) or lname:match(" cluster$") then
+      cat, sub = CAT.cluster, "cluster"
+    elseif lname:find("pluton", 1, true) or lname:find("beitetsu", 1, true) or lname:find("riftborn boulder", 1, true) then
+      cat, sub = CAT.rema_stone, "rema_stone"
+    elseif name:match("^P%. .+ Card$") or name:match("^M%. .+ Card$") then
+      cat, sub = CAT.job_card, "job_card"
+    else
+      local ancient
+      for _, bit in ipairs(ANCIENT_NAME) do
+        if lname:find(bit, 1, true) then ancient = true break end
+      end
+      if ancient then
+        cat, sub = CAT.ancient, "ancient"
+      elseif r.kind == "currency" or name:find("^%d+ x ") then
+        cat, sub = CAT.currency_token, "currency"
+      elseif lname:find(" crystal", 1, true) or lname:match("^[a-z]+ crystal") then
+        cat, sub = CAT.crystal, "crystal"
+      elseif r.kind == "weapon" or r.kind == "armor" then
+        cat, sub = CAT.gear, name
+      elseif r.kind == "usable" then
+        cat, sub = CAT.usable, name
+      else
+        cat, sub = CAT.general, name
+      end
+    end
   end
-  if lname:find(" shard", 1, true) or lname:match(" shard$") then
-    return CAT.shard, "shard"
-  end
-  if lname:find(" cluster", 1, true) or lname:match(" cluster$") then
-    return CAT.cluster, "cluster"
-  end
-  if lname:find("pluton", 1, true) or lname:find("beitetsu", 1, true) or lname:find("riftborn boulder", 1, true) then
-    return CAT.rema_stone, "rema_stone"
-  end
-  for _, bit in ipairs(ANCIENT_NAME) do
-    if lname:find(bit, 1, true) then return CAT.ancient, "ancient" end
-  end
-  if r.kind == "currency" or name:find("^%d+ x ") then
-    return CAT.currency_token, "currency"
-  end
-  if lname:find(" crystal", 1, true) or lname:match("^[a-z]+ crystal") then
-    return CAT.crystal, "crystal"
-  end
-  if r.kind == "weapon" or r.kind == "armor" then return CAT.gear, name end
-  if r.kind == "usable" then return CAT.usable, name end
-  return CAT.general, name
+  classify_cache[id] = { cat, sub }
+  return cat, sub
+end
+
+-- Returns grouped category id when items of that type should share a bag (nil otherwise).
+function M.group_cat(id)
+  local cat = M.classify(id)
+  if GROUP_CATS[cat] then return cat end
 end
 
 function M.pack_lane(id)

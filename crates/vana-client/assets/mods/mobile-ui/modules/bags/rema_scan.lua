@@ -4,6 +4,7 @@
 local M = {}
 
 local OUT = "data/rema_materials_scan.tsv"
+local YIELD_EVERY = 320
 
 local function lower(s)
   return (s or ""):lower()
@@ -37,8 +38,8 @@ local RULES = {
     id = "dynamis_currency",
     label = "Dynamis currency (Lithos / Phobos / Triot / …)",
     match = function(n)
-      return n:match("[%w']+%s+lithos") or n:match("[%w']+%s+phobos") or n:match("[%w']+%s+triot")
-        or n:match("[%w']+%s+meat") or n:match("[%w']+%s+oxblood")
+      return n:find(" lithos", 1, true) or n:find(" phobos", 1, true) or n:find(" triot", 1, true)
+        or n:find(" meat", 1, true) or n:find(" oxblood", 1, true)
     end,
   },
   {
@@ -122,6 +123,7 @@ function M.scan()
   local by_tag = {}
   local rows = {}
   for id = 1, 65534 do
+    if id % YIELD_EVERY == 0 then sleep(0) end
     local tags, r = M.classify_id(id)
     if tags then
       local tag_s = table.concat(tags, ",")
