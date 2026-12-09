@@ -21,4 +21,5 @@ town should be.
   other zone-in, which resets the area state. Test `event_area_ends_the_same_zone_shortcut`.
 - Open, not answerable from the client's code: what the server sends in retail play after it skips an event. A capture of a
   skipped cutscene would show whether a zone-in follows.
-- Not seen in game yet.
+- Seen in game on a local LandSandBoat server: an event released in its own area, then a zone-in into the same zone,
+  draws the zone again.
