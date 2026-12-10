@@ -1068,7 +1068,7 @@
       "id": "gearshift",
       "name": "Gearshift",
       "kind": "lua",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "authors": [],
       "description": "Swaps gear around your actions from GearSwap job files and LuAshitacast and Ashitacast XML profiles, unchanged (the gear-swap add-ons), or builds every set of your job from the gear you hold (//gearshift).",
       "files": [
@@ -1081,7 +1081,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift/mod.toml",
-          "sha256": "2f619cb930deda0c09c80127aa1956c442c0aaed2fafaf6b6969e5ee83d1143c",
+          "sha256": "7dece1b8f0f7e8f0c2bbc8dc288b4a0c8b94b30f26bba9fbd542616603e867c1",
           "size": 2047
         },
         {
