@@ -136,8 +136,7 @@ mods.provide("gear_names", function()
   return nil
 end)
 
-commands.register("gs", function(...) gs.command({ ... }) end)
-commands.register("lac", function(...) lac.command({ ... }) end)
+-- /gs and /lac are registered by vc-vanagear on Vanadreams (one // command per name in the client).
 commands.register("ac", function(...) acxml.command({ ... }) end)
 -- /sc is the game's (search comment) until a Spellcast file is loaded; then the typed filter takes it.
 commands.register("spellcast", function(...) spellcast.command({ ... }) end)
