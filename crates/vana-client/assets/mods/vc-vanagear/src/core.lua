@@ -175,6 +175,8 @@ local function ext_for(cur, items, owned)
     for _, o in ipairs(owned) do
       if o.bag == cur.bag and o.index == cur.index then return o.extdata end
     end
+    -- Worn piece not on the owned list: skip bag walks (owned resolve fills the rest).
+    return nil
   end
   return cur and ext_at(items, cur.bag, cur.index)
 end

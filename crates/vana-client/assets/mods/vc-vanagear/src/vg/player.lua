@@ -23,12 +23,17 @@ M.H = {
 -- The plan for the player right now: list of { Name, Mode, Slots, ... }, cached until the signature changes.
 local cache = { sig = nil, list = nil, by = nil }
 
-local function equipment()
+local function equipment(ctx)
   local worn = core.worn()
   local out = {}
   for slot, name in pairs({ [0] = "Main", [1] = "Sub", [2] = "Range", [3] = "Ammo" }) do
     local w = worn[slot]
     if w and w.id then out[name] = { Id = w.id } end
+  end
+  if ctx and ctx.pinned then
+    for name, id in pairs(ctx.pinned) do
+      if id then out[name] = { Id = id } end
+    end
   end
   return out
 end
@@ -44,7 +49,7 @@ local function who_of(ctx)
 end
 
 local function signature(ctx)
-  local eq = equipment()
+  local eq = equipment(ctx)
   local locks = {}
   for slot in pairs(ctx.locked or {}) do locks[#locks + 1] = slot end
   table.sort(locks)
@@ -66,7 +71,7 @@ function M.plan(ctx)
   if cache.sig == sig and cache.list then return cache.list, cache.by end
   local locked = {}
   for slot in pairs(ctx.locked or {}) do locked[slot + 1] = true end   -- plan.For uses 1..16
-  local list = vplan.For(who_of(ctx), equipment(), { Locked = locked })
+  local list = vplan.For(who_of(ctx), equipment(ctx), { Locked = locked })
   local by = {}
   for _, o in ipairs(list) do by[o.Name] = o end
   cache = { sig = sig, list = list, by = by }

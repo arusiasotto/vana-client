@@ -1,5 +1,5 @@
 name = "vc-vanagear"
-version = "0.1.19"
+version = "0.1.21"
 description = "For the Vanadreams server: builds every set of your job from the gear you hold (//vg) with vanagear's engine, and swaps gear around your actions from your LuAshitacast profile. Trust gear is the separate vc-vanatrust mod. Turn stock Gearshift off while this one is on."
 permissions = ["packets.read", "packets.write", "automation"]
 
@@ -70,6 +70,10 @@ forms = [
   { args = "pet tp|dt|acc", help = "What your gear does for your pet while it fights." },
   { args = "lock <slot|all>", help = "Keeps a slot as you have it: nothing equips it, kept for this job. unlock frees it." },
   { args = "weapon main|sub|range <item|none>", help = "Your weapon in every set; none leaves the slot alone." },
+  { args = "wp|w <name> [hybrid|acc|default]", help = "Macro loadout: apply saved main, sub, and range weapons; optional fighting set." },
+  { args = "wp save <name> [main|sub|range <item|none>…]", help = "Save a weapon loadout for macros (/gs wp … works too)." },
+  { args = "wp list", help = "Lists saved weapon loadouts." },
+  { args = "wp del <name>", help = "Deletes a saved loadout." },
   { args = "why <set> <slot>", help = "The piece that won a slot and the ones behind it." },
   { args = "upgrades", help = "Pieces in storage that would win a slot of your sets." },
   { args = "set <set> <slot> <item|auto>", help = "Changes one slot of a built set; auto lets the builder pick again." },

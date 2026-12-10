@@ -361,9 +361,17 @@ ctx = function()
   local me = M.H.me() or {}
   local owns = {}
   for _, o in ipairs(state.owned or {}) do owns[o.id] = true end
+  local pinned = {}
+  for slot_name, weapon in pairs(saved().weapons or {}) do
+    local key = ({ main = "Main", sub = "Sub", range = "Range" })[slot_name]
+    if key then
+      local ids = state.names[weapon]
+      if ids and ids[1] then pinned[key] = ids[1] end
+    end
+  end
   return { job = state.job, job_id = p.main_job, sub_id = p.sub_job, race = me.race, level = state.level, cap = M.cap(),
     owned = state.owned or {}, owns = owns, at_cap = state.at_cap or {}, at_level = state.at_level or {},
-    names = state.names, player = p, dual = dual_wield(), locked = M.locks(),
+    names = state.names, player = p, dual = dual_wield(), locked = M.locks(), pinned = pinned,
     mage = sets.MAGE_JOBS[state.job], melee_sets = sets.MELEE_SETS, bis = nil }
 end
 
@@ -1296,6 +1304,94 @@ function M.set_weapon(slot_name, item)
   b.weapons[slot_name] = name
   last_sig = nil
   return true, name
+end
+
+local WEAPON_SLOT_WORD = { main = "main", sub = "sub", range = "range", r = "range" }
+
+-- main Foo | sub Bar in a command tail (multi-word item names allowed).
+function M.parse_weapon_spec(args, start)
+  local spec, i = {}, start or 1
+  while i <= #args do
+    local slot = WEAPON_SLOT_WORD[(args[i] or ""):lower()]
+    if not slot then break end
+    i = i + 1
+    local parts = {}
+    while i <= #args do
+      if WEAPON_SLOT_WORD[(args[i] or ""):lower()] then break end
+      parts[#parts + 1] = args[i]
+      i = i + 1
+    end
+    if #parts == 0 then return nil end
+    spec[slot] = table.concat(parts, " ")
+  end
+  return next(spec) and spec or nil
+end
+
+local function preset_key(name) return (name or ""):lower() end
+
+function M.weapon_preset_names()
+  local wp = saved().wp or {}
+  local names = {}
+  for k in pairs(wp) do names[#names + 1] = k end
+  table.sort(names)
+  return names
+end
+
+-- Saves the weapons pinned now, or an explicit main|sub|range list.
+function M.save_weapon_preset(name, spec)
+  if not name or name == "" then return false, "name" end
+  local key = preset_key(name)
+  local b = saved()
+  b.wp = b.wp or {}
+  local out = {}
+  if spec then
+    for slot, item in pairs(spec) do
+      if item:lower() == "none" then
+        out[slot] = nil
+      else
+        local n = owned_name(item)
+        if not n then return false, item end
+        out[slot] = n
+      end
+    end
+  else
+    for slot, n in pairs(saved().weapons or {}) do out[slot] = n end
+    if not next(out) then return false, "empty" end
+  end
+  if next(out) then
+    b.wp[key] = out
+  else
+    b.wp[key] = nil
+    if not next(b.wp) then b.wp = nil end
+  end
+  return true, out
+end
+
+function M.delete_weapon_preset(name)
+  local key = preset_key(name)
+  local b = saved()
+  if not (b.wp and b.wp[key]) then return false end
+  b.wp[key] = nil
+  if not next(b.wp) then b.wp = nil end
+  return true
+end
+
+-- Applies a saved preset; rebuilds when pinned weapons change which weapon-skill sets exist.
+function M.apply_weapon_preset(name)
+  local key = preset_key(name)
+  local preset = saved().wp and saved().wp[key]
+  if not preset then return false, "missing" end
+  local old_key = M.H.engine() and engine.plan_key(ctx()) or nil
+  for slot, item in pairs(preset) do
+    if not M.set_weapon(slot, item) then return false, item end
+  end
+  if M.H.engine() and old_key ~= engine.plan_key(ctx()) then
+    engine.forget()
+    clear_sets_list_cache()
+    M.rebuild()
+  end
+  M.bump_wear()
+  return true, preset
 end
 
 -- Hand picks changed: the auto-wear tick should run again.

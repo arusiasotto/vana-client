@@ -1,5 +1,5 @@
 name = "Gearshift"
-version = "0.2.7"
+version = "0.2.9"
 description = "Swaps gear around your actions from GearSwap job files and LuAshitacast and Ashitacast XML profiles, unchanged (the gear-swap add-ons), or builds every set of your job from the gear you hold (//gearshift)."
 permissions = ["packets.read", "packets.write", "automation"]
 
@@ -27,14 +27,6 @@ type = "bool"
 default = true
 label = "Weapon Skill Line"
 help = "With the set builder wearing sets: a chat line before each weapon skill naming the set it put on and how many pieces it changed. The model may show the set late or not at all (the game holds a look change during the weapon skill), but the gear is on before the skill."
-
-[commands.gs]
-help = "GearSwap's commands, for the loaded GearSwap file."
-args = "<command>"
-
-[commands.lac]
-help = "LuAshitacast's commands, for the loaded profile."
-args = "<command>"
 
 [commands.ac]
 help = "Ashitacast's commands, for the loaded profile."
