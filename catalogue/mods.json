@@ -1081,8 +1081,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/gearshift/mod.toml",
-          "sha256": "70488f3b718000b61feec5a3b660f8ed2c848d0137e6876ef094ef759c4bf020",
-          "size": 2234
+          "sha256": "2f619cb930deda0c09c80127aa1956c442c0aaed2fafaf6b6969e5ee83d1143c",
+          "size": 2047
         },
         {
           "path": "src/acxml.lua",
@@ -1206,14 +1206,6 @@
         }
       ],
       "commands": {
-        "gs": {
-          "help": "GearSwap's commands, for the loaded GearSwap file.",
-          "args": "<command>"
-        },
-        "lac": {
-          "help": "LuAshitacast's commands, for the loaded profile.",
-          "args": "<command>"
-        },
         "ac": {
           "help": "Ashitacast's commands, for the loaded profile.",
           "args": "<command>"
