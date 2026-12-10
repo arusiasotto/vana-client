@@ -27,6 +27,8 @@ M.LINES = {
   { "/vg pet tp | dt | acc", "what your gear does for your pet while it fights" },
   { "/vg lock <slot | all>, /vg unlock <slot | all>", "keep a slot as you have it: nothing equips it, saved for this job" },
   { "/vg weapon main | sub | range <item | none>", "your weapon in every set (none: leave the slot alone)" },
+  { "/vg wp <name> [hybrid | acc | default]", "macro loadout: saved weapons for main, sub, and range (see wp save)" },
+  { "/vg wp save <name> [main … sub … range …]", "save weapons; /vg w is the same as /vg wp" },
   { "/vg why <set> <slot>", "the piece that won and the ones behind it" },
   { "/vg upgrades", "pieces in storage that would win a slot" },
   { "/vg set <set> <slot> <item | auto>", "change one slot of a built set (auto: the builder picks again)" },
@@ -162,6 +164,63 @@ function M.command(args, ctx)
       say(item .. " is not in the bags you wear from.")
     else
       say(slot .. (name and (": " .. name .. ", in every set.") or " is left alone."))
+    end
+  elseif cmd == "wp" or cmd == "w" then
+    local sub = arg
+    if sub == "" or sub == "list" then
+      local names = run.weapon_preset_names()
+      if #names == 0 then
+        say("No weapon loadouts saved. Pin weapons with /vg weapon or /vg wp save <name> main …")
+      else
+        say("Weapon loadouts: " .. table.concat(names, ", "))
+      end
+    elseif sub == "save" then
+      local name = args[3]
+      if not name or name == "" then
+        say("Usage: /vg wp save <name>  or  /vg wp save <name> main <item> [sub <item>] [range <item>]")
+        return
+      end
+      local spec = run.parse_weapon_spec(args, 4)
+      local ok, detail = run.save_weapon_preset(name, spec)
+      if not ok then
+        if detail == "empty" then
+          say("Nothing to save: pin weapons with /vg weapon first, or name them after save.")
+        elseif detail == "name" then
+          say("Usage: /vg wp save <name>")
+        else
+          say(detail .. " is not in the bags you wear from.")
+        end
+      else
+        local parts = {}
+        for slot, n in pairs(detail) do parts[#parts + 1] = slot .. ": " .. n end
+        table.sort(parts)
+        say("Saved loadout \"" .. name .. "\": " .. table.concat(parts, "; ") .. ".")
+      end
+    elseif sub == "del" or sub == "delete" then
+      local name = args[3]
+      if not name or not run.delete_weapon_preset(name) then
+        say("No loadout named \"" .. tostring(name) .. "\".")
+      else
+        say("Deleted loadout \"" .. name .. "\".")
+      end
+    else
+      local tp_tail = ({ default = true, normal = true, hybrid = true, acc = true })[(args[3] or ""):lower()]
+      local ok, detail = run.apply_weapon_preset(args[2])
+      if not ok then
+        if detail == "missing" then
+          say("No loadout named \"" .. args[2] .. "\". /vg wp list")
+        else
+          say(tostring(detail) .. " is not in the bags you wear from.")
+        end
+      else
+        local parts = {}
+        for slot, n in pairs(detail) do parts[#parts + 1] = slot .. ": " .. n end
+        table.sort(parts)
+        say("Loadout \"" .. args[2] .. "\": " .. table.concat(parts, "; ") .. ".")
+        if tp_tail then
+          M.command({ "tp", args[3] == "normal" and "default" or args[3] }, ctx)
+        end
+      end
     end
   elseif cmd == "why" then
     local set, slot = run.find_set(args[2]), run.slot_index(args[3])
