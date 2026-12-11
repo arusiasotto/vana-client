@@ -445,7 +445,7 @@ pub fn font(name: &str) -> Option<&'static [u8]> {
 
 /// System fonts with Japanese (game text, Japanese players' chat) and their face index, tried in order *(ours: none of
 /// the bundled faces has kana or kanji)*.
-const CJK: [(&str, u32); 13] = [
+const CJK: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", 0),
@@ -454,6 +454,9 @@ const CJK: [(&str, u32); 13] = [
     ("/usr/share/fonts/adobe-source-han-sans/SourceHanSansJP-Regular.otf", 0),
     ("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", 0),
     ("/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc", 0),
+    // Android AOSP standard system fonts.
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+    ("/system/fonts/DroidSansFallback.ttf", 0),
     ("C:\\Windows\\Fonts\\YuGothM.ttc", 0),
     ("C:\\Windows\\Fonts\\meiryo.ttc", 0),
     ("C:\\Windows\\Fonts\\msgothic.ttc", 0),
@@ -487,6 +490,10 @@ pub fn install_fonts(ctx: &Context) {
 
 /// `install_fonts` with another body and title face (`modern-shot --font`, for comparing typefaces).
 pub fn install_fonts_with(ctx: &Context, body: Option<(Vec<u8>, Vec<u8>)>) {
+    ctx.set_fonts(font_definitions(body));
+}
+
+fn font_definitions(body: Option<(Vec<u8>, Vec<u8>)>) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     for (name, bytes) in FONTS {
         defs.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
@@ -500,6 +507,8 @@ pub fn install_fonts_with(ctx: &Context, body: Option<(Vec<u8>, Vec<u8>)>) {
         None => ("FiraSans-Regular", "FiraSans-SemiBold"),
     };
     let mut fallbacks = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    // Inter SemiBold supplies ♪, ▶, and the menu triangles that Fira Sans lacks on all platforms.
+    fallbacks.insert(0, "Inter-SemiBold".into());
     let cjk = cjk_font().map(|f| defs.font_data.insert("cjk".into(), f)).is_some();
     if cjk {
         fallbacks.push("cjk".into());
@@ -515,10 +524,11 @@ pub fn install_fonts_with(ctx: &Context, body: Option<(Vec<u8>, Vec<u8>)>) {
         FontFamily::Monospace,
         std::iter::once("JetBrainsMono-Regular".to_string())
             .chain(mono)
+            .chain(std::iter::once("Inter-SemiBold".to_string()))
             .chain(cjk.then(|| "cjk".to_string()))
             .collect(),
     );
-    ctx.set_fonts(defs);
+    defs
 }
 
 #[cfg(test)]
@@ -549,5 +559,15 @@ mod tests {
         assert_eq!((w, h, rgba.len()), (128, 128, 128 * 128 * 4));
         assert!(rgba.chunks(4).any(|p| p[3] > 0));
         assert!(sprite_pixels("status/none").is_none());
+    }
+
+    #[test]
+    fn proportional_and_mono_include_inter_symbol_fallback() {
+        let defs = font_definitions(None);
+        let prop = &defs.families[&FontFamily::Proportional];
+        assert_eq!(prop[0], "FiraSans-Regular");
+        assert_eq!(prop[1], "Inter-SemiBold");
+        let mono = &defs.families[&FontFamily::Monospace];
+        assert!(mono.iter().any(|name| name == "Inter-SemiBold"));
     }
 }
