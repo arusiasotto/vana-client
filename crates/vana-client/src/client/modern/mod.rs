@@ -578,6 +578,7 @@ impl Modern {
             scan_kinds: &mut cfg.modern_scan_kinds,
             this: HashMap::new(),
             rooms: HashMap::new(),
+            party_rows: Vec::new(),
             retail: HashMap::new(),
             focus,
             hidden: modern_hidden(w),
@@ -703,6 +704,10 @@ impl Modern {
             ghosts.iter().map(|(k, r)| (k.clone(), px(r))).collect(),
         );
         w.lua.set_native_rooms(rooms.iter().map(|(k, r)| (k.clone(), px(r))).collect());
+        let party_rows = std::mem::take(&mut p.party_rows);
+        w.lua.set_party_rows(
+            party_rows.iter().map(|(panel, slot, name, r)| (panel.clone(), *slot, name.clone(), px(r))).collect(),
+        );
         *self.rects.borrow_mut() = this;
         *self.outlined.borrow_mut() = outlined;
         if changed {
@@ -847,6 +852,8 @@ struct Panels<'a> {
     this: HashMap<String, Rect>,
     /// The whole room of the panels drawn folded or growing this frame (Show::full).
     rooms: HashMap<String, Rect>,
+    /// The party and alliance windows' member rows drawn this frame: (panel, party slot, name, row).
+    party_rows: Vec<(String, usize, String, Rect)>,
     /// Places retail works out this frame (the minimap left of the windows at the edge): the default until moved.
     retail: HashMap<String, Place>,
     /// The panel with the keys (focus_panel): drawn in the focused frame.
@@ -1205,7 +1212,7 @@ fn gm_prompt(p: &mut Panels, w: &mut World) {
     let rows: Vec<(String, [u8; 4])> = g.options.iter().map(|o| (o.clone(), [0x80; 4])).collect();
     let (question, cursor) = (g.question.clone(), g.cursor);
     if let Some(k) = log_list(p, "gm prompt", &question, &rows, cursor, w.confirm.is_none()) {
-        super::gmtell::pointer(w, k, true);
+        super::gmtell::pointer(w, k, true, true);
     }
 }
 
@@ -1344,6 +1351,7 @@ impl<'a> Panels<'a> {
             scan_kinds: &mut st.scan_kinds,
             this: Default::default(),
             rooms: Default::default(),
+            party_rows: Vec::new(),
             retail: Default::default(),
             focus: None,
             hidden: Vec::new(),
