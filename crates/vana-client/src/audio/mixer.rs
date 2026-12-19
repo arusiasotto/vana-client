@@ -1,4 +1,4 @@
-//! The sound thread: one BGM stream and 12 effect voices, with the client's volume ramps (50 Hz ticks)
+//! The sound thread: one BGM stream and retail's 20 effect voice slots (up to 100, not retail), with the client's volume ramps (50 Hz ticks)
 //! and DirectSound volume curve (FUN_102408b0, FUN_10240090, FUN_1023e290, FUN_1023e3d0, FUN_1023e1f0).
 
 use super::format::Decoder;
@@ -25,8 +25,12 @@ const PAN_SCALE: [i32; 64] = [
     3986, 3984, 3982, 3980, 3978, 3976, 3974,
 ];
 
-/// Effect voices: the Config tool's 0029 allows up to 20 at once (FUN_10037510 gates on it).
-const VOICES: usize = 20;
+/// Effect voice slots: retail's mixer has 20 (the Config tool's 0029 allows up to 20 at once, FUN_10037510 gates on
+/// it). Ours keeps room for 100 (not retail: the Sound Effect Channels row past 20); `Cmd::Slots` sets how many are
+/// in use, so a retail setting still steals at 20 as retail does.
+pub const VOICES: usize = 100;
+/// Retail's slot count, the default and the floor of `Cmd::Slots`.
+pub const RETAIL_VOICES: usize = 20;
 
 /// Linear 0..4096 and pan 0..127 (0x40 centre) -> DirectSound (volume, pan) in centibels (FUN_1023e1f0).
 pub fn dsound(vol: i32, pan: u8) -> (i32, i32) {
@@ -144,6 +148,9 @@ pub enum Cmd {
     ModShare {
         limit: u8,
     },
+    /// How many voice slots new sounds may take (RETAIL_VOICES..=VOICES; not retail past 20). Voices already in a slot
+    /// past a lowered count play to their end.
+    Slots(usize),
 }
 
 struct Source {
@@ -268,6 +275,8 @@ pub struct Mixer {
     rate: u32,
     bgm: Option<Bgm>,
     voices: Vec<Option<Voice>>,
+    /// Slots new sounds may take (Cmd::Slots).
+    slots: usize,
     /// Saved music positions by id (units), cmd 10 / 11.
     resume: Vec<u64>,
     tick_len: u32,
@@ -313,6 +322,7 @@ impl Mixer {
             rate,
             bgm: None,
             voices: (0..VOICES).map(|_| None).collect(),
+            slots: RETAIL_VOICES,
             resume: vec![0; 0x400],
             tick_len,
             tick_left: tick_len,
@@ -414,6 +424,7 @@ impl Mixer {
                     self.trim_mods(limit);
                 }
             }
+            Cmd::Slots(n) => self.slots = n.clamp(RETAIL_VOICES, VOICES),
             Cmd::PlaySe { dec, level, pan, priority, handle, limit } => {
                 if handle != 0 {
                     self.taken_now.push(handle);
@@ -446,11 +457,12 @@ impl Mixer {
                     // ours, oldest first (FUN_1023fb90).
                     let busy = self.voices.iter().flatten().count();
                     let free = limit == 0 || busy < limit as usize;
-                    (0..VOICES)
+                    let slots = self.slots;
+                    (0..slots)
                         .rev()
                         .find(|&i| free && self.voices[i].is_none())
                         .or_else(|| {
-                            (0..VOICES)
+                            (0..slots)
                                 .filter(|&i| self.voices[i].as_ref().is_some_and(|v| !v.kept && v.priority <= priority))
                                 .min_by_key(|&i| {
                                     let v = self.voices[i].as_ref().unwrap();
@@ -678,6 +690,15 @@ mod tests {
 
     /// A silent WAV of `samples` frames.
     fn silence(samples: u32) -> Box<Decoder> {
+        wav_with(samples, 0)
+    }
+
+    /// A mono 16-bit WAV of `samples` frames at 48 kHz.
+    fn wav(samples: u32) -> Box<Decoder> {
+        wav_with(samples, 8000)
+    }
+
+    fn wav_with(samples: u32, sample: i16) -> Box<Decoder> {
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
@@ -692,6 +713,11 @@ mod tests {
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&(samples * 2).to_le_bytes());
         wav.resize(wav.len() + samples as usize * 2, 0);
+        if sample != 0 {
+            for chunk in wav[44..].chunks_exact_mut(2) {
+                chunk.copy_from_slice(&sample.to_le_bytes());
+            }
+        }
         Box::new(Decoder::new(Arc::from(wav)).unwrap())
     }
 
@@ -971,6 +997,61 @@ mod tests {
         assert_eq!(seen, (0..n).map(l).collect::<Vec<_>>());
         assert_eq!(ended, (0..n - 6).map(|k| (l(k), false)).collect::<Vec<_>>());
         assert_eq!(held(&m), (n - 6..n).map(l).collect::<Vec<_>>());
+    }
+
+    fn play(m: &mut Mixer, handle: u32, limit: u8) {
+        m.command(Cmd::PlaySe { dec: wav(48000), level: 127, pan: 0x40, priority: 0, handle, limit });
+    }
+
+    fn handles(m: &Mixer) -> Vec<u32> {
+        let mut v: Vec<u32> = m.voices.iter().flatten().map(|v| v.handle).collect();
+        v.sort();
+        v
+    }
+
+    /// Retail's 20 slots by default: a 21st sound steals the oldest. More slots (not retail) hold them all; fewer
+    /// again leave the ones past the new count playing, and new sounds steal within it.
+    #[test]
+    fn slots_follow_the_channel_setting() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut m = Mixer::new(rx, 48000, Arc::new(Status::default()));
+        for h in 1..=21 {
+            play(&mut m, h, 0);
+        }
+        assert_eq!(handles(&m), (2..=21).collect::<Vec<_>>(), "the oldest went");
+        m.command(Cmd::Slots(32));
+        for h in 22..=33 {
+            play(&mut m, h, 0);
+        }
+        assert_eq!(m.voices.iter().flatten().count(), 32);
+        assert_eq!(handles(&m), (2..=33).collect::<Vec<_>>(), "12 more fit, the 33rd stole the oldest");
+        m.command(Cmd::Slots(1));
+        assert_eq!(m.slots, RETAIL_VOICES, "never fewer than retail's");
+        play(&mut m, 34, 0);
+        assert_eq!(m.voices.iter().flatten().count(), 32, "a steal inside the first 20 slots");
+        assert!(handles(&m).contains(&34));
+        m.command(Cmd::Slots(1000));
+        assert_eq!(m.slots, VOICES);
+    }
+
+    /// A sound refused for want of a slot leaves no handle behind: stopping it later stops nothing else (VanaCore
+    /// found retail's handle -1 there stops every sound). Handle 0 (none) never reaches a voice either.
+    #[test]
+    fn a_refused_sound_stops_nothing() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut m = Mixer::new(rx, 48000, Arc::new(Status::default()));
+        for h in 1..=3 {
+            play(&mut m, h, 0);
+        }
+        m.command(Cmd::PlaySe { dec: wav(48000), level: 127, pan: 0x40, priority: 0, handle: 0, limit: 0 });
+        // Limit 3 with 3 busy: steal only a lower priority; none is lower than -1's, so it is refused.
+        m.command(Cmd::PlaySe { dec: wav(48000), level: 127, pan: 0x40, priority: -1, handle: 9, limit: 3 });
+        let before = m.voices.iter().flatten().count();
+        assert!(!handles(&m).contains(&9));
+        m.command(Cmd::SeStop { handle: 9, ticks: 0 });
+        m.command(Cmd::SeStop { handle: 0, ticks: 0 });
+        m.command(Cmd::SeStop { handle: u32::MAX, ticks: 0 });
+        assert_eq!(m.voices.iter().flatten().count(), before);
     }
 
     #[test]

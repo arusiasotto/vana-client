@@ -4,7 +4,7 @@
 and it can take over the background music (hold a track of your choice, or silence it). No permission is needed.
 Every call is queued and the sound starts after the mod phase (in the lobby a call raises `not available in the lobby (before login)`); nothing plays without an audio device (a file's sound then ends as `failed`, on the frame it was asked for). Sounds play at the player's effects volume, so
 a `volume` of 1 is as loud as the game's effects, and a sound that is playing follows that setting when the player
-changes it. A cutscene that turns the world's sounds down does not turn a file's sound down. A mod's hold on the music ends when it gives it back or unloads.
+changes it. The client's mixer (Settings > Sound in game) scales a mod's own file by its Interface Volume and a game effect by its World Effects Volume. A cutscene that turns the world's sounds down does not turn a file's sound down. A mod's hold on the music ends when it gives it back or unloads.
 
 A file's sound has a handle: [`audio.play`](#audioplay) returns it, and with it you can stop the sound, change its
 volume, and ask whether it still plays. Several of your sounds can play at once. A game effect
