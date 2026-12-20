@@ -2988,7 +2988,10 @@ fn range(r: &Row) -> bool {
 /// A row the modern pages draw as a dropdown however few its choices: sizes, the machine's monitors and graphics
 /// cards, the upscalers, UI Setup's saved setups.
 fn listed(r: &Row) -> bool {
-    matches!(r.val, Val::Size(..) | Val::Monitor | Val::Gpu | Val::Upscaler | Val::ResetPlaces)
+    matches!(
+        r.val,
+        Val::Size(..) | Val::Monitor | Val::Gpu | Val::Upscaler | Val::ResetPlaces | Val::ModernTheme
+    )
 }
 
 impl SettingsUi {
@@ -3005,6 +3008,8 @@ impl SettingsUi {
             Val::Gpu => std::iter::once("Default".to_string())
                 .chain(self.gpus.iter().map(|g| g.split(" (").next().unwrap_or_default().to_string()))
                 .collect(),
+            Val::ModernTheme if self.themes.is_empty() => vec![self.s.modern_theme.clone()],
+            Val::ModernTheme => self.themes.clone(),
             Val::ResetPlaces => ["As Moved".to_string(), "Reset".to_string()]
                 .into_iter()
                 .chain(self.profiles.iter().map(|p| format!("From {}", super::uiconf::label(&self.profiles, p))))
@@ -3804,6 +3809,11 @@ mod tests {
         let VCtl::Choice { labels, .. } = ctl(&ui, "UI Setup") else { panic!("UI Setup") };
         assert_eq!(labels.len(), 3);
         assert!(labels[2].starts_with("From "), "{labels:?}");
+        ui.s.modern_ui = true;
+        assert_eq!(kind(&ui, "Theme"), "dropdown");
+        let VCtl::Choice { labels, .. } = ctl(&ui, "Theme") else { panic!("Theme") };
+        assert!(labels.iter().any(|t| t == "Bronze") && labels.iter().any(|t| t == "Neon"), "{labels:?}");
+        ui.s.modern_ui = false;
         // A dropdown is set by stop, as its slider was.
         ui.item_set("Frame Limit", 0, true);
         assert_eq!(ui.s.frame_limit, FRAME_LIMITS[0]);
