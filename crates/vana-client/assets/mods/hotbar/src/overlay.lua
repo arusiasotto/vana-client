@@ -126,7 +126,7 @@ local function slot(seen, id, cell, o)
   local glow = o.glow
   if o.suggested and glow then
     local depth = s * (0.22 + 0.06 * glow)
-    local rings = 10
+    local rings = 3
     local step_w = depth / rings
     for k = 0, rings - 1 do
       local t = k / rings

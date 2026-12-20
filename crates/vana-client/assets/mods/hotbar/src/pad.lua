@@ -416,8 +416,10 @@ function M.recasts()
   if not geo then return end
   local r = game.recasts()
   local me = game.player()
-  shades = {}
-  for key, macro in pairs(cells) do shades[key] = slotview.shade(macro, r, me) end
+  local next_shades = {}
+  for key, macro in pairs(cells) do next_shades[key] = slotview.shade(macro, r, me) end
+  if slotview.shades_equal(shades, next_shades) then return end
+  shades = next_shades
   draw()
 end
 
@@ -425,7 +427,8 @@ end
 function M.redraw()
   if not geo or not main then return end
   refresh_cells()
-  draw()
+  shades = nil
+  M.recasts()
 end
 
 function M.tile_drag_ended()
@@ -614,6 +617,7 @@ function M.rebuild()
   idle_hover = false
   geo = layout(built_view, size)
   refresh_cells()
+  shades = nil
   if overlay.on() then
     ui.close(WIN)
     M.recasts()
