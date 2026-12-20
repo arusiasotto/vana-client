@@ -44,6 +44,12 @@ local function screen()
   return scr, scr.ui_scale or 1
 end
 
+function M.screen_sig()
+  if not M.on() then return nil end
+  local scr, u = screen()
+  return string.format("%d:%d:%.4f", scr.width, scr.height, u)
+end
+
 function M.clear(prefix)
   for id in pairs(live[prefix] or {}) do
     places[id] = nil
@@ -126,7 +132,7 @@ local function slot(seen, id, cell, o)
   local glow = o.glow
   if o.suggested and glow then
     local depth = s * (0.22 + 0.06 * glow)
-    local rings = 3
+    local rings = 10
     local step_w = depth / rings
     for k = 0, rings - 1 do
       local t = k / rings

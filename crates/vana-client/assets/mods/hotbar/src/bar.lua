@@ -57,6 +57,7 @@ local function slot_of(key)
 end
 local suggested = {}   -- "kind:id" the battle menu suggests
 local shades = {}      -- "b:i" -> recast shade
+local screen_sig = nil
 local top_dock = false
 
 local function opts()
@@ -268,7 +269,7 @@ draw = function()
           -- Suggested: a pulsing gold fade inward, and a glow ring outside.
           before = sugg and function()
             local depth = s * (0.22 + 0.06 * glow)
-            local rings = 3
+            local rings = 10
             local step_w = depth / rings
             for k = 0, rings - 1 do
               local t = k / rings
@@ -610,7 +611,7 @@ function M.rebuild()
     width = PAD + o.slots * o.size + (o.slots - 1) * o.gap + PAD + btn + PAD }
   eff = data.effective(main, sub)
   reveal = math.min(reveal or wanted(), o.bars)
-  shades = nil
+  shades, screen_sig = nil, nil
   if overlay.on() then
     ui.close(WIN)
     M.recasts()
@@ -644,8 +645,9 @@ function M.recasts()
       next_shades[b .. ":" .. i] = cell and cell.macro and slotview.shade(cell.macro, r, me) or nil
     end
   end
-  if slotview.shades_equal(shades, next_shades) then return end
-  shades = next_shades
+  local next_sig = overlay.screen_sig()
+  if slotview.shades_equal(shades, next_shades) and next_sig == screen_sig then return end
+  shades, screen_sig = next_shades, next_sig
   draw()
 end
 

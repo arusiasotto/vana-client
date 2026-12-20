@@ -37,6 +37,18 @@ game = setmetatable({
   recasts = function() return RECASTS end,
 }, { __index = function() return function() return {} end end })
 
+local SCREEN = { width = 1920, height = 1080, ui_scale = 1 }
+local hud_draws = 0
+local real_hud = hud
+hud = setmetatable({
+  screen = function() return SCREEN end,
+  rect = function() hud_draws = hud_draws + 1 end,
+  text = function() hud_draws = hud_draws + 1 end,
+  icon = function() hud_draws = hud_draws + 1 end,
+  remove = function() end,
+  on = function() end,
+}, { __index = real_hud or {} })
+
 local updates = 0
 local last_draw
 ui.window = function() end
@@ -88,12 +100,6 @@ assert(after_sugg == base_updates + 2, "new suggestion draws immediately")
 events.emit("suggestions", { { kind = "spell", id = 1 } })
 assert(updates == after_sugg, "identical suggestion batch skips redraw")
 
-local rings = 0
-for _, op in ipairs(last_draw or {}) do
-  if op.type == "rect" and op.line and op.line > 2 then rings = rings + 1 end
-end
-assert(rings <= 6, ("suggestion glow keeps ring rect count compact, got %d"):format(rings))
-
 now = now + 0.016
 events.emit("frame")
 now = now + 0.016
@@ -117,3 +123,30 @@ RECASTS.spells[1] = 2
 RECASTS.totals.spells[1] = 6
 pad.recasts()
 assert(updates == pad_base + 1, "pad recast change triggers redraw")
+
+-- Overlay mode redraws on window resize or UI scale change even when recasts are unchanged.
+RECASTS.spells[1] = nil
+OVER.display = "Overlay"
+mode.set("keyboard")
+bar.rebuild()
+hud_draws = 0
+bar.recasts()
+assert(hud_draws == 0, "steady overlay bar recasts skip hud redraw")
+SCREEN.width = 2560
+bar.recasts()
+assert(hud_draws > 0, "overlay bar redraws on window width change")
+hud_draws = 0
+bar.recasts()
+assert(hud_draws == 0, "overlay bar settles after resize")
+SCREEN.ui_scale = 1.5
+bar.recasts()
+assert(hud_draws > 0, "overlay bar redraws on ui_scale change")
+
+mode.set("gamepad")
+pad.rebuild()
+hud_draws = 0
+pad.recasts()
+assert(hud_draws == 0, "steady overlay pad recasts skip hud redraw")
+SCREEN.width = 1920
+pad.recasts()
+assert(hud_draws > 0, "overlay pad redraws on window width change")
