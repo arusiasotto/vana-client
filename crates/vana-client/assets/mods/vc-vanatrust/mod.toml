@@ -1,6 +1,6 @@
 name = "vc-vanatrust"
-version = "0.2.1"
-description = "Vanadreams server: Trust lineups, party controls (!trustaggro, !trustengage, !trustlead), ability toggles (!trustuse), and server-side Trust gear picking (!trustgear auto on|off)."
+version = "0.4.0"
+description = "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), and gear set viewer (!trustgear)."
 permissions = ["packets.read", "packets.write", "automation"]
 
 [settings.on]
@@ -50,6 +50,18 @@ args = "<who>"
 [commands.trustengage]
 help = "Vanadreams: shortcut for !trustengage [on|off]."
 args = "[on|off]"
+
+[commands.trustorder]
+help = "Vanadreams: shortcut for !trustorder follow|assist|defend|hunt|camp|hold|retreat|reset."
+args = "<mode>"
+
+[commands.trustcoord]
+help = "Vanadreams: shortcut for !trustcoord on|off."
+args = "<on|off>"
+
+[commands.truststatus]
+help = "Vanadreams: shortcut for !truststatus [on|off|<trust>]."
+args = "[on|off|<trust>]"
 
 [commands.trustlead]
 help = "Vanadreams: shortcut for !trustlead <trust name|first>."

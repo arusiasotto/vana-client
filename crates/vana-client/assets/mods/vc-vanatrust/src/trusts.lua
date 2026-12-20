@@ -1,4 +1,4 @@
--- Vanadreams trust client: !trustgear auto on|off, !trustgear <id> info, !trustuse <id> info / on|off.
+-- Vanadreams trust client: roster protocol v1 (!trustroster), !trustgear, !trustuse, !trustgambit.
 
 local party = require("src.party")
 local control = require("src.control")
@@ -7,7 +7,11 @@ local M = {}
 
 M.H = {
   party = function() return game.party() end,
+  player = function() return game.player and game.player() or nil end,
+  zone = function() return game.zone and game.zone() or nil end,
   job = function(id) return res.job(id) end,
+  item = function(id) return res.item and res.item(id) or nil end,
+  items = function(bag) return game.items and game.items(bag) or {} end,
   say = function(line) commands.run(line) end,
   now = function() return clock() end,
   print = function(text) chat.add(text) end,
@@ -16,6 +20,42 @@ M.H = {
 M.key = party.key
 M.pretty = party.pretty
 
+local function name_matches(a, b)
+  if M.key(a) == M.key(b) then return true end
+  local ba = M.key((a or ""):gsub("%s+[IiVvXx]+$", ""))
+  local bb = M.key((b or ""):gsub("%s+[IiVvXx]+$", ""))
+  return ba ~= "" and ba == bb
+end
+
+M.SLOT_LABELS = {
+  [0] = "Main", "Sub", "Range", "Ammo", "Head", "Body", "Hands", "Legs", "Feet",
+  "Neck", "Waist", "L. Ear", "R. Ear", "L. Ring", "R. Ring", "Back",
+}
+
+M.EQUIP_BAGS = { 0, 8, 10, 11, 12, 13, 14, 15, 16 }
+
+M.STANDARD_SETS = {
+  "engaged", "weaponskill", "ability", "cure", "enhancing", "nuke", "enfeebling", "song",
+}
+
+M.CATEGORIES = {
+  "cure", "nuke", "enfeebling", "enhancing", "dark", "divine", "song",
+  "ninjutsu", "bluemagic", "geomancy", "summoning", "magic", "ability", "weaponskill",
+}
+
+M.CONDITIONS = {
+  { 0, "Always", 0, 0 },
+  { 1, "HP below %", 100, 5 },
+  { 2, "HP at least %", 100, 5 },
+  { 3, "MP below %", 100, 5 },
+  { 4, "MP at least %", 100, 5 },
+  { 5, "TP below", 3000, 100 },
+  { 6, "TP at least", 3000, 100 },
+  { 28, "HP missing", 9999, 100 },
+}
+
+M.TARGETS = { [0] = "Self", [1] = "Party", [2] = "Enemy", [3] = "Owner" }
+
 local info = {}
 local info_version = 0
 local pending_uses = {}
@@ -23,7 +63,16 @@ local asked, echoes = {}, {}
 local use_ask_at = {}
 local queue, send_at = {}, 0
 local party_sig = ""
+local roster, owner, zone_id = {}, nil, nil
+local confirmed, pending_roster = {}, {}
+local request, sequence, next_roster = nil, 0, 0
+local versioned, attempted, legacy_at = false, false, nil
+local pending_save = {}
+local pending_gear_save = {}
+local gambits, pending_gambits, gambit_error = {}, {}, {}
+local gambit_version = false
 local USE_RETRY = 8
+local ROSTER_INTERVAL = 10
 
 local function trust_store()
   local st = storage.character
@@ -33,7 +82,19 @@ end
 
 function M.snapshot()
   local s = trust_store()
-  return { info = info, info_version = info_version, disabled = s.disabled, auto_gear = s.auto_gear }
+  return {
+    info = info,
+    info_version = info_version,
+    disabled = s.disabled,
+    auto_gear = s.auto_gear,
+    versioned = versioned,
+    gambit_version = gambit_version,
+    confirmed = confirmed,
+    pending_save = pending_save,
+    gambits = gambits,
+    pending_gambits = pending_gambits,
+    gambit_error = gambit_error,
+  }
 end
 
 function M.enabled()
@@ -51,6 +112,84 @@ local function say(text) M.H.print("Trust: " .. text) end
 
 function M.called()
   return party.trusts(M.H.party, M.H.job)
+end
+
+local function queue_remove_trust(id)
+  for i = #queue, 1, -1 do
+    if tonumber(queue[i].line:match("^/say !%w+ (%d+) ")) == id then
+      table.remove(queue, i)
+    end
+  end
+end
+
+local function clear_gambits(id)
+  gambits[id], pending_gambits[id], gambit_error[id] = nil, nil, nil
+end
+
+local function reconcile(order, now)
+  local me = M.H.player()
+  local player = me and me.id or nil
+  local zone = M.H.zone()
+  local current = {}
+  for _, t in ipairs(order) do
+    current[t.id] = t.name
+  end
+  local changed = false
+  for id in pairs(current) do
+    if roster[id] ~= current[id] then changed = true end
+  end
+  for id, name in pairs(roster) do
+    if owner ~= player or zone_id ~= zone or current[id] ~= name then
+      changed = true
+      asked[id], info[id], use_ask_at[id], pending_uses[id] = nil, nil, nil, nil
+      confirmed[id], pending_roster[id], pending_save[id], pending_gear_save[id] = nil, nil, nil, nil
+      clear_gambits(id)
+      queue_remove_trust(id)
+    end
+  end
+  if owner ~= player or zone_id ~= zone then
+    confirmed, pending_roster, info, asked, use_ask_at, pending_uses = {}, {}, {}, {}, {}, {}
+    pending_save, pending_gear_save, queue = {}, {}, {}
+    gambits, pending_gambits, gambit_error, gambit_version = {}, {}, {}, false
+    request, next_roster, versioned, attempted, legacy_at = nil, 0, false, false, nil
+  elseif changed and (versioned or not legacy_at or now < legacy_at) then
+    request, next_roster, pending_roster, attempted, legacy_at = nil, 0, {}, false, nil
+    for i = #queue, 1, -1 do
+      if queue[i].key == "roster" then table.remove(queue, i) end
+    end
+  end
+  roster, owner, zone_id = current, player, zone
+end
+
+local function writable(id, now)
+  if not next(roster) then return true end
+  if not roster[id] then return false end
+  if versioned then return confirmed[id] ~= nil end
+  return legacy_at ~= nil and now >= legacy_at
+end
+
+local function ask_trust(id)
+  if asked[id] then return end
+  asked[id] = true
+  M.enqueue(id .. " info", string.format("/say !trustgear %d info", id))
+  M.enqueue(id .. " off", string.format("/say !trustuse %d info", id))
+end
+
+local function rule_identity(rule)
+  return rule.key .. (rule.copy and ":copy" or ":base")
+end
+
+local function matching_gambit(nonce, entity, spell)
+  local id = tonumber(entity)
+  local status = versioned and gambit_version and confirmed[id]
+  local operation = pending_gambits[id]
+  if operation and status and (not next(roster) or roster[id])
+    and operation.owner == owner and operation.zone == zone_id
+    and operation.nonce == nonce and operation.spell == tonumber(spell)
+    and status.spell == operation.spell
+  then
+    return operation, id
+  end
 end
 
 local function apply_uses(id, list)
@@ -77,14 +216,145 @@ local function apply_uses(id, list)
 end
 
 function M.filter(text)
-  local id, name, job, sub, level = text:match("%[VG trust%] (%d+)|([^|]*)|(%d+)|(%d+)|(%d+)")
+  local now = M.H.now()
+
+  local nonce, player, entity, master_id, level, name, owner_level, roles, order_mode, gear, decision =
+    text:match("%[VT 1%] (%d+)|(%d+)|(%d+)|(%d+)|(%d+)|([^|]*)|(%d+)|([^|]*)|([^|]*)|([^|]*)|([^\r\n]*)")
+  if nonce then
+    entity = tonumber(entity)
+    local player_ok = owner == nil or tonumber(player) == owner
+    local roster_ok = not next(roster) or (roster[entity] and name_matches(roster[entity], name))
+    if nonce == request and player_ok and roster_ok then
+      pending_roster[entity] = {
+        spell = tonumber(master_id),
+        level = level,
+        owner_level = owner_level,
+        roles = roles,
+        order = order_mode,
+        gear = gear,
+        decision = decision,
+      }
+    end
+    return false
+  end
+
+  local done, who, feature = text:match("%[VT end%] (%d+)|(%d+)|?(%w*)")
+  if done then
+    local who_ok = owner == nil or tonumber(who) == owner
+    if done == request and who_ok then
+      for id, status in pairs(confirmed) do
+        if not pending_roster[id] or pending_roster[id].spell ~= status.spell then
+          clear_gambits(id)
+        end
+      end
+      confirmed = pending_roster
+      pending_roster = {}
+      versioned = true
+      gambit_version = (feature == "gambit1")
+      if not gambit_version then
+        gambits, pending_gambits, gambit_error = {}, {}, {}
+      end
+      for id in pairs(info) do
+        if not confirmed[id] then
+          info[id], asked[id], pending_save[id], pending_gear_save[id] = nil, nil, nil, nil
+        end
+      end
+      for id in pairs(confirmed) do
+        if M.enabled() then ask_trust(id) end
+      end
+      info_version = info_version + 1
+    end
+    return false
+  end
+
+  local gn, ge, gs, gk, gc, cond, arg, tgt, orig_tgt, prio, en, act =
+    text:match("%[VT gambit%] (%d+)|(%d+)|(%d+)|([0-9a-f]+)|([01])|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|([01])|([^\r\n]*)")
+  if gn then
+    local op = matching_gambit(gn, ge, gs)
+    if op and #gk == 16 then
+      local rule = {
+        key = gk,
+        copy = (gc == "1"),
+        condition = tonumber(cond),
+        argument = tonumber(arg),
+        target = tonumber(tgt),
+        original_target = tonumber(orig_tgt),
+        priority = tonumber(prio),
+        enabled = (en == "1"),
+        action = act,
+      }
+      local ident = rule_identity(rule)
+      if not op.rules[ident] then
+        op.count = (op.count or 0) + 1
+        rule.sequence = op.count
+        op.rules[ident] = rule
+      end
+    end
+    return false
+  end
+
+  local gn_end, ge_end, gs_end = text:match("%[VT gambit end%] (%d+)|(%d+)|(%d+)")
+  if gn_end then
+    local op, id = matching_gambit(gn_end, ge_end, gs_end)
+    if op then
+      gambits[id] = op.rules
+      pending_gambits[id] = nil
+      gambit_error[id] = nil
+      info_version = info_version + 1
+    end
+    return false
+  end
+
+  local gn_err, ge_err, gs_err, reason = text:match("%[VT gambit error%] (%d+)|(%d+)|(%d+)|([^\r\n]*)")
+  if gn_err then
+    local op, id = matching_gambit(gn_err, ge_err, gs_err)
+    if op then
+      pending_gambits[id] = nil
+      gambit_error[id] = reason
+      info_version = info_version + 1
+    end
+    return false
+  end
+
+  local saved_id, spell_id, saved_nonce = text:match("%[VG saved%] (%d+)|(%d+)|(%d+)")
+  if saved_id then
+    local id = tonumber(saved_id)
+    local save = pending_save[id]
+    local gsave = pending_gear_save[id]
+    local status = confirmed[id]
+    if save and status and status.spell == tonumber(spell_id) and save.nonce == saved_nonce then
+      if save.reset then
+        info[id], asked[id], use_ask_at[id] = nil, nil, nil
+        ask_trust(id)
+      elseif info[id] then
+        info[id].off = info[id].off or {}
+        info[id].off[save.key] = save.off and true or nil
+      end
+      pending_save[id] = nil
+      info_version = info_version + 1
+    end
+    if gsave and status and status.spell == tonumber(spell_id) and gsave.nonce == saved_nonce then
+      pending_gear_save[id] = nil
+      info_version = info_version + 1
+    end
+    return false
+  end
+
+  local id, tname, job, sub, tlevel = text:match("%[VG trust%] (%d+)|([^|]*)|(%d+)|(%d+)|(%d+)")
   if id then
     id = tonumber(id)
+    if next(roster) and (not asked[id] or not writable(id, now) or not name_matches(roster[id], tname)) then
+      return false
+    end
+    local reply_spell = tonumber(text:match("|(%d+)|save1"))
+    if versioned and confirmed[id] and (not reply_spell or reply_spell ~= confirmed[id].spell) then
+      return false
+    end
     local old = info[id]
-    local nj, nsub, nlvl = tonumber(job), tonumber(sub), tonumber(level)
+    local nj, nsub, nlvl = tonumber(job), tonumber(sub), tonumber(tlevel)
     local same = old and old.job == nj and old.sub == nsub and old.level == nlvl
     info[id] = {
-      name = name, job = nj, sub = nsub, level = nlvl,
+      name = tname, job = nj, sub = nsub, level = nlvl,
       uses = same and old.uses or {}, uses_ready = same and old.uses_ready or false,
       off = old and old.off or {},
     }
@@ -96,24 +366,31 @@ function M.filter(text)
     info_version = info_version + 1
     return false
   end
+
   local off_id, off_list = text:match("%[VG off%] (%d+)|([^\r\n]*)")
   if off_id then
-    local i = info[tonumber(off_id)]
+    local num_id = tonumber(off_id)
+    local i = info[num_id]
     if i then
       i.off = {}
-      for key in off_list:gmatch("%w+") do i.off[key] = true end
+      for k in off_list:gmatch("%w+") do i.off[k] = true end
       info_version = info_version + 1
     end
     return false
   end
+
   local uses_id, list = text:match("%[VG uses%] (%d+)|([^\r\n]*)")
   if uses_id then
     apply_uses(tonumber(uses_id), list)
     return false
   end
-  if text:find("[VG saved]", 1, true) then return false end
-  if next(echoes) and (text:find("!trustgear ", 1, true) or text:find("!trustuse ", 1, true)) then
-    local now = M.H.now()
+
+  if next(echoes) and (
+    text:find("!trustgear ", 1, true)
+    or text:find("!trustuse ", 1, true)
+    or text:find("!trustroster ", 1, true)
+    or text:find("!trustgambit ", 1, true)
+  ) then
     for line, expires in pairs(echoes) do
       if expires < now then
         echoes[line] = nil
@@ -132,39 +409,99 @@ function M.install()
   end)
 end
 
+function M.poll_roster(force)
+  if not M.enabled() then return end
+  local order = M.called()
+  local now = M.H.now()
+  reconcile(order, now)
+  if #order == 0 then return end
+  if force or ((versioned or not attempted) and now >= next_roster) then
+    attempted = true
+    sequence = sequence + 1
+    request = tostring(sequence)
+    pending_roster = {}
+    M.enqueue("roster", "/say !trustroster 1 " .. request)
+    next_roster = now + ROSTER_INTERVAL
+  end
+end
+
 function M.tick()
   if not M.enabled() then return end
-  local order = party.trusts(M.H.party, M.H.job)
+  local order = M.called()
+  local now = M.H.now()
+  reconcile(order, now)
+
   local sig = {}
   for _, t in ipairs(order) do sig[#sig + 1] = t.id .. ":" .. t.job_id .. ":" .. t.level end
   sig = table.concat(sig, ",")
   if sig ~= party_sig then
     party_sig = sig
-    local seen = {}
-    for _, t in ipairs(order) do
-      seen[t.id] = true
-      if t.level > 0 and not asked[t.id] then
-        asked[t.id] = true
-        M.enqueue(t.id .. " info", string.format("/say !trustgear %d info", t.id))
-        M.enqueue(t.id .. " off", string.format("/say !trustuse %d info", t.id))
-      end
-    end
-    for id in pairs(asked) do
-      if not seen[id] then
-        asked[id], info[id], use_ask_at[id], pending_uses[id] = nil, nil, nil, nil
-      end
+    if #order > 0 and (versioned or not attempted) then
+      M.poll_roster(true)
     end
   end
-  local now = M.H.now()
+
   for _, t in ipairs(order) do
+    if t.level > 0 and writable(t.id, now) and not asked[t.id] then
+      ask_trust(t.id)
+    end
     local i = info[t.id]
     if i and not i.uses_ready and now > (use_ask_at[t.id] or 0) then
       use_ask_at[t.id] = now + USE_RETRY
       M.enqueue(t.id .. " off", string.format("/say !trustuse %d info", t.id))
     end
   end
+
+  for id, save in pairs(pending_save) do
+    if save.expires and now >= save.expires then
+      pending_save[id], info[id], asked[id], use_ask_at[id] = nil, nil, nil, nil
+      info_version = info_version + 1
+    end
+  end
+
+  for id, gsave in pairs(pending_gear_save) do
+    if gsave.expires and now >= gsave.expires then
+      pending_gear_save[id] = nil
+      info_version = info_version + 1
+    end
+  end
+
+  for id, op in pairs(pending_gambits) do
+    if op.expires and now >= op.expires then
+      pending_gambits[id] = nil
+      gambits[id] = nil
+      gambit_error[id] = "No gambit response. Refresh to check saved rules (older servers may only support action switches)."
+      info_version = info_version + 1
+    end
+  end
+
   if #queue > 0 and now >= send_at then
     local q = table.remove(queue, 1)
+    if q.line:find("^/say !trustroster ") and not versioned then
+      legacy_at = now + 5
+    end
+    local uid, nonce = q.line:match("^/say !trustuse (%d+) @%d+:(%d+) ")
+    local save = uid and pending_save[tonumber(uid)]
+    if save and save.nonce == nonce then
+      save.expires = now + 10
+    end
+    local gear_id, gear_nonce = q.line:match("^/say !trustgear (%d+) @%d+:(%d+) ")
+    local gsave = gear_id and pending_gear_save[tonumber(gear_id)]
+    if gsave and gsave.nonce == gear_nonce then
+      gsave.expires = now + 10
+    end
+    local gid, gspell, gnonce = q.line:match("^/say !trustgambit (%d+) (%d+) (%d+) ")
+    if gid then
+      local num_id = tonumber(gid)
+      local op = pending_gambits[num_id]
+      local status = confirmed[num_id]
+      if not op or op.nonce ~= gnonce or op.owner ~= owner or op.zone ~= zone_id
+        or not status or status.spell ~= tonumber(gspell) or (next(roster) and not roster[num_id])
+      then
+        return
+      end
+      op.expires = now + 15
+    end
     local echo = q.line:gsub("^/say ", "")
     echoes[echo] = now + 8
     M.H.say(q.line)
@@ -183,11 +520,87 @@ function M.uses_of(t)
   return out
 end
 
+function M.category_off(t, category)
+  local i = t and info[t.id]
+  local off = i and i.off
+  return off and off[M.key(category)] == true or false
+end
+
 function M.info_of(t) return t and info[t.id] end
+function M.server_status(t) return t and confirmed[t.id] end
+function M.save_pending(t) return t and pending_save[t.id] ~= nil end
+function M.gear_save_pending(t) return t and pending_gear_save[t.id] ~= nil end
 function M.queued() return #queue end
+function M.is_versioned() return versioned end
+function M.gambit_supported() return versioned and gambit_version end
+function M.gambits_loaded(t) return t and gambits[t.id] ~= nil end
+function M.gambit_pending(t) return t and pending_gambits[t.id] ~= nil end
+function M.gambit_error(t) return t and gambit_error[t.id] end
+
+function M.gambits_of(t)
+  local map = t and gambits[t.id]
+  if not map then return {} end
+  local out = {}
+  for _, rule in pairs(map) do out[#out + 1] = rule end
+  table.sort(out, function(a, b)
+    if a.priority == b.priority then return (a.sequence or 0) < (b.sequence or 0) end
+    return a.priority < b.priority
+  end)
+  return out
+end
+
+function M.gambit_rule(t, ident)
+  local map = t and gambits[t.id]
+  return map and ident and map[ident] or nil
+end
+
+function M.condition_meta(value)
+  for idx, c in ipairs(M.CONDITIONS) do
+    if c[1] == value then return idx, c end
+  end
+  return 1, M.CONDITIONS[1]
+end
+
+local function queue_gambit(t, cmd)
+  if not t then return false end
+  local status = versioned and gambit_version and confirmed[t.id]
+  if not status or pending_gambits[t.id] then return false end
+  if next(roster) and not roster[t.id] then return false end
+  sequence = sequence + 1
+  local nonce = tostring(sequence)
+  pending_gambits[t.id] = {
+    nonce = nonce,
+    owner = owner,
+    zone = zone_id,
+    spell = status.spell,
+    rules = {},
+  }
+  gambit_error[t.id] = nil
+  M.enqueue(t.id .. " gambit", string.format("/say !trustgambit %d %d %s %s", t.id, status.spell, nonce, cmd))
+  info_version = info_version + 1
+  return true
+end
+
+function M.gambit_list(t) return queue_gambit(t, "list") end
+function M.gambit_reset(t) return queue_gambit(t, "reset") end
+
+function M.gambit_save(t, rule, copy)
+  if not rule then return false end
+  return queue_gambit(t, string.format(
+    "set %s %s %d %d %d %d %s",
+    rule.key, copy and "copy" or "base",
+    rule.condition, rule.argument, rule.target, rule.priority,
+    rule.enabled and "on" or "off"
+  ))
+end
+
+function M.gambit_remove(t, rule)
+  if not rule then return false end
+  return queue_gambit(t, string.format("remove %s %s", rule.key, rule.copy and "copy" or "base"))
+end
 
 function M.auto_gear(on)
-  trust_store().auto_gear = on == true
+  trust_store().auto_gear = (on == true)
   control.auto_gear(on == true)
 end
 
@@ -196,12 +609,238 @@ function M.auto_gear_state()
 end
 
 function M.set_off(t, action, off)
+  if not t then return false end
   local i = info[t.id]
-  if not i then return false end
-  i.off = i.off or {}
-  i.off[M.key(action)] = off and true or nil
-  M.enqueue(t.id .. " use " .. action, string.format("/say !trustuse %d %s %s", t.id, off and "off" or "on", action))
+  if not i or pending_save[t.id] then return false end
+  local now = M.H.now()
+  if not writable(t.id, now) then return false end
+  local k = M.key(action)
+  local status = confirmed[t.id]
+  if status then
+    sequence = sequence + 1
+    local nonce = tostring(sequence)
+    pending_save[t.id] = { nonce = nonce, key = k, off = (off == true) }
+    M.enqueue(t.id .. " use " .. action, string.format(
+      "/say !trustuse %d @%d:%s %s %s",
+      t.id, status.spell, nonce, off and "off" or "on", action
+    ))
+  else
+    i.off = i.off or {}
+    i.off[k] = off and true or nil
+    M.enqueue(t.id .. " use " .. action, string.format(
+      "/say !trustuse %d %s %s",
+      t.id, off and "off" or "on", action
+    ))
+  end
+  info_version = info_version + 1
   return true
+end
+
+function M.reset_uses(t)
+  if not t then return false end
+  local i = info[t.id]
+  if not i or pending_save[t.id] then return false end
+  local now = M.H.now()
+  if not writable(t.id, now) then return false end
+  local status = confirmed[t.id]
+  if status then
+    sequence = sequence + 1
+    local nonce = tostring(sequence)
+    pending_save[t.id] = { nonce = nonce, reset = true }
+    M.enqueue(t.id .. " reset", string.format("/say !trustuse %d @%d:%s reset", t.id, status.spell, nonce))
+  else
+    M.enqueue(t.id .. " reset", string.format("/say !trustuse %d reset", t.id))
+    info[t.id], asked[t.id], use_ask_at[t.id] = nil, nil, nil
+  end
+  info_version = info_version + 1
+  return true
+end
+
+-- Cached sets previously sent to the server (storage.character.trustgear.sent).
+local function sent_bucket_for(t)
+  local sent = trust_store().sent
+  if type(sent) ~= "table" or not t or not t.name then return nil, nil end
+  if type(sent[t.name]) == "table" then return t.name, sent[t.name] end
+  local want = M.key(t.name)
+  for k, v in pairs(sent) do
+    if type(v) == "table" and M.key(k) == want then return k, v end
+  end
+  local base = M.key(t.name:gsub("%s+[IiVvXx]+$", ""))
+  if base ~= "" and base ~= want then
+    for k, v in pairs(sent) do
+      if type(v) == "table" and M.key(k) == base then return k, v end
+    end
+  end
+  return nil, nil
+end
+
+local function parse_16_ids(str)
+  local ids = {}
+  local idx = 0
+  for tok in tostring(str or ""):gmatch("%S+") do
+    local n = tonumber(tok)
+    if n and n > 0 then ids[idx] = n end
+    idx = idx + 1
+    if idx >= 16 then break end
+  end
+  return ids
+end
+
+local function set_rank(k)
+  local low = k:lower()
+  if low == "engaged" then return "0_" .. low end
+  if low == "weaponskill" then return "1_" .. low end
+  if low == "ability" then return "2_" .. low end
+  return "3_" .. low
+end
+
+function M.saved_sets(t)
+  local bucket_key, map = sent_bucket_for(t)
+  if not map then return {}, nil end
+  local out = {}
+  for set_name, raw in pairs(map) do
+    if type(raw) == "string" and raw ~= "" then
+      out[#out + 1] = { key = set_name, name = set_name, raw = raw, ids = parse_16_ids(raw) }
+    end
+  end
+  table.sort(out, function(a, b) return set_rank(a.name) < set_rank(b.name) end)
+  return out, bucket_key
+end
+
+function M.clear_saved_set(t, set_name)
+  if not t or not set_name or set_name == "" then return false end
+  M.enqueue(t.id .. " clear " .. set_name, string.format("/say !trustgear %d %s clear", t.id, set_name))
+  local bucket_key, map = sent_bucket_for(t)
+  if map and map[set_name] then
+    map[set_name] = nil
+    if next(map) == nil and bucket_key then
+      trust_store().sent[bucket_key] = nil
+    end
+  end
+  info_version = info_version + 1
+  return true
+end
+
+local function ensure_sent_bucket(t)
+  local st = trust_store()
+  st.sent = st.sent or {}
+  local k, map = sent_bucket_for(t)
+  if map then return k, map end
+  local key_name = t.name or tostring(t.id)
+  st.sent[key_name] = {}
+  return key_name, st.sent[key_name]
+end
+
+local function format_16_ids(ids)
+  local parts = {}
+  for s = 0, 15 do parts[#parts + 1] = tostring(ids[s] or 0) end
+  return table.concat(parts, " ")
+end
+
+function M.ensure_saved_set(t, set_name)
+  if not t or not set_name or set_name == "" then return nil end
+  local _, map = ensure_sent_bucket(t)
+  if not map[set_name] then
+    map[set_name] = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+    info_version = info_version + 1
+  end
+  return map[set_name]
+end
+
+function M.send_saved_set(t, set_name)
+  if not t or not set_name or set_name == "" then return false end
+  local _, map = sent_bucket_for(t)
+  local raw = map and map[set_name]
+  if not raw then return false end
+  local ids = parse_16_ids(raw)
+  local payload = format_16_ids(ids)
+  local status = confirmed[t.id]
+  if status then
+    sequence = sequence + 1
+    local nonce = tostring(sequence)
+    pending_gear_save[t.id] = { nonce = nonce, set = set_name }
+    M.enqueue(t.id .. " set " .. set_name, string.format(
+      "/say !trustgear %d @%d:%s %s %s",
+      t.id, status.spell, nonce, set_name, payload
+    ))
+  else
+    M.enqueue(t.id .. " set " .. set_name, string.format(
+      "/say !trustgear %d %s %s",
+      t.id, set_name, payload
+    ))
+  end
+  info_version = info_version + 1
+  return true
+end
+
+function M.set_slot_item(t, set_name, slot, item_id)
+  if not t or not set_name or set_name == "" or slot == nil or slot < 0 or slot > 15 then return false end
+  local _, map = ensure_sent_bucket(t)
+  local ids = parse_16_ids(map[set_name])
+  local id = tonumber(item_id) or 0
+  ids[slot] = id > 0 and id or nil
+  map[set_name] = format_16_ids(ids)
+  return M.send_saved_set(t, set_name)
+end
+
+function M.available_set_names(t)
+  local out, seen = {}, {}
+  for _, s in ipairs(M.saved_sets(t)) do
+    seen[s.name] = true
+  end
+  for _, s in ipairs(M.STANDARD_SETS) do
+    if not seen[s] then
+      seen[s] = true
+      out[#out + 1] = s
+    end
+  end
+  for _, u in ipairs(M.uses_of(t)) do
+    if u.kind == "weaponskill" then
+      local k = M.key(u.name)
+      if k ~= "" and not seen[k] then
+        seen[k] = true
+        out[#out + 1] = k
+      end
+    end
+  end
+  return out
+end
+
+function M.slot_candidates(t, slot)
+  if slot == nil or slot < 0 or slot > 15 then return {} end
+  local out, seen = {}, {}
+  local bit = 1 << slot
+  local job_bit = t and t.job_id and t.job_id > 0 and (1 << t.job_id) or nil
+  local sub_bit = t and t.sub_id and t.sub_id > 0 and (1 << t.sub_id) or nil
+  local lvl = t and t.level and t.level > 0 and t.level or nil
+  for _, bag in ipairs(M.EQUIP_BAGS) do
+    for _, it in ipairs(M.H.items(bag) or {}) do
+      local id = it and it.id
+      if id and id > 0 and not seen[id] then
+        seen[id] = true
+        local rec = M.resolve_item(id)
+        if rec and rec.slots and (rec.slots & bit) ~= 0 and (rec.name or "") ~= "" then
+          local ok_lvl = not lvl or not rec.level or rec.level <= lvl
+          local ok_job = not job_bit or not rec.jobs or (rec.jobs & job_bit) ~= 0 or (sub_bit and (rec.jobs & sub_bit) ~= 0)
+          if ok_lvl and ok_job then
+            out[#out + 1] = { id = id, name = rec.name, level = rec.level or 0 }
+          end
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.level ~= b.level then return a.level > b.level end
+    return a.name < b.name
+  end)
+  return out
+end
+
+function M.resolve_item(id)
+  if not id or id <= 0 then return nil end
+  local ok, it = pcall(M.H.item, id)
+  if ok and type(it) == "table" then return it end
+  return nil
 end
 
 local function find(word)
@@ -221,21 +860,24 @@ end
 local function describe(t)
   local i = info[t.id]
   local base = string.format("%s (%s/%s %d)", t.name or "?", t.job, t.sub ~= "" and t.sub or "-", t.level)
-  if not i then return base .. ", not yours or not answered yet" end
+  local status = confirmed[t.id]
+  local extra = status and status.gear and status.gear ~= "" and (" [" .. status.gear .. " gear]") or ""
+  if not i then return base .. extra .. ", not answered yet" end
   if not i.uses_ready then
-    return base .. ", server trust OK — waiting for !trustuse info (retries every " .. USE_RETRY .. "s)"
+    return base .. extra .. ", server trust OK — waiting for !trustuse info (retries every " .. USE_RETRY .. "s)"
   end
-  return base .. ", " .. #(i.uses or {}) .. " actions"
+  return base .. extra .. ", " .. #(i.uses or {}) .. " actions"
 end
 
 M.LINES = {
-  { "/vanatrust, /vt", "open the trust window (Lineups tab first)" },
+  { "/vanatrust, /vt", "open the trust window (Lineups, Trusts + gear grid, Gambits)" },
   { "/vanatrust help", "these commands and each trust's status" },
   { "/vanatrust window", "open the trust window" },
   { "/vanatrust auto on|off", "tell the server to pick trust gear from what you carry (!trustgear auto)" },
-  { "/vanatrust on, /vanatrust off", "start or stop querying trusts (!trustgear / !trustuse info)" },
+  { "/vanatrust on, /vanatrust off", "start or stop querying trusts (!trustroster / !trustgear / !trustuse)" },
   { "/vanatrust <trust>", "show a trust's status and actions" },
-  { "/vanatrust use <trust> <on|off> <action>", "toggle a spell, ability or weaponskill (!trustuse)" },
+  { "/vanatrust use <trust> <on|off> <action>", "toggle a spell, ability, category or weaponskill (!trustuse)" },
+  { "/vanatrust reset <trust>", "reset all disabled actions for a trust (!trustuse reset)" },
 }
 
 local function status_summary()
@@ -267,7 +909,7 @@ function M.command(args)
     return
   end
   if cmd == "off" or cmd == "on" then
-    s.disabled = cmd == "off" or nil
+    s.disabled = (cmd == "off") or nil
     say(cmd == "off" and "off: queries paused" or "on")
     return
   end
@@ -280,6 +922,27 @@ function M.command(args)
     M.auto_gear(mode == "on")
     return
   end
+  if cmd == "order" then
+    control.order({ table.unpack(args, 2) })
+    return
+  end
+  if cmd == "coord" then
+    control.coord({ table.unpack(args, 2) })
+    return
+  end
+  if cmd == "status" then
+    control.status({ table.unpack(args, 2) })
+    return
+  end
+  if cmd == "reset" then
+    local t = find(args[2])
+    if not t then
+      say("/vanatrust reset <trust>")
+      return
+    end
+    say(M.reset_uses(t) and ("reset actions for " .. (t.name or "?")) or "cannot reset that trust yet")
+    return
+  end
   if cmd == "use" then
     local t = find(args[2])
     local state = (args[3] or ""):lower()
@@ -289,7 +952,7 @@ function M.command(args)
       return
     end
     say(M.set_off(t, action, state == "off") and (action .. " " .. state .. " for " .. (t.name or "?"))
-      or "that trust has not answered yet")
+      or "that trust has not answered yet (or save in flight)")
     return
   end
   local t = cmd ~= "" and find(cmd)

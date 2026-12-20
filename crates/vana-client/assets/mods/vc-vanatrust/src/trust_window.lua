@@ -1,14 +1,26 @@
--- Trust window (/vanatrust, /vt): Lineups tab first, then Trusts (server gear + abilities + lead).
+-- Trust window (/vanatrust, /vt): Lineups (+ server AI orders), Trusts (server status + gear grid + actions), Gambits (0.4.0 editor).
 
 local trusts = require("src.trusts")
 local lineups = require("src.lineups")
 local control = require("src.control")
+local grid = require("src.equip_grid")
 
 local M = {}
 M.WIN = "vc-vanatrust"
-local TAB_LINEUP, TAB_TRUSTS = 1, 2
-local view = { tab = TAB_LINEUP, trust = 1, uses_top = 0,
-  lineup_at = 1, lineup_name = "", lineup_slots = { "", "", "", "", "" } }
+local TAB_LINEUP, TAB_TRUSTS, TAB_GAMBITS = 1, 2, 3
+local view = {
+  tab = TAB_LINEUP,
+  trust = 1,
+  set = 1,
+  slot = nil,
+  uses_top = 0,
+  gambits_top = 0,
+  editor_key = nil,
+  draft = nil,
+  lineup_at = 1,
+  lineup_name = "",
+  lineup_slots = { "", "", "", "", "" },
+}
 
 local function summon_n()
   return lineups.max_slots()
@@ -41,9 +53,15 @@ local MUTED = { 140, 140, 140, 255 }
 local INK = { 220, 220, 220, 255 }
 
 local ROW_H = 18
-local USES_HEAD = 26
-local USES_H = 270
+local USES_HEAD = 22
+local USES_H = 220
+local GRID_GAP = 14
+local CAT_ROW_H = 18
+local GAMBIT_ROW_H = 22
+local GAMBIT_H = 180
 local use_hits = {}
+local cat_hits = {}
+local gambit_hits = {}
 local LINEUP_ROW = 18
 local lineup_slot_hits = {}
 local POLL_INTERVAL = 0.5
@@ -52,11 +70,15 @@ local drawn_info_version = nil
 local redraw_queued = false
 
 function M.window_width()
-  return 480
+  return 500
 end
 
 local function panel_w()
   return M.window_width() - 48
+end
+
+local function uses_x0()
+  return grid.SIZE + GRID_GAP
 end
 
 local function current()
@@ -66,42 +88,127 @@ local function current()
   return list[view.trust], list
 end
 
-local function uses_visible_rows()
-  return math.max(1, math.floor((USES_H - USES_HEAD - 6) / ROW_H))
+local function current_set(t)
+  if not t then return nil, {} end
+  local sets = trusts.saved_sets(t)
+  if #sets == 0 then
+    view.set = 1
+    return nil, sets
+  end
+  view.set = math.max(1, math.min(view.set, #sets))
+  return sets[view.set], sets
 end
 
-local function draw_uses_panel(t)
+local function uses_visible_rows()
+  return math.max(1, math.floor((math.max(grid.SIZE, USES_H) - USES_HEAD - 4) / ROW_H))
+end
+
+local function gambits_visible_rows()
+  return math.max(1, math.floor((GAMBIT_H - 4) / GAMBIT_ROW_H))
+end
+
+local function rule_identity(rule)
+  return rule.key .. (rule.copy and ":copy" or ":base")
+end
+
+local function copy_rule(rule)
+  local d = {}
+  for k, v in pairs(rule) do d[k] = v end
+  return d
+end
+
+local function slot_tip_and_label(id, slot)
+  local sname = trusts.SLOT_LABELS[slot] or ("Slot " .. slot)
+  if not id or id <= 0 then
+    return nil, { title = sname, text = "(empty)" }
+  end
+  local it = trusts.resolve_item(id)
+  if it and it.name and it.name ~= "" then
+    local desc = it.description and it.description ~= "" and it.description or ("ID " .. id)
+    return it.name, { title = string.format("%s: %s", sname, it.name), text = desc }
+  end
+  return "#" .. id, { title = string.format("%s: #%d", sname, id), text = "Item ID " .. id }
+end
+
+local function slot_detail_text(t, set_entry)
+  local status = t and trusts.server_status(t)
+  if not t then return "" end
+  if view.slot ~= nil and set_entry then
+    local id = set_entry.ids[view.slot]
+    local sname = trusts.SLOT_LABELS[view.slot] or ("Slot " .. view.slot)
+    if not id then
+      return string.format("%s (%s): (empty)", set_entry.name, sname)
+    end
+    local it = trusts.resolve_item(id)
+    if it and it.name and it.name ~= "" then
+      local desc = (it.description or ""):gsub("\n", " | ")
+      return string.format("%s (%s): %s%s", set_entry.name, sname, it.name, desc ~= "" and (" — " .. desc) or "")
+    end
+    return string.format("%s (%s): item #%d", set_entry.name, sname, id)
+  end
+  if set_entry then
+    if status and status.gear and status.gear ~= "" then
+      return string.format("Server gear: %s. Grid shows cached manual '%s' set (server auto-picked items are not reported back).",
+        status.gear, set_entry.name)
+    end
+    return string.format("Grid shows cached manual '%s' set (server does not send auto-picked items back).", set_entry.name)
+  end
+  if status and status.gear and status.gear ~= "" then
+    return string.format("Server gear: %s. No cached manual set locally (server does not report auto-picked items back).", status.gear)
+  end
+  return "No cached manual set for this Trust. Server picks gear when Auto gear is on."
+end
+
+local function draw_trust_body(t, set_entry)
   local w = panel_w()
+  local x0 = uses_x0()
+  local uw = w - x0
   local out = {}
   use_hits = {}
   if not t then
     out[#out + 1] = { type = "text", x = 4, y = 8, text = "No summoned Trusts in this party.", size = 1, colour = MUTED }
     return out, 0, 0
   end
+
+  local ids, labels, tips = {}, {}, {}
+  if set_entry then
+    for s = 0, 15 do
+      local id = set_entry.ids[s]
+      if id then
+        ids[s] = id
+        local lbl, tip = slot_tip_and_label(id, s)
+        labels[s], tips[s] = lbl, tip
+      else
+        tips[s] = { title = trusts.SLOT_LABELS[s] or ("Slot " .. s), text = "(empty)" }
+      end
+    end
+  end
+  local grid_cmds = grid.draw({ ids = ids, labels = labels, tips = tips, selected = view.slot }, grid.SIZE)
+  for _, c in ipairs(grid_cmds) do out[#out + 1] = c end
+
   local i = trusts.info_of(t)
   local uses = trusts.uses_of(t)
   local vis = uses_visible_rows()
   local max_top = math.max(0, #uses - vis)
   view.uses_top = math.max(0, math.min(view.uses_top or 0, max_top))
 
-  out[#out + 1] = { type = "text", x = 4, y = 4,
-    text = #uses > vis
-      and string.format("Click to toggle (!trustuse). Showing %d–%d of %d (Down for more).",
+  out[#out + 1] = { type = "text", x = x0, y = 2,
+    text = trusts.save_pending(t) and "Waiting for server save..."
+      or (#uses > vis and string.format("Actions (%d-%d/%d) — click to toggle",
         view.uses_top + 1, math.min(#uses, view.uses_top + vis), #uses)
-      or "Click an action to toggle it on/off (!trustuse). Grey = off.",
-    size = 1, colour = MUTED }
+        or "Actions — click to toggle (!trustuse)"),
+    size = 1, colour = trusts.save_pending(t) and FAIR or MUTED }
 
   if not i or not i.uses_ready then
-    out[#out + 1] = { type = "text", x = 4, y = USES_HEAD,
-      text = "Asking the server what " .. (t.name or "this Trust") .. " uses…", size = 1, colour = MUTED }
+    out[#out + 1] = { type = "text", x = x0, y = USES_HEAD,
+      text = "Asking server what " .. (t.name or "Trust") .. " uses...", size = 1, colour = MUTED }
     return out, 0, 0
   end
   if #uses == 0 then
-    out[#out + 1] = { type = "text", x = 4, y = USES_HEAD, text = "Uses only its weapon.", size = 1, colour = MUTED }
+    out[#out + 1] = { type = "text", x = x0, y = USES_HEAD, text = "Uses only its weapon.", size = 1, colour = MUTED }
     return out, 0, 0
   end
 
-  local col_w = math.floor(w / 2)
   for row = 1, vis do
     local idx = view.uses_top + row
     local u = uses[idx]
@@ -111,31 +218,63 @@ local function draw_uses_panel(t)
     local label = trusts.pretty(u.name)
     local kind = u.kind and u.kind ~= "" and (" (" .. u.kind .. ")") or ""
     local tip = (u.off and "Off — click to turn on." or "On — click to turn off.") .. kind
-    out[#out + 1] = { type = "tip", x = 0, y = y, w = w, h = ROW_H - 2, title = label, text = tip }
-    out[#out + 1] = { type = "text", x = 4, y = y + 2, text = label, size = 1, colour = ink }
-    out[#out + 1] = { type = "text", x = col_w + 4, y = y + 2, text = u.off and "off" or (u.kind or "on"),
-      size = 1, colour = u.off and OFF or MUTED }
-    use_hits[#use_hits + 1] = { index = idx, x = 0, y = y, w = w, h = ROW_H - 2 }
+    out[#out + 1] = { type = "tip", x = x0, y = y, w = uw, h = ROW_H - 2, title = label, text = tip }
+    out[#out + 1] = { type = "text", x = x0 + 2, y = y + 2, text = label, size = 1, colour = ink }
+    out[#out + 1] = { type = "text", x = x0 + uw - 4, y = y + 2, align = "right",
+      text = u.off and "off" or (u.kind or "on"), size = 1, colour = u.off and OFF or MUTED }
+    use_hits[#use_hits + 1] = { index = idx, x = x0, y = y, w = uw, h = ROW_H - 2 }
   end
   return out, #uses, vis
 end
 
+local function draw_categories(t)
+  local w = panel_w()
+  local cols = 4
+  local col_w = math.floor(w / cols)
+  local out = {}
+  cat_hits = {}
+  if not t or not trusts.is_versioned() or not trusts.info_of(t) then return out, 0 end
+  for idx, cat in ipairs(trusts.CATEGORIES) do
+    local r = math.floor((idx - 1) / cols)
+    local c = (idx - 1) % cols
+    local x, y = c * col_w, r * CAT_ROW_H
+    local off = trusts.category_off(t, cat)
+    out[#out + 1] = { type = "rect", x = x + 1, y = y + 1, w = col_w - 4, h = CAT_ROW_H - 3, line = 1,
+      colour = off and OFF or GOOD }
+    out[#out + 1] = { type = "text", x = x + 6, y = y + 3, text = (off and "[-] " or "[+] ") .. cat,
+      size = 1, colour = off and OFF or INK }
+    out[#out + 1] = { type = "tip", x = x + 1, y = y + 1, w = col_w - 4, h = CAT_ROW_H - 3,
+      title = "Category: " .. cat, text = off and "Off — click to enable category." or "On — click to disable whole category." }
+    cat_hits[#cat_hits + 1] = { category = cat, x = x, y = y, w = col_w, h = CAT_ROW_H }
+  end
+  local rows = math.ceil(#trusts.CATEGORIES / cols)
+  return out, rows * CAT_ROW_H
+end
+
 local function describe(t)
   local i = trusts.info_of(t)
+  local st = trusts.server_status(t)
+  if st then
+    local uses_n = i and i.uses_ready and (#trusts.uses_of(t) .. " actions") or "querying actions..."
+    return string.format("%s: Trust Lv %s (Owner Lv %s) | %s | %s gear | %s: %s (%s)",
+      t.name or "?", st.level, st.owner_level, st.roles ~= "" and st.roles or "-",
+      st.gear ~= "" and st.gear or "-", st.order ~= "" and st.order or "-",
+      st.decision ~= "" and st.decision or "-", uses_n), nil
+  end
   if not i then
     return "The server has not answered for this trust (it answers only for your own trusts).", FAIR
   end
   local n = #trusts.uses_of(t)
   local sub = t.sub ~= "" and t.sub or "no support job"
   if not i.uses_ready then
-    return string.format("%s: %s%d / %s — waiting for !trustuse info (action list).",
+    return string.format("%s: %s%d / %s — waiting for !trustuse info.",
       i.name ~= "" and i.name or t.name, t.job, t.level, sub), FAIR
   end
   return string.format("%s: %s%d / %s, %d actions.", i.name ~= "" and i.name or t.name, t.job, t.level, sub, n), nil
 end
 
-local function hit_uses(x, y)
-  for _, h in ipairs(use_hits) do
+local function hit_list(hits, x, y)
+  for _, h in ipairs(hits) do
     if x >= h.x and x < h.x + h.w and y >= h.y and y < h.y + h.h then return h end
   end
 end
@@ -274,24 +413,148 @@ local function lineup_elements()
   return {
     page({ type = "text", id = "l_info",
       text = string.format(
-        "Summon slots: %d. Learned trust spells: %d (game.spells, ids 896–1023). Lineups use the first %d slots.",
-        nsum, lineups.known_count(), nsum) }, TAB_LINEUP),
+        "Summon slots: %d. Learned trust spells: %d (game.spells, ids 896-1023).",
+        nsum, lineups.known_count()) }, TAB_LINEUP),
     picker_button("l_pick", "Saved lineup", pick_items[view.lineup_at], "Saved lineups — click to pick one.", TAB_LINEUP),
     page({ type = "input", id = "l_name", label = "Lineup name", text = name_text, max = 24 }, TAB_LINEUP),
     page({ type = "canvas", id = "l_slots", w = lineup_canvas_w(), h = LINEUP_ROW * (nsum + 1) + 4,
       draw = lineup_slots_draw() }, TAB_LINEUP),
-    page({ type = "text", id = "l_hint", text = busy and "Calling trusts…" or "Call runs /ma for each trust not already in the party.",
+    page({ type = "text", id = "l_hint", text = busy and "Calling trusts..." or "Call runs /ma for each trust not already in the party.",
       dim = not busy, colour = busy and FAIR or false }, TAB_LINEUP),
     page({ type = "buttons", id = "l_actions",
       items = { "Call lineup", "Save", "From party", "Set trust", "Delete" } }, TAB_LINEUP),
-    page({ type = "text", id = "l_ctrl",
-      text = "Trust AI: !trustaggro low/farm/high/nm/defend; defend can add a party member's id to protect them.",
-      dim = true }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_order_1", label = "Order",
+      items = { "Follow", "Assist", "Defend", "Hunt" },
+      tip = "Sends !trustorder follow|assist|defend|hunt." }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_order_2", label = "",
+      items = { "Camp", "Hold", "Retreat", "Reset" },
+      tip = "Sends !trustorder camp|hold|retreat|reset." }, TAB_LINEUP),
     page({ type = "buttons", id = "l_pull", label = "Pull", items = { "Low", "Farm", "High", "NM" } }, TAB_LINEUP),
     page({ type = "buttons", id = "l_defend", label = "Defend", items = control.defend_button_items() }, TAB_LINEUP),
     page({ type = "buttons", id = "l_engage", label = "Engage", items = { "On", "Off", "Ask" } }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_coord", label = "Coordination", items = { "Coord on", "Coord off" },
+      tip = "Optional skillchain / magic burst coordination (!trustcoord)." }, TAB_LINEUP),
+    page({ type = "buttons", id = "l_diag", label = "Diagnostics", items = { "Diag on", "Diag off", "Print status" },
+      tip = "Server AI diagnostics (!truststatus on|off or !truststatus)." }, TAB_LINEUP),
     page({ type = "buttons", id = "l_lead", label = "Leader", items = { "First called" } }, TAB_LINEUP),
   }
+end
+
+local function draw_gambit_list(t)
+  local w = panel_w()
+  local out = {}
+  gambit_hits = {}
+  if not t then
+    out[#out + 1] = { type = "text", x = 4, y = 8, text = "No summoned Trusts in this party.", size = 1, colour = MUTED }
+    return out, 0, 0
+  end
+  if not trusts.gambit_supported() then
+    out[#out + 1] = { type = "text", x = 4, y = 8,
+      text = "Waiting for server roster with gambit1 support...", size = 1, colour = MUTED }
+    return out, 0, 0
+  end
+  if trusts.gambit_pending(t) then
+    out[#out + 1] = { type = "text", x = 4, y = 8,
+      text = "Waiting for server gambit rules...", size = 1, colour = FAIR }
+    return out, 0, 0
+  end
+  local rules = trusts.gambits_of(t)
+  if #rules == 0 then
+    out[#out + 1] = { type = "text", x = 4, y = 8,
+      text = trusts.gambits_loaded(t) and "No editable gambit templates for this Trust."
+        or "Press Refresh rules to load editable gambits for this Trust.",
+      size = 1, colour = MUTED }
+    return out, 0, 0
+  end
+  local vis = gambits_visible_rows()
+  local max_top = math.max(0, #rules - vis)
+  view.gambits_top = math.max(0, math.min(view.gambits_top or 0, max_top))
+  for row = 1, vis do
+    local idx = view.gambits_top + row
+    local rule = rules[idx]
+    if not rule then break end
+    local y = (row - 1) * GAMBIT_ROW_H + 2
+    local ident = rule_identity(rule)
+    local sel = (view.editor_key == ident)
+    local _, cond = trusts.condition_meta(rule.condition)
+    local tgt = trusts.TARGETS[rule.target] or "?"
+    local title = string.format("%s %s%s", rule.enabled and "[On]" or "[Off]",
+      rule.action:gsub("_", " "), rule.copy and " (copy)" or "")
+    local meta = string.format("P%d | %s | %s %d", rule.priority, tgt, cond[2], rule.argument)
+    if sel then
+      out[#out + 1] = { type = "rect", x = 0, y = y, w = w, h = GAMBIT_ROW_H - 2, line = 1, colour = GOOD }
+    end
+    out[#out + 1] = { type = "text", x = 4, y = y + 3, text = title, size = 1,
+      colour = rule.enabled and INK or OFF }
+    out[#out + 1] = { type = "text", x = w - 4, y = y + 3, align = "right", text = meta, size = 1, colour = MUTED }
+    out[#out + 1] = { type = "tip", x = 0, y = y, w = w, h = GAMBIT_ROW_H - 2, title = title, text = meta }
+    gambit_hits[#gambit_hits + 1] = { rule = rule, x = 0, y = y, w = w, h = GAMBIT_ROW_H - 2 }
+  end
+  return out, #rules, vis
+end
+
+local function sync_draft(t)
+  if not t or not view.editor_key then
+    view.draft = nil
+    return nil
+  end
+  local base = trusts.gambit_rule(t, view.editor_key)
+  if not base then
+    view.editor_key, view.draft = nil, nil
+    return nil
+  end
+  if not view.draft or rule_identity(view.draft) ~= view.editor_key then
+    view.draft = copy_rule(base)
+  end
+  return view.draft
+end
+
+local function append_gambit_elements(els, t, names)
+  els[#els + 1] = picker_button("g_trust", "Trust", names[view.trust] or (#names == 0 and "-" or names[1]),
+    "Trusts in your party — click to switch.", TAB_GAMBITS)
+  els[#els + 1] = page({ type = "buttons", id = "g_actions", label = "Gambits",
+    items = { "Refresh rules", "Reset gambits" },
+    tip = "Query or reset editable server gambit templates (!trustgambit)." }, TAB_GAMBITS)
+  local gerr = t and trusts.gambit_error(t)
+  local rules = t and trusts.gambits_of(t) or {}
+  local status_txt = gerr or (t and trusts.gambit_pending(t) and "Waiting for server response...")
+    or (#rules > 0 and (#rules .. " rule" .. (#rules == 1 and "" or "s") .. " loaded. Click one below to edit.")
+      or (t and trusts.gambits_loaded(t) and "This Trust has no editable gambits."
+        or "Select a Trust and press Refresh rules."))
+  els[#els + 1] = page({ type = "text", id = "g_status", text = status_txt,
+    colour = gerr and FAIR or false }, TAB_GAMBITS)
+  local gdraw, total_rules, vis_rules = draw_gambit_list(t)
+  els[#els + 1] = page({ type = "canvas", id = "g_list", w = panel_w(), h = GAMBIT_H,
+    draw = gdraw, tip = "Click a gambit rule to edit it." }, TAB_GAMBITS)
+  if total_rules > vis_rules then
+    els[#els + 1] = page({ type = "buttons", id = "g_scroll", label = "Rules", items = { "Up", "Down" } }, TAB_GAMBITS)
+  end
+  local d = sync_draft(t)
+  if d then
+    local _, cond = trusts.condition_meta(d.condition)
+    local tgt = trusts.TARGETS[d.target] or "?"
+    els[#els + 1] = page({ type = "text", id = "g_edit_info",
+      text = string.format("Edit %s%s — Priority %d | %s | %s %d | %s",
+        d.action:gsub("_", " "), d.copy and " (copy)" or "", d.priority, tgt, cond[2], d.argument,
+        d.enabled and "On" or "Off"),
+      colour = GOOD }, TAB_GAMBITS)
+    local ctrl_items = { "Cond: " .. cond[2], d.enabled and "Enabled: On" or "Enabled: Off" }
+    if d.original_target == 1 then ctrl_items[#ctrl_items + 1] = "Target: " .. tgt end
+    els[#els + 1] = page({ type = "buttons", id = "g_cond", label = "Rule", items = ctrl_items }, TAB_GAMBITS)
+    if cond[3] > 0 then
+      local step = cond[4]
+      els[#els + 1] = page({ type = "buttons", id = "g_arg", label = "Value (" .. d.argument .. ")",
+        items = { "-" .. step, "+" .. step, "-1", "+1" } }, TAB_GAMBITS)
+    end
+    els[#els + 1] = page({ type = "buttons", id = "g_prio", label = "Priority (" .. d.priority .. ")",
+      items = { "-5", "+5", "-1", "+1" } }, TAB_GAMBITS)
+    local save_items = { "Save rule" }
+    if not d.copy and not trusts.gambit_rule(t, d.key .. ":copy") then
+      save_items[#save_items + 1] = "Create copy"
+    end
+    save_items[#save_items + 1] = d.copy and "Remove copy" or "Restore default"
+    els[#els + 1] = page({ type = "buttons", id = "g_rule_save", label = "Apply", items = save_items }, TAB_GAMBITS)
+  end
 end
 
 function M.draw()
@@ -299,11 +562,14 @@ function M.draw()
   local t, list = current()
   local names = {}
   for i, u in ipairs(list) do names[i] = string.format("%s (%s%d)", u.name, u.job, u.level) end
-  local info_text, info_colour = t and describe(t) or "No trusts in the party. Call one to toggle its actions or set it as leader.", nil
+  local set_entry, sets = current_set(t)
+  local set_label = set_entry and set_entry.name or "(none cached)"
+  local info_text, info_colour = t and describe(t) or "No trusts in the party. Call one to inspect gear or toggle actions.", nil
   local b_queue = trusts.queued()
-  local uses_draw, total_uses, vis_uses = draw_uses_panel(t)
+  local body_draw, total_uses, vis_uses = draw_trust_body(t, set_entry)
+  local cat_draw, cat_h = draw_categories(t)
   local els = {
-    { type = "tabs", id = "tabs", items = { "Lineups", "Trusts" }, at = view.tab },
+    { type = "tabs", id = "tabs", items = { "Lineups", "Trusts", "Gambits" }, at = view.tab },
   }
   for _, e in ipairs(lineup_elements()) do els[#els + 1] = e end
 
@@ -313,31 +579,92 @@ function M.draw()
     items = { "Set as lead", "First called" },
     tip = "Server accepts only your own summoned Trust as leader (!trustlead)." }, TAB_TRUSTS)
   els[#els + 1] = page({ type = "text", id = "t_info", text = info_text, colour = info_colour or false }, TAB_TRUSTS)
-  els[#els + 1] = page({ type = "canvas", id = "t_uses", w = panel_w(), h = USES_H,
-    draw = uses_draw, tip = "Click an ability/spell to toggle it (!trustuse)." }, TAB_TRUSTS)
-  if total_uses > vis_uses then
-    els[#els + 1] = page({ type = "buttons", id = "t_uses_scroll", label = "Abilities",
-      items = { "Up", "Down" } }, TAB_TRUSTS)
+  els[#els + 1] = picker_button("t_set", "Gear set", set_label,
+    (#sets > 0 and "Cached manual sets for this Trust — click to switch." or "No cached manual sets stored locally."), TAB_TRUSTS)
+  els[#els + 1] = page({ type = "canvas", id = "t_body", w = panel_w(), h = math.max(grid.SIZE, USES_H),
+    draw = body_draw, tip = "Left: cached equipment set grid. Right: click an action to toggle (!trustuse)." }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "text", id = "t_slot_detail", text = slot_detail_text(t, set_entry), dim = true }, TAB_TRUSTS)
+
+  local gear_items = { "Auto gear on", "Auto gear off" }
+  if t and set_entry then
+    gear_items[#gear_items + 1] = "Send set"
+    gear_items[#gear_items + 1] = "Clear set"
   end
-  els[#els + 1] = page({ type = "text", id = "t_gear_info",
-    text = "Server gear: the server picks each Trust's gear from what you carry and are not wearing.",
-    dim = true }, TAB_TRUSTS)
-  els[#els + 1] = page({ type = "buttons", id = "t_gear", label = "Auto gear",
-    items = { "Auto gear on", "Auto gear off" },
-    tip = "Sends !trustgear auto on or !trustgear auto off." }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "buttons", id = "t_gear", label = "Gear",
+    items = gear_items,
+    tip = "Auto gear on|off, or click a grid slot to pick gear and Send set / Clear set (!trustgear)." }, TAB_TRUSTS)
+
+  local uses_btns = {}
+  if total_uses > vis_uses then
+    uses_btns[#uses_btns + 1] = "Up"
+    uses_btns[#uses_btns + 1] = "Down"
+  end
+  if t and trusts.info_of(t) then uses_btns[#uses_btns + 1] = "Reset abilities" end
+  if #uses_btns > 0 then
+    els[#els + 1] = page({ type = "buttons", id = "t_uses_ctrl", label = "Abilities", items = uses_btns }, TAB_TRUSTS)
+  end
+  if cat_h > 0 then
+    els[#els + 1] = page({ type = "canvas", id = "t_cats", w = panel_w(), h = cat_h,
+      draw = cat_draw, tip = "Click a category to turn the whole group on or off (!trustuse)." }, TAB_TRUSTS)
+  end
   els[#els + 1] = page({ type = "text", id = "t_status",
     text = b_queue > 0 and (b_queue .. " line" .. (b_queue == 1 and "" or "s") .. " waiting to go to the server.")
+      or (t and trusts.gear_save_pending(t) and "Waiting for server gear save ([VG saved])...")
       or (trusts.auto_gear_state() == true and "Server auto gear: On (last sent)."
         or trusts.auto_gear_state() == false and "Server auto gear: Off (last sent)."
         or "Ready."),
     colour = b_queue > 0 and FAIR or GOOD }, TAB_TRUSTS)
 
+  append_gambit_elements(els, t, names)
+
   ui.window(M.WIN, {
     title = "Vanadreams trusts",
     width = M.window_width(),
-    help = "Lineups: click a row with a trust to toggle Lead; empty row picks a spell. Trusts: toggle abilities (!trustuse) and server auto gear (!trustgear auto on|off).",
+    help = "Lineups: summon & AI orders (!trustorder/!trustaggro/!trustcoord/!truststatus). Trusts: click grid slot to pick manual gear, toggle categories & abilities. Gambits: 0.4.0 gambit editor.",
     elements = els,
   })
+end
+
+local function select_set_named(t, name)
+  for idx, s in ipairs(trusts.saved_sets(t)) do
+    if s.name == name then view.set = idx return end
+  end
+end
+
+local function choose_slot(slot, redraw)
+  local t = current()
+  if not t then return end
+  local set_entry = current_set(t)
+  local set_name = set_entry and set_entry.name or nil
+  if not set_name then
+    trusts.ensure_saved_set(t, "engaged")
+    set_name = "engaged"
+    select_set_named(t, set_name)
+  end
+  local sname = trusts.SLOT_LABELS[slot] or ("Slot " .. slot)
+  local cands = trusts.slot_candidates(t, slot)
+  local labels = { "(Empty)" }
+  for _, c in ipairs(cands) do
+    labels[#labels + 1] = c.level > 0 and string.format("%s (Lv%d)", c.name, c.level) or c.name
+  end
+  ui.menu(labels, function(i)
+    if not i then return end
+    local id = (i == 1) and 0 or cands[i - 1].id
+    trusts.set_slot_item(t, set_name, slot, id)
+    say_line(string.format("%s %s %s: %s", t.name or "Trust", set_name, sname,
+      id == 0 and "(empty)" or cands[i - 1].name))
+    redraw()
+  end)
+end
+
+local function maybe_load_gambits()
+  if view.tab ~= TAB_GAMBITS then return end
+  local t = current()
+  if t and trusts.gambit_supported() and trusts.server_status(t)
+    and not trusts.gambits_loaded(t) and not trusts.gambit_pending(t) and not trusts.gambit_error(t)
+  then
+    trusts.gambit_list(t)
+  end
 end
 
 function M.install()
@@ -345,6 +672,8 @@ function M.install()
     local redraw = function() M.redraw() end
     if e.kind == "set" and e.id == "tabs" then
       view.tab = e.index
+      if view.tab == TAB_TRUSTS or view.tab == TAB_GAMBITS then trusts.poll_roster(false) end
+      maybe_load_gambits()
       redraw()
     elseif e.kind == "press" and e.id == "l_pick" then
       local saved = lineups.lineup_names()
@@ -389,7 +718,7 @@ function M.install()
       elseif e.index == 3 then
         local from = lineups.from_party()
         if #from == 0 then
-          say_line("no trusts in the party (slots 2–6)")
+          say_line("no trusts in the party (slots 2-6)")
         else
           sync_lineup_slots()
           for i = 1, summon_n() do view.lineup_slots[i] = from[i] or "" end
@@ -408,6 +737,12 @@ function M.install()
         end
         redraw()
       end
+    elseif e.kind == "press" and e.id == "l_order_1" then
+      local modes = { "follow", "assist", "defend", "hunt" }
+      if modes[e.index] then control.order({ modes[e.index] }) end
+    elseif e.kind == "press" and e.id == "l_order_2" then
+      local modes = { "camp", "hold", "retreat", "reset" }
+      if modes[e.index] then control.order({ modes[e.index] }) end
     elseif e.kind == "press" and e.id == "l_pull" then
       local modes = { "low", "farm", "high", "nm" }
       control.pull({ modes[e.index] })
@@ -417,9 +752,15 @@ function M.install()
       if e.index == 1 then control.trustengage({ "on" })
       elseif e.index == 2 then control.trustengage({ "off" })
       elseif e.index == 3 then control.trustengage({}) end
+    elseif e.kind == "press" and e.id == "l_coord" then
+      control.coord({ e.index == 1 and "on" or "off" })
+    elseif e.kind == "press" and e.id == "l_diag" then
+      if e.index == 1 then control.status({ "on" })
+      elseif e.index == 2 then control.status({ "off" })
+      elseif e.index == 3 then control.status({}) end
     elseif e.kind == "press" and e.id == "l_lead" and e.index == 1 then
       control.trustlead({ "first" })
-    elseif e.kind == "press" and e.id == "t_trust" then
+    elseif e.kind == "press" and (e.id == "t_trust" or e.id == "g_trust") then
       local _, list = current()
       if #list == 0 then return end
       local menu_labels = {}
@@ -428,7 +769,30 @@ function M.install()
       end
       ui.menu(menu_labels, function(i)
         if not i then return end
-        view.trust, view.uses_top = i, 0
+        view.trust, view.set, view.slot, view.uses_top = i, 1, nil, 0
+        view.gambits_top, view.editor_key, view.draft = 0, nil, nil
+        maybe_load_gambits()
+        redraw()
+      end)
+    elseif e.kind == "press" and e.id == "t_set" then
+      local t = current()
+      if not t then return end
+      local _, sets = current_set(t)
+      local avail = trusts.available_set_names(t)
+      local labels = {}
+      for i, s in ipairs(sets) do labels[i] = s.name end
+      for _, name in ipairs(avail) do labels[#labels + 1] = "+ Add " .. name end
+      if #labels == 0 then return end
+      ui.menu(labels, function(i)
+        if not i then return end
+        if i <= #sets then
+          view.set, view.slot = i, nil
+        else
+          local name = avail[i - #sets]
+          trusts.ensure_saved_set(t, name)
+          select_set_named(t, name)
+          view.slot = nil
+        end
         redraw()
       end)
     elseif e.kind == "press" and e.id == "t_lead" then
@@ -438,20 +802,120 @@ function M.install()
       elseif e.index == 2 then
         control.trustlead({ "first" })
       end
-    elseif e.kind == "click" and e.id == "t_uses" and e.button == "left" then
-      local h = hit_uses(e.x, e.y)
-      if h and h.index then
+    elseif e.kind == "click" and e.id == "t_body" and e.button == "left" then
+      local x0 = uses_x0()
+      if e.x >= x0 - 4 then
+        local h = hit_list(use_hits, e.x, e.y)
+        if h and h.index then
+          local t = current()
+          local u = t and trusts.uses_of(t)[h.index]
+          if u then trusts.set_off(t, u.name, not u.off) end
+          redraw()
+        end
+      else
+        local slot = grid.hit(e.x, e.y)
+        if slot then
+          view.slot = slot
+          redraw()
+          choose_slot(slot, redraw)
+        end
+      end
+    elseif e.kind == "click" and e.id == "t_cats" and e.button == "left" then
+      local h = hit_list(cat_hits, e.x, e.y)
+      if h and h.category then
         local t = current()
-        local u = t and trusts.uses_of(t)[h.index]
-        if u then trusts.set_off(t, u.name, not u.off) end
+        if t then trusts.set_off(t, h.category, not trusts.category_off(t, h.category)) end
         redraw()
       end
-    elseif e.kind == "press" and e.id == "t_uses_scroll" then
+    elseif e.kind == "press" and e.id == "t_uses_ctrl" then
+      local t = current()
+      local total = t and #trusts.uses_of(t) or 0
+      local has_scroll = total > uses_visible_rows()
       local step = math.max(1, math.floor(uses_visible_rows() / 2))
-      view.uses_top = (view.uses_top or 0) + (e.index == 1 and -step or step)
+      if has_scroll and e.index == 1 then
+        view.uses_top = (view.uses_top or 0) - step
+      elseif has_scroll and e.index == 2 then
+        view.uses_top = (view.uses_top or 0) + step
+      else
+        if t then trusts.reset_uses(t) end
+      end
       redraw()
     elseif e.kind == "press" and e.id == "t_gear" then
-      trusts.auto_gear(e.index == 1)
+      if e.index == 1 or e.index == 2 then
+        trusts.auto_gear(e.index == 1)
+      else
+        local t = current()
+        local set_entry = current_set(t)
+        if t and set_entry then
+          if e.index == 3 then
+            trusts.send_saved_set(t, set_entry.name)
+            say_line(string.format("sending %s %s to server (!trustgear)", t.name or "Trust", set_entry.name))
+          elseif e.index == 4 then
+            trusts.clear_saved_set(t, set_entry.name)
+            view.set, view.slot = 1, nil
+          end
+        end
+      end
+      redraw()
+    elseif e.kind == "press" and e.id == "g_actions" then
+      local t = current()
+      if e.index == 1 and t then
+        if not trusts.gambit_list(t) and not trusts.gambit_pending(t) then
+          trusts.poll_roster(true)
+          say_line("refreshing server roster for " .. (t.name or "Trust") .. "...")
+        end
+      elseif e.index == 2 and t then
+        view.editor_key, view.draft = nil, nil
+        trusts.gambit_reset(t)
+      end
+      redraw()
+    elseif e.kind == "click" and e.id == "g_list" and e.button == "left" then
+      local h = hit_list(gambit_hits, e.x, e.y)
+      if h and h.rule then
+        view.editor_key = rule_identity(h.rule)
+        view.draft = copy_rule(h.rule)
+        redraw()
+      end
+    elseif e.kind == "press" and e.id == "g_scroll" then
+      local step = math.max(1, math.floor(gambits_visible_rows() / 2))
+      view.gambits_top = (view.gambits_top or 0) + (e.index == 1 and -step or step)
+      redraw()
+    elseif e.kind == "press" and e.id == "g_cond" and view.draft then
+      local d = view.draft
+      if e.index == 1 then
+        local idx = trusts.condition_meta(d.condition)
+        idx = idx % #trusts.CONDITIONS + 1
+        local cond = trusts.CONDITIONS[idx]
+        d.condition = cond[1]
+        d.argument = math.max(0, math.min(cond[3], d.argument))
+      elseif e.index == 2 then
+        d.enabled = not d.enabled
+      elseif e.index == 3 and d.original_target == 1 then
+        d.target = (d.target == 1 and 3) or (d.target == 3 and 0) or 1
+      end
+      redraw()
+    elseif e.kind == "press" and e.id == "g_arg" and view.draft then
+      local d = view.draft
+      local _, cond = trusts.condition_meta(d.condition)
+      local delta = ({ -cond[4], cond[4], -1, 1 })[e.index] or 0
+      d.argument = math.max(0, math.min(cond[3], d.argument + delta))
+      redraw()
+    elseif e.kind == "press" and e.id == "g_prio" and view.draft then
+      local delta = ({ -5, 5, -1, 1 })[e.index] or 0
+      view.draft.priority = math.max(1, math.min(100, view.draft.priority + delta))
+      redraw()
+    elseif e.kind == "press" and e.id == "g_rule_save" and view.draft then
+      local t = current()
+      local d = view.draft
+      if not t then return end
+      local can_copy = not d.copy and not trusts.gambit_rule(t, d.key .. ":copy")
+      if e.index == 1 then
+        trusts.gambit_save(t, d, d.copy)
+      elseif e.index == 2 and can_copy then
+        trusts.gambit_save(t, d, true)
+      else
+        trusts.gambit_remove(t, d)
+      end
       redraw()
     end
   end)
@@ -483,14 +947,15 @@ function M.poll_stamp()
   if lineups.busy() then return ("l:%s"):format(tostring(lineups.busy())) end
   local q = trusts.queued()
   if q > 0 then return ("q:%d"):format(q) end
-  if view.tab ~= TAB_TRUSTS then return nil end
+  if view.tab ~= TAB_TRUSTS and view.tab ~= TAB_GAMBITS then return nil end
   local snap = trusts.snapshot()
   local list = trusts.called()
   if #list == 0 then return nil end
-  local parts = { "v:" .. tostring(snap.info_version) }
+  local parts = { "v:" .. tostring(snap.info_version), tostring(view.tab) }
   for _, t in ipairs(list) do
     local i = trusts.info_of(t)
-    parts[#parts + 1] = ("%d:%s:%d"):format(t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)))
+    local g = trusts.gambits_of(t)
+    parts[#parts + 1] = ("%d:%s:%d:%d"):format(t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)), #g)
   end
   return table.concat(parts, ",")
 end
@@ -502,16 +967,22 @@ end
 function M.needs_poll()
   if lineups.busy() then return true end
   if trusts.queued() > 0 then return true end
-  if view.tab ~= TAB_TRUSTS then return false end
+  if view.tab ~= TAB_TRUSTS and view.tab ~= TAB_GAMBITS then return false end
   if drawn_info_version ~= trusts.snapshot().info_version then return true end
   for _, t in ipairs(trusts.called()) do
     local i = trusts.info_of(t)
-    if not i or not i.uses_ready then return true end
+    if not i or not i.uses_ready or trusts.save_pending(t) or trusts.gear_save_pending(t) or trusts.gambit_pending(t) then
+      return true
+    end
   end
-  return false
+  return true
 end
 
 function M.poll_tick()
+  if view.tab == TAB_TRUSTS or view.tab == TAB_GAMBITS then
+    trusts.poll_roster(false)
+    maybe_load_gambits()
+  end
   if not M.needs_poll() then
     M.reset_poll()
     return

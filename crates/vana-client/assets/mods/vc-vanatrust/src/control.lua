@@ -114,6 +114,37 @@ function M.auto_gear(on)
   send_server("!trustgear auto " .. (on and "on" or "off"))
 end
 
+M.ORDERS = { "follow", "assist", "defend", "hunt", "camp", "hold", "retreat", "reset" }
+local ORDER = {}
+for _, o in ipairs(M.ORDERS) do ORDER[o] = true end
+
+function M.order(args)
+  local mode = (args[1] or ""):lower()
+  if not ORDER[mode] then
+    M.H.print(PREFIX .. "/trustorder " .. table.concat(M.ORDERS, "|") .. "  (sends !trustorder)")
+    return
+  end
+  send_server("!trustorder " .. mode)
+end
+
+function M.coord(args)
+  local mode = (args[1] or ""):lower()
+  if mode ~= "on" and mode ~= "off" then
+    M.H.print(PREFIX .. "/trustcoord on|off  (skillchain / magic burst coordination)")
+    return
+  end
+  send_server("!trustcoord " .. mode)
+end
+
+function M.status(args)
+  local who = table.concat(args or {}, " "):gsub("^%s*(.-)%s*$", "%1")
+  if who == "" then
+    send_server("!truststatus")
+  else
+    send_server("!truststatus " .. who)
+  end
+end
+
 function M.alliance(args)
   local arg = table.concat(args, " ")
   if arg == "" then
@@ -124,10 +155,13 @@ function M.alliance(args)
 end
 
 M.LINES = {
+  { "/trustorder <mode>", "!trustorder — follow, assist, defend, hunt, camp, hold, retreat, reset" },
   { "/pull low|farm|high|nm", "!trustaggro — low, farm, high, nm (what the leader pulls)" },
   { "/defend [me|p2|p3|p4|<id>]", "!trustaggro defend — stop pulling; optional player id to protect" },
   { "/trustengage [on|off]", "!trustengage — trusts fight on their own (off: normal)" },
   { "/trustlead <name|first>", "!trustlead — who sets the party target" },
+  { "/trustcoord on|off", "!trustcoord — optional skillchain / magic burst coordination" },
+  { "/truststatus [on|off|<trust>]", "!truststatus — enable diagnostics or inspect trust decisions" },
   { "/alliance <player>|off", "!alliance — link parties (leader only; off to split)" },
   { "/vt auto on|off", "!trustgear auto — server picks trust gear from what you carry and are not wearing" },
 }
