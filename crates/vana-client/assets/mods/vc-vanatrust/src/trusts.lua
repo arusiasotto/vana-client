@@ -56,11 +56,22 @@ end
 local function apply_uses(id, list)
   local i = info[id]
   if not i then
-    pending_uses[id] = list
+    pending_uses[id] = pending_uses[id] or {}
+    pending_uses[id][#pending_uses[id] + 1] = list
     return
   end
-  i.uses = {}
-  for name_u, kind in list:gmatch("([%w_]+):(%a+)") do i.uses[#i.uses + 1] = { name = name_u, kind = kind } end
+  i.uses = i.uses or {}
+  local seen = {}
+  for idx, u in ipairs(i.uses) do seen[u.name] = idx end
+  for name_u, kind in list:gmatch("([%w_%-']+):(%a+)") do
+    local at = seen[name_u]
+    if at then
+      i.uses[at].kind = kind
+    else
+      i.uses[#i.uses + 1] = { name = name_u, kind = kind }
+      seen[name_u] = #i.uses
+    end
+  end
   i.uses_ready = true
   info_version = info_version + 1
 end
@@ -80,7 +91,7 @@ function M.filter(text)
     local pending = pending_uses[id]
     if pending then
       pending_uses[id] = nil
-      apply_uses(id, pending)
+      for _, chunk in ipairs(pending) do apply_uses(id, chunk) end
     end
     info_version = info_version + 1
     return false

@@ -1,5 +1,5 @@
 name = "vc-vanatrust"
-version = "0.2.0"
+version = "0.2.1"
 description = "Vanadreams server: Trust lineups, party controls (!trustaggro, !trustengage, !trustlead), ability toggles (!trustuse), and server-side Trust gear picking (!trustgear auto on|off)."
 permissions = ["packets.read", "packets.write", "automation"]
 

@@ -45,3 +45,11 @@ assert(trusts.filter("[VG saved] 16777218|20|1") == false, "[VG saved] is hidden
 
 local uses = trusts.uses_of({ id = 16777217 })
 assert(#uses == 1 and uses[1].name == "cure_iv" and uses[1].off == true, "uses + off state parsed")
+
+-- Multi-chunk [VG uses] lines append without dropping earlier chunks (even when arriving before [VG trust]).
+assert(trusts.filter("[VG uses] 16777219|corsair_roll:ability,fire_shot:ability") == false)
+assert(trusts.filter("[VG uses] 16777219|savage_blade:weaponskill,fire_shot:ability") == false)
+assert(trusts.filter("[VG trust] 16777219|Qultada|17|0|99|100|save1") == false)
+local quses = trusts.uses_of({ id = 16777219 })
+assert(#quses == 3 and quses[1].name == "corsair_roll" and quses[3].name == "savage_blade",
+  "multi-chunk [VG uses] keeps all actions and deduplicates")

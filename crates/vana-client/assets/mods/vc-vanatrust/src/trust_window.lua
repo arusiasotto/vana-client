@@ -48,6 +48,7 @@ local LINEUP_ROW = 18
 local lineup_slot_hits = {}
 local POLL_INTERVAL = 0.5
 local poll_last_stamp, poll_last_draw = nil, 0
+local drawn_info_version = nil
 local redraw_queued = false
 
 function M.window_width()
@@ -84,7 +85,11 @@ local function draw_uses_panel(t)
   view.uses_top = math.max(0, math.min(view.uses_top or 0, max_top))
 
   out[#out + 1] = { type = "text", x = 4, y = 4,
-    text = "Click an action to toggle it on/off (!trustuse). Grey = off.", size = 1, colour = MUTED }
+    text = #uses > vis
+      and string.format("Click to toggle (!trustuse). Showing %d–%d of %d (Down for more).",
+        view.uses_top + 1, math.min(#uses, view.uses_top + vis), #uses)
+      or "Click an action to toggle it on/off (!trustuse). Grey = off.",
+    size = 1, colour = MUTED }
 
   if not i or not i.uses_ready then
     out[#out + 1] = { type = "text", x = 4, y = USES_HEAD,
@@ -290,6 +295,7 @@ local function lineup_elements()
 end
 
 function M.draw()
+  drawn_info_version = trusts.snapshot().info_version
   local t, list = current()
   local names = {}
   for i, u in ipairs(list) do names[i] = string.format("%s (%s%d)", u.name, u.job, u.level) end
@@ -478,9 +484,10 @@ function M.poll_stamp()
   local q = trusts.queued()
   if q > 0 then return ("q:%d"):format(q) end
   if view.tab ~= TAB_TRUSTS then return nil end
+  local snap = trusts.snapshot()
   local list = trusts.called()
   if #list == 0 then return nil end
-  local parts = {}
+  local parts = { "v:" .. tostring(snap.info_version) }
   for _, t in ipairs(list) do
     local i = trusts.info_of(t)
     parts[#parts + 1] = ("%d:%s:%d"):format(t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)))
@@ -496,6 +503,7 @@ function M.needs_poll()
   if lineups.busy() then return true end
   if trusts.queued() > 0 then return true end
   if view.tab ~= TAB_TRUSTS then return false end
+  if drawn_info_version ~= trusts.snapshot().info_version then return true end
   for _, t in ipairs(trusts.called()) do
     local i = trusts.info_of(t)
     if not i or not i.uses_ready then return true end

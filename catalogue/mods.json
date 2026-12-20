@@ -4280,7 +4280,7 @@
         },
         {
           "path": "mod.toml",
-          "sha256": "31ea7bb82b79009afcbd7ccbd4f899e5cb98a2f9f50bfbaefa69c97f4ff26e46",
+          "sha256": "c0b6f2cc1abbf8b30c2a78ed2051335adaec2cd6357e06511d378b849b06aaf6",
           "size": 2242,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/mod.toml"
         },
@@ -4304,21 +4304,21 @@
         },
         {
           "path": "src/trust_window.lua",
-          "sha256": "8a58930c090bf9b1a15cceff222545c0d2a0e41d5aaa9a729b9286dfec6181fb",
-          "size": 19233,
+          "sha256": "cce77e69531c574c4c7441781e4b9468003f8489bd2177b56d02ee9e4e98db7f",
+          "size": 19659,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/trust_window.lua"
         },
         {
           "path": "src/trusts.lua",
-          "sha256": "7782b758804ebe3522982ac26051b0f33aa7f249b3f07431fc2da7d86f000c2a",
-          "size": 9137,
+          "sha256": "8898e0c5ce61812c54f1fd8dc35404f02e4775582d494df60984d9e2bf6f4be9",
+          "size": 9457,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/trusts.lua"
         }
       ],
       "id": "vc-vanatrust",
       "kind": "lua",
       "name": "vc-vanatrust",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "authors": [],
