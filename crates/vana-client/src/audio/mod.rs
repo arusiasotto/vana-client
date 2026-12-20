@@ -667,8 +667,9 @@ impl Audio {
         // pile-up alone sends no levels.
         let factors = (self.effects * self.mix.world, self.event_se, self.event_stream);
         if factors != self.applied || self.raw_levels.len() > 256 {
-            let alive = self.alive();
+            let alive: std::collections::HashSet<u32> = self.alive().into_iter().collect();
             self.raw_levels.retain(|h, _| alive.contains(h));
+            self.streams.retain(|h| alive.contains(h));
         }
         if factors != self.applied {
             self.applied = factors;

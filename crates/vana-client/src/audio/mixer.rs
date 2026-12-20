@@ -267,9 +267,10 @@ impl Status {
 pub struct Mixer {
     /// Play requests taken this mix, published to `Status::taken`.
     taken_now: Vec<u32>,
-    /// The mods' sounds ended here since the last publish, for `Status::stolen`. No more than its room are kept: at
-    /// half of it the publish waits for the lists, and commands are taken only while a full table's worth of steals
-    /// still fits, so none is lost. What the shared list has no room for stays here until it has.
+    /// The mods' sounds ended here since the last publish, for `Status::stolen`. Commands are taken only while
+    /// both `taken_now` (`ROOM`) and `stolen_now` have `ROOM` of headroom above the worst-case command (`VOICES`),
+    /// so `stolen_now` never allocates in the audio callback and no steal is lost. What the shared list has no room
+    /// for stays here until it has.
     stolen_now: Vec<(u32, bool)>,
     rx: Receiver<Cmd>,
     rate: u32,
@@ -329,7 +330,7 @@ impl Mixer {
             serial: 0,
             status,
             taken_now: Vec::with_capacity(ROOM),
-            stolen_now: Vec::with_capacity(ROOM),
+            stolen_now: Vec::with_capacity(ROOM + VOICES),
             trash,
         }
     }
@@ -612,7 +613,7 @@ impl Mixer {
         // Past half of taken_now's room (missed publishes piling up), it waits for the lists once rather than let the
         // Vec grow here (an allocation in the callback).
         let wait = self.taken_now.len() >= self.taken_now.capacity() / 2
-            || self.stolen_now.len() >= self.stolen_now.capacity() / 2;
+            || self.stolen_now.len() >= ROOM / 2;
         let alive = if wait { self.status.alive.lock().ok() } else { self.status.alive.try_lock().ok() };
         if let Some(mut a) = alive {
             // The stolen handles go out before the list loses them, and are read after it (Audio::alive, then
@@ -891,6 +892,7 @@ mod tests {
         // Every voice kept: no voice for a mod's sound.
         let (tx, rx) = std::sync::mpsc::channel();
         let mut m = Mixer::new(rx, 48000, Arc::new(Status::default()));
+        tx.send(Cmd::Slots(VOICES)).unwrap();
         for h in 1..=VOICES as u32 {
             let mut dec = silence(480_000);
             dec.header.flags = 0x20;
@@ -898,6 +900,7 @@ mod tests {
         }
         let (dec, priority) = (silence(480_000), crate::audio::MOD_PRIORITY);
         tx.send(Cmd::PlaySe { dec, level: 127, pan: 0x40, priority, handle: l(0), limit: 1 }).unwrap();
+        m.render(&mut out);
         m.render(&mut out);
         assert_eq!(held(&m).len(), VOICES);
         assert!(!held(&m).contains(&l(0)));
@@ -912,7 +915,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut m = Mixer::new(rx, 48000, Arc::new(Status::default()));
         let l = |n: u32| crate::audio::MOD_HANDLES.start + n;
-        let (room, n) = (m.taken_now.capacity(), 3 * ROOM as u32);
+        let (room, stolen_room, n) = (m.taken_now.capacity(), m.stolen_now.capacity(), 3 * ROOM as u32);
         for k in 0..n {
             let (dec, priority) = (silence(480_000), crate::audio::MOD_PRIORITY);
             tx.send(Cmd::PlaySe { dec, level: 127, pan: 0x40, priority, handle: l(k), limit: 2 }).unwrap();
@@ -921,7 +924,7 @@ mod tests {
         let (mut taken, mut ended) = (Vec::new(), Vec::new());
         for _ in 0..n {
             m.render(&mut out);
-            assert_eq!((m.taken_now.capacity(), m.stolen_now.capacity()), (room, room));
+            assert_eq!((m.taken_now.capacity(), m.stolen_now.capacity()), (room, stolen_room));
             taken.extend(m.status.taken.lock().unwrap().drain(..));
             ended.extend(m.status.take_stolen());
         }
@@ -941,6 +944,8 @@ mod tests {
         let l = |n: u32| crate::audio::MOD_HANDLES.start + n;
         let room = m.status.stolen.lock().unwrap().capacity();
         assert!(room >= ROOM);
+        let stolen_room = m.stolen_now.capacity();
+        assert!(stolen_room >= ROOM + VOICES);
         let mut out = vec![0f32; 2 * 480];
         // Nobody reads for more steals than the list has room for: one mod sound after another at a share of one.
         let n = 3 * ROOM as u32;
@@ -951,7 +956,7 @@ mod tests {
         }
         assert_eq!(m.status.stolen.lock().unwrap().len(), room);
         assert_eq!(m.status.stolen.lock().unwrap().capacity(), room);
-        assert_eq!(m.stolen_now.capacity(), ROOM);
+        assert_eq!(m.stolen_now.capacity(), stolen_room);
         // The game still counts the handles that did not fit as playing: in the alive list, or (started since it
         // was held back) not yet published as taken, so still on their way (Audio::alive).
         let alive = m.status.alive.lock().unwrap().clone();
