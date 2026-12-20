@@ -15,6 +15,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HEADER: usize = 28;
 
+fn send_udp(sock: &UdpSocket, dgram: &[u8]) -> std::io::Result<usize> {
+    loop {
+        match sock.send(dgram) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            r => return r,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SubPacket {
     pub id: u16,
@@ -262,7 +271,7 @@ impl MapSession {
         log::info!("map out (login): header {} [{}]", hex::encode(&dgram[..HEADER]), sub_ids(&dgram[HEADER..]));
         let digest = Md5::digest(&dgram[HEADER..]);
         dgram.extend_from_slice(&digest);
-        self.sock.send(&dgram)?;
+        send_udp(&self.sock, &dgram)?;
         self.clock.time_now();
         Ok(())
     }
@@ -360,7 +369,7 @@ impl MapSession {
         body.extend_from_slice(&digest);
         self.cipher.encrypt(&mut body);
         dgram.extend_from_slice(&body);
-        match self.sock.send(&dgram) {
+        match send_udp(&self.sock, &dgram) {
             Ok(_) => {
                 if let Some(t) = self.down_since.take() {
                     log::warn!("map: the link is back after {:.1} s", t.elapsed().as_secs_f32());
@@ -432,20 +441,23 @@ impl MapSession {
     pub fn recv(&mut self, timeout: Duration) -> Result<Option<Vec<SubPacket>>> {
         self.sock.set_read_timeout(Some(timeout))?;
         let mut buf = vec![0u8; 4096];
-        let n = match self.sock.recv(&mut buf) {
-            Ok(n) => n,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                return Ok(None);
+        let n = loop {
+            match self.sock.recv(&mut buf) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    return Ok(None);
+                }
+                // Windows fails the read of a datagram longer than the buffer (WSAEMSGSIZE), as retail's does.
+                Err(e) if e.raw_os_error() == Some(10040) => return Ok(None),
+                // It fails at once rather than waiting: wait as a quiet read would.
+                Err(e) if crate::net::link_down(&e) => {
+                    self.link_wait(e)?;
+                    std::thread::sleep(timeout);
+                    return Ok(None);
+                }
+                Err(e) => return Err(e.into()),
             }
-            // Windows fails the read of a datagram longer than the buffer (WSAEMSGSIZE), as retail's does.
-            Err(e) if e.raw_os_error() == Some(10040) => return Ok(None),
-            // It fails at once rather than waiting: wait as a quiet read would.
-            Err(e) if crate::net::link_down(&e) => {
-                self.link_wait(e)?;
-                std::thread::sleep(timeout);
-                return Ok(None);
-            }
-            Err(e) => return Err(e.into()),
         };
         // FUN_100dd6c0 reads 0x2d..=0x550 bytes; FUN_100dc670's read fails on more. LSB sends an empty datagram when
         // nothing is queued (send_parse sets the size to 0): it is too short, so it counts as no answer and the login

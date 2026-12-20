@@ -616,6 +616,7 @@ fn irc_run(c: &Cred, tx: &mpsc::Sender<Irc>, stop: &mpsc::Receiver<()>) -> Resul
             }
             Ok(_) if line.len() > MAX_IRC_LINE => bail!("an IRC line over {MAX_IRC_LINE} bytes"),
             Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(e) => return Err(e.into()),
         }
