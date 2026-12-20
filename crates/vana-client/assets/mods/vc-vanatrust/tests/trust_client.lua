@@ -161,3 +161,21 @@ assert(g_save_nonce, "set_slot_item sends 16 item ids with @spell:nonce: " .. to
 assert(trusts.gear_save_pending(ayame))
 assert(trusts.filter("[VG saved] 16777728|902|" .. g_save_nonce) == false)
 assert(not trusts.gear_save_pending(ayame), "[VG saved] clears gear_save_pending")
+
+-- Front-of-queue control commands jump ahead of background queries, respect 1.2s spacing,
+-- and still drain when trusts.enabled() is false.
+fake_now = fake_now + 2
+local before = #sent
+trusts.enqueue("bg:1", "/say !trustuse 16777728 info")
+trusts.enqueue_front("ctrl:trustgear auto", "/say !trustgear auto on")
+trusts.flush_queue()
+assert(#sent == before + 1 and sent[#sent] == "/say !trustgear auto on", "enqueue_front jumps ahead of background queue")
+trusts.enqueue_front("ctrl:trustgear auto", "/say !trustgear auto off")
+trusts.flush_queue()
+assert(#sent == before + 1, "flush_queue respects 1.2s cooldown")
+fake_now = fake_now + 1.2
+trusts.command({ "off" })
+assert(not trusts.enabled())
+trusts.tick()
+assert(#sent == before + 2 and sent[#sent] == "/say !trustgear auto off", "tick flushes queued commands even when disabled")
+trusts.command({ "on" })

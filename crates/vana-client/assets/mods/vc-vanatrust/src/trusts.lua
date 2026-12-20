@@ -62,6 +62,7 @@ local pending_uses = {}
 local asked, echoes = {}, {}
 local use_ask_at = {}
 local queue, send_at = {}, 0
+local builder = nil
 local party_sig = ""
 local roster, owner, zone_id = {}, nil, nil
 local confirmed, pending_roster = {}, {}
@@ -77,7 +78,10 @@ local ROSTER_INTERVAL = 10
 local function trust_store()
   local st = storage.character
   st.trustgear = st.trustgear or {}
-  return st.trustgear
+  local s = st.trustgear
+  s.sent = s.sent or {}
+  s.own = s.own or {}
+  return s
 end
 
 function M.snapshot()
@@ -87,6 +91,8 @@ function M.snapshot()
     info_version = info_version,
     disabled = s.disabled,
     auto_gear = s.auto_gear,
+    own = s.own,
+    sent = s.sent,
     versioned = versioned,
     gambit_version = gambit_version,
     confirmed = confirmed,
@@ -95,6 +101,20 @@ function M.snapshot()
     pending_gambits = pending_gambits,
     gambit_error = gambit_error,
   }
+end
+
+function M.bind_builder(b)
+  builder = b
+end
+
+function M.set_sent(name, map)
+  trust_store().sent[name] = map
+  info_version = info_version + 1
+end
+
+function M.trust_built(name, from_cache)
+  M.H.print("Trust: " .. name .. ": " .. (from_cache and "sets ready" or "sets built"))
+  info_version = info_version + 1
 end
 
 function M.enabled()
@@ -106,6 +126,16 @@ function M.enqueue(key, line)
     if q.key == key then q.line = line return end
   end
   queue[#queue + 1] = { key = key, line = line }
+end
+
+function M.enqueue_front(key, line)
+  for i, q in ipairs(queue) do
+    if q.key == key then
+      table.remove(queue, i)
+      break
+    end
+  end
+  table.insert(queue, 1, { key = key, line = line })
 end
 
 local function say(text) M.H.print("Trust: " .. text) end
@@ -144,6 +174,7 @@ local function reconcile(order, now)
       asked[id], info[id], use_ask_at[id], pending_uses[id] = nil, nil, nil, nil
       confirmed[id], pending_roster[id], pending_save[id], pending_gear_save[id] = nil, nil, nil, nil
       clear_gambits(id)
+      if builder then builder.forget_trust(id) end
       queue_remove_trust(id)
     end
   end
@@ -426,9 +457,12 @@ function M.poll_roster(force)
 end
 
 function M.tick()
-  if not M.enabled() then return end
-  local order = M.called()
   local now = M.H.now()
+  if not M.enabled() then
+    M.flush_queue(now)
+    return
+  end
+  local order = M.called()
   reconcile(order, now)
 
   local sig = {}
@@ -475,6 +509,11 @@ function M.tick()
     end
   end
 
+  M.flush_queue(now)
+end
+
+function M.flush_queue(now)
+  now = now or M.H.now()
   if #queue > 0 and now >= send_at then
     local q = table.remove(queue, 1)
     if q.line:find("^/say !trustroster ") and not versioned then
@@ -602,10 +641,99 @@ end
 function M.auto_gear(on)
   trust_store().auto_gear = (on == true)
   control.auto_gear(on == true)
+  if on ~= true and builder then
+    M.rebuild()
+  end
 end
 
 function M.auto_gear_state()
   return trust_store().auto_gear
+end
+
+function M.builder_active()
+  return M.enabled() and trust_store().auto_gear == false
+end
+
+function M.has_builder()
+  return builder ~= nil
+end
+
+function M.rebuild()
+  if not builder then return end
+  builder.rebuild()
+  builder.refresh_scan()
+  builder.note_pick()
+  info_version = info_version + 1
+end
+
+function M.want_set_visible(t, entry)
+  if builder and t and entry and entry.key then builder.want_set(t.id, entry.key) end
+end
+
+function M.build_progress(t)
+  if not builder or not t then return 0, 0 end
+  local p = builder.progress(t.id)
+  return p.done or 0, p.total or 0
+end
+
+function M.plan_of(t)
+  if not builder or not t then return {} end
+  return builder.plan_of(t.id) or {}
+end
+
+function M.final_of_set(t, key)
+  if not builder or not t then return {} end
+  return builder.final_of(t.id, key) or {}
+end
+
+function M.alternatives(t, set_name, slot)
+  if not builder or not t then return {} end
+  return builder.alternatives(t, set_name, slot) or {}
+end
+
+function M.item_ids(name)
+  if not builder or not name or name == "" then return nil end
+  return builder.item_ids(name)
+end
+
+function M.slot_name(slot)
+  if builder and builder.slot_name then return builder.slot_name(slot) end
+  return M.SLOT_LABELS[slot]
+end
+
+function M.send_all()
+  if builder then builder.send_all() end
+end
+
+function M.own_pick(t, set_name, slot_name)
+  local own = trust_store().own
+  local by_trust = t and own and own[t.name]
+  return by_trust and by_trust[set_name] and by_trust[set_name][slot_name]
+end
+
+function M.set_pick(t, set_name, slot_name, value)
+  if not t or not set_name or not slot_name then return end
+  local s = trust_store()
+  s.own[t.name] = s.own[t.name] or {}
+  s.own[t.name][set_name] = s.own[t.name][set_name] or {}
+  s.own[t.name][set_name][slot_name] = value
+  if not next(s.own[t.name][set_name]) then s.own[t.name][set_name] = nil end
+  if builder then
+    builder.note_pick()
+    builder.refresh_scan()
+  end
+  info_version = info_version + 1
+end
+
+function M.reset_set(t, set_name)
+  if not t or not set_name then return end
+  local own = trust_store().own and trust_store().own[t.name]
+  if own then own[set_name] = nil end
+  if builder then
+    builder.note_pick()
+    builder.refresh_scan()
+  end
+  info_version = info_version + 1
 end
 
 function M.set_off(t, action, off)
@@ -718,6 +846,16 @@ function M.clear_saved_set(t, set_name)
     end
   end
   info_version = info_version + 1
+  return true
+end
+
+function M.clear_all_saved_sets(t)
+  if not t then return false end
+  local sets = M.saved_sets(t)
+  if #sets == 0 then return false end
+  for _, s in ipairs(sets) do
+    M.clear_saved_set(t, s.name)
+  end
   return true
 end
 

@@ -1,6 +1,6 @@
 name = "vc-vanatrust"
-version = "0.4.0"
-description = "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), and gear set viewer (!trustgear)."
+version = "0.4.3"
+description = "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), server auto gear, and local nuanced set builder when auto gear is off."
 permissions = ["packets.read", "packets.write", "automation"]
 
 [settings.on]

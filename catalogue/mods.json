@@ -4282,25 +4282,283 @@
           "help": "Short alias for /vanatrust."
         }
       },
-      "description": "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), and gear set viewer (!trustgear).",
+      "description": "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), server auto gear, and local nuanced set builder when auto gear is off.",
       "files": [
         {
+          "path": "data/abilities.lua",
+          "sha256": "687830a26e28ccea74695f44b944fb6c40ad3e200828fb6e6ca4c281ed15ea6b",
+          "size": 16917,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/abilities.lua"
+        },
+        {
+          "path": "data/augments.lua",
+          "sha256": "dca1d2caa6e43612d03e77b17c1f5ba894e613dc2b4d6716d0aa18050acaba9d",
+          "size": 22189,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/augments.lua"
+        },
+        {
+          "path": "data/build.lua",
+          "sha256": "f09e7205782d30ff6a5605d0507badd40789a2fa74eed71dafebe38b976177e1",
+          "size": 4248,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/build.lua"
+        },
+        {
+          "path": "data/enfeebles.lua",
+          "sha256": "228684f1e35999cde59bc238cf6e26141e534cf3daa48b295095c582cde0261d",
+          "size": 3725,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/enfeebles.lua"
+        },
+        {
+          "path": "data/gearsets.lua",
+          "sha256": "c00ecd1c89ff4142e66956d2557344fece09538b301a3b206c7e7828bd2675d0",
+          "size": 16190,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/gearsets.lua"
+        },
+        {
+          "path": "data/gifts.lua",
+          "sha256": "3e1957403e21f8b898efd830b7439e3c2241d437f7af2345e91f2af4a44ffec5",
+          "size": 30864,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/gifts.lua"
+        },
+        {
+          "path": "data/items.lua",
+          "sha256": "29adddbc28153bbfa10dd7a5b4179972c6a940b846786714d3ce88405aba9aaf",
+          "size": 965679,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/items.lua"
+        },
+        {
+          "path": "data/jobs/BLM.lua",
+          "sha256": "ca69029b96afea60d71755e8126abead0e7fbb58463178edc5b7a44efdcd75c2",
+          "size": 6445,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/BLM.lua"
+        },
+        {
+          "path": "data/jobs/BLU.lua",
+          "sha256": "5647af1556aacf1b1dcc47c87be90a392a645faab60d95d0374fd0c761a09bb8",
+          "size": 5889,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/BLU.lua"
+        },
+        {
+          "path": "data/jobs/BRD.lua",
+          "sha256": "22c7bbb5c6d5dc1982c8cc4b9e4561774ed4786d5abd7db71280ca020c856855",
+          "size": 5041,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/BRD.lua"
+        },
+        {
+          "path": "data/jobs/BST.lua",
+          "sha256": "06eea17077fdf3ef1233e37290d5347661805350be6569f4ca70c7f7907e7c46",
+          "size": 4923,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/BST.lua"
+        },
+        {
+          "path": "data/jobs/COR.lua",
+          "sha256": "b90874c73887f06a76d8b528c461cbf8e38003fd27ee179c71bb971ce459d9e4",
+          "size": 5237,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/COR.lua"
+        },
+        {
+          "path": "data/jobs/DNC.lua",
+          "sha256": "6ab19be30e77e6fcf704d8ff03c8789d2f8c34843fc5c8d6e3208cc09e776e06",
+          "size": 4692,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/DNC.lua"
+        },
+        {
+          "path": "data/jobs/DRG.lua",
+          "sha256": "51257b2ad5c17b2f11049ef0fa5ea831dd982b83d25a89c2ce6198b12181dd79",
+          "size": 5309,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/DRG.lua"
+        },
+        {
+          "path": "data/jobs/DRK.lua",
+          "sha256": "a9103cc17377f57edd692f301cb3e37065a2d87f733afa168c81f527c1f364f8",
+          "size": 4651,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/DRK.lua"
+        },
+        {
+          "path": "data/jobs/GEO.lua",
+          "sha256": "9594ad46052a9b5e2c8609767c4e170ce07c61231b527332ad475f7ee8ff8e1c",
+          "size": 4037,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/GEO.lua"
+        },
+        {
+          "path": "data/jobs/MNK.lua",
+          "sha256": "da825241edbb2de09f500cb35b15f2e1125c92f71b10168e61659b3a6c16410b",
+          "size": 4397,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/MNK.lua"
+        },
+        {
+          "path": "data/jobs/NIN.lua",
+          "sha256": "1ee39af30075725d8c438fd4c76a95f89274f759c69aef2e3eb9fcf965026fd8",
+          "size": 7680,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/NIN.lua"
+        },
+        {
+          "path": "data/jobs/PLD.lua",
+          "sha256": "24fc948820a3a8972ec1dac89a1a0ee64fd880d38bcaf6422330851099b02f12",
+          "size": 7454,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/PLD.lua"
+        },
+        {
+          "path": "data/jobs/PUP.lua",
+          "sha256": "3fe2d0e6794d7162b8e04bd891c5e12015be6bc3220fe0ea2921e0c852ff24f3",
+          "size": 5814,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/PUP.lua"
+        },
+        {
+          "path": "data/jobs/RDM.lua",
+          "sha256": "c8dbd822524cf07546daa047250514c0122280bc71d393ea0c191ab33d98ab57",
+          "size": 7544,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/RDM.lua"
+        },
+        {
+          "path": "data/jobs/RNG.lua",
+          "sha256": "8ff3a2c2313bd8d416df87ca0b2347feb60b8c44b08b6a5b95e910cfc81478b3",
+          "size": 4252,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/RNG.lua"
+        },
+        {
+          "path": "data/jobs/RUN.lua",
+          "sha256": "5affc95e950a3db5c080eff717fbfe66f0ccc8fd81e6bdd3658003ebae6f10ce",
+          "size": 5515,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/RUN.lua"
+        },
+        {
+          "path": "data/jobs/SAM.lua",
+          "sha256": "73bbbf810247edc0b06019db0c5f01fe9be6f4f1905b7c2364724e8f445df901",
+          "size": 3813,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/SAM.lua"
+        },
+        {
+          "path": "data/jobs/SCH.lua",
+          "sha256": "9364c83cdef1a458bd0ea133488597a07e201ab45e8a6c1ffe2b2438d04bc6a2",
+          "size": 6271,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/SCH.lua"
+        },
+        {
+          "path": "data/jobs/SMN.lua",
+          "sha256": "25b4f8cd752bf189af7894f6f2c7f5160d70be9f0729db4d59b07f4b38d02549",
+          "size": 6357,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/SMN.lua"
+        },
+        {
+          "path": "data/jobs/THF.lua",
+          "sha256": "821e8e0912152a2550f7ba803fe0b476f8c9ba8d8ad55bf70b7e5e5ae249a277",
+          "size": 3882,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/THF.lua"
+        },
+        {
+          "path": "data/jobs/WAR.lua",
+          "sha256": "4cb21660dbd924adeb19256a7e1f9b6b78a4385862d4272d3ad130a957c3ede0",
+          "size": 3636,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/WAR.lua"
+        },
+        {
+          "path": "data/jobs/WHM.lua",
+          "sha256": "710359658826e02fa541ec65587fdc74790d78a8aa54924ae297c4f0967766d4",
+          "size": 5828,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/jobs/WHM.lua"
+        },
+        {
+          "path": "data/latents.lua",
+          "sha256": "a5ce570b00cb51bfaf10de8ea408e7f9acfb34052dd43cb2a97c35c7fe53f2f2",
+          "size": 19246,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/latents.lua"
+        },
+        {
+          "path": "data/mods.lua",
+          "sha256": "78c0f62a427e17a55c162b3522775004780d910d117974c161f434c5682346d3",
+          "size": 19212,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/mods.lua"
+        },
+        {
+          "path": "data/slotblocks.lua",
+          "sha256": "e268407556a88b0fbca4c45c81f50a8b24ee2f5b51fbbee21c2a4309119ffd80",
+          "size": 4646,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/slotblocks.lua"
+        },
+        {
+          "path": "data/traits.lua",
+          "sha256": "79fc74c92da99c96ea6317c089daec4a96e29dbe41429b38c5df7c6a2c4fd0ba",
+          "size": 27485,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/traits.lua"
+        },
+        {
+          "path": "data/weaponskills.lua",
+          "sha256": "6f2aa1c9f358c56ada44ddf7fef624a462ea10a25a48705ae12b71c12efa3acc",
+          "size": 20230,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/weaponskills.lua"
+        },
+        {
+          "path": "data/wselements.lua",
+          "sha256": "80eff92bcf04cb92b1bd5ad009ad733ab9e2b6bb865e12d77eaf716fd018986d",
+          "size": 1376,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/data/wselements.lua"
+        },
+        {
           "path": "init.lua",
-          "sha256": "7148d6cf1626d3b2602edf0ff55c32f2354e47e042312be4a78f4ee4e9fc346e",
-          "size": 1428,
+          "sha256": "d169311ffa32ba65f50f49f54c246ce8f400aef2d8c348f048298ef6711ddc34",
+          "size": 3449,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/init.lua"
         },
         {
           "path": "mod.toml",
-          "sha256": "9adca596e184989eb3fa5e5e180bfd979dc168d8ad9e9a0524bf85df532381be",
-          "size": 2601,
+          "sha256": "f43ec57c71b52e46b80104d064657ac1e59b78901b62fb381f82343b26f7aaad",
+          "size": 2638,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/mod.toml"
+        },
+        {
+          "path": "src/bags.lua",
+          "sha256": "101d6658b653a02f4fa4314c31c4ff3f238d02710ec206179bfee530ab788ca2",
+          "size": 2488,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/bags.lua"
+        },
+        {
+          "path": "src/bridge.lua",
+          "sha256": "43b993833d0be6c062679a5cb3eeb87832ea601eb9c8caf4e6e7391fb21e8213",
+          "size": 1903,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/bridge.lua"
+        },
+        {
+          "path": "src/build/lru.lua",
+          "sha256": "f7e811bc268e78eb7a2e30da51e2bf16711f8be4c5ac15aad918226de61c9ec7",
+          "size": 658,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/build/lru.lua"
+        },
+        {
+          "path": "src/build/pick.lua",
+          "sha256": "5f5067b36912a50dee90cf25156bc7961e05ba9c74aa9dd709f98724cc125421",
+          "size": 15434,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/build/pick.lua"
+        },
+        {
+          "path": "src/build/server.lua",
+          "sha256": "4deb0436a4b1a19776c295f403d8b41e6e7ee82555c83c11e12197f9a9ecf910",
+          "size": 9526,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/build/server.lua"
+        },
+        {
+          "path": "src/build/stats.lua",
+          "sha256": "c4c20a1ffe9de90838d50347d57c059da2fdb45d8b38dce1fb3ff0ead7412f05",
+          "size": 18941,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/build/stats.lua"
+        },
+        {
+          "path": "src/cache.lua",
+          "sha256": "28266851c6604e9170ebb91e434aca250a628e71df8d52c7067210220c418ef2",
+          "size": 1850,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/cache.lua"
         },
         {
           "path": "src/control.lua",
           "sha256": "53de3188558153c0ad2c7d435b3c13fe188ecff512668f43332e20bf9622fe94",
           "size": 4937,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/control.lua"
+        },
+        {
+          "path": "src/engine.lua",
+          "sha256": "25c52a5384063795c75dbb9102b4b5aae45d3639259a1beaa9e71dd3d1799e32",
+          "size": 20387,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/engine.lua"
         },
         {
           "path": "src/equip_grid.lua",
@@ -4322,21 +4580,63 @@
         },
         {
           "path": "src/trust_window.lua",
-          "sha256": "3113a7d84d9d38dc57717c982a73431d0a1092e229e4ac14f9eba141f23d4a0b",
-          "size": 39390,
+          "sha256": "5404ca644b0e1b2022942a3792e4463052c3e5beefe43379d4ed5d270fdf9e70",
+          "size": 44287,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/trust_window.lua"
         },
         {
           "path": "src/trusts.lua",
-          "sha256": "b4c4bd9c466f8fe03a6a5ba1e54c722df041408a4ee298a7cd9cb280e536ff11",
-          "size": 30875,
+          "sha256": "e947ba27628971e7bd762746c91640e965660afe235bf4723866a1719904abd1",
+          "size": 34211,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/trusts.lua"
+        },
+        {
+          "path": "src/vg/data.lua",
+          "sha256": "11a44816098ed1959a274e0fffbdfc0635d24adfd6fa36bc96307ee2735074a1",
+          "size": 1291,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/data.lua"
+        },
+        {
+          "path": "src/vg/lists.lua",
+          "sha256": "9d0f75b956c0205634e94e8f8b4c855a92b013b1a9cdc75c363aab8a40ed535c",
+          "size": 5312,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/lists.lua"
+        },
+        {
+          "path": "src/vg/pieces.lua",
+          "sha256": "02d6f5c849c6af7a2aba4ce4e44e7369d0a78e5cde8dcc93400059d2e87162bb",
+          "size": 4773,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/pieces.lua"
+        },
+        {
+          "path": "src/vg/plan.lua",
+          "sha256": "a9935b0d2f3b4aa94fad5d578f17f3572a4848d2d4675d6f035dcc27e50d2e80",
+          "size": 19915,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/plan.lua"
+        },
+        {
+          "path": "src/vg/roles.lua",
+          "sha256": "0fc06b65006a854b9d3dea604d081ad0efdbebb752f8f06a03cf4b1c2906d430",
+          "size": 22459,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/roles.lua"
+        },
+        {
+          "path": "src/vg/score.lua",
+          "sha256": "fa7196d59c741240c2258f45bb5e026ae753bd8866c24ea70b3b70d7de130e81",
+          "size": 13675,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/score.lua"
+        },
+        {
+          "path": "src/vg/wsguide.lua",
+          "sha256": "dda4b89b7853b4c50b7b3266f25dc4be64d2b669cf73cd1dc1c7cd205cc19284",
+          "size": 3259,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/vc-vanatrust/src/vg/wsguide.lua"
         }
       ],
       "id": "vc-vanatrust",
       "kind": "lua",
       "name": "vc-vanatrust",
-      "version": "0.4.0"
+      "version": "0.4.3"
     },
     {
       "authors": [],

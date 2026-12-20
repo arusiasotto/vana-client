@@ -88,9 +88,32 @@ local function current()
   return list[view.trust], list
 end
 
+local function combined_sets(t)
+  if not t then return {} end
+  local out, seen = {}, {}
+  if trusts.builder_active() then
+    for _, p in ipairs(trusts.plan_of(t)) do
+      seen[trusts.key(p.name)] = true
+      out[#out + 1] = {
+        is_plan = true,
+        name = p.name,
+        key = p.key,
+        when = p.when,
+        mode = p.mode,
+      }
+    end
+  end
+  for _, s in ipairs(trusts.saved_sets(t)) do
+    if not seen[trusts.key(s.name)] then
+      out[#out + 1] = s
+    end
+  end
+  return out
+end
+
 local function current_set(t)
   if not t then return nil, {} end
-  local sets = trusts.saved_sets(t)
+  local sets = combined_sets(t)
   if #sets == 0 then
     view.set = 1
     return nil, sets
@@ -132,10 +155,26 @@ end
 
 local function slot_detail_text(t, set_entry)
   local status = t and trusts.server_status(t)
+  local done, total = 0, 0
+  if t then done, total = trusts.build_progress(t) end
   if not t then return "" end
   if view.slot ~= nil and set_entry then
-    local id = set_entry.ids[view.slot]
     local sname = trusts.SLOT_LABELS[view.slot] or ("Slot " .. view.slot)
+    if set_entry.is_plan then
+      local sname_key = trusts.slot_name(view.slot)
+      local final = trusts.final_of_set(t, set_entry.key)
+      local picked = trusts.own_pick(t, set_entry.name, sname_key)
+      local name = final[view.slot]
+      if picked == "remove" then
+        return string.format("%s (%s): forced empty (manual override)", set_entry.name, sname)
+      elseif picked then
+        return string.format("%s (%s): %s (manual override)", set_entry.name, sname, picked)
+      elseif name and name ~= "" then
+        return string.format("%s (%s): %s (built for %s)", set_entry.name, sname, name, set_entry.when or set_entry.name)
+      end
+      return string.format("%s (%s): (empty)", set_entry.name, sname)
+    end
+    local id = set_entry.ids[view.slot]
     if not id then
       return string.format("%s (%s): (empty)", set_entry.name, sname)
     end
@@ -146,17 +185,24 @@ local function slot_detail_text(t, set_entry)
     end
     return string.format("%s (%s): item #%d", set_entry.name, sname, id)
   end
+  if set_entry and set_entry.is_plan then
+    return string.format("Built %d/%d sets (%s: worn for %s). Click a slot to override (*).",
+      done, total, set_entry.name, set_entry.when or set_entry.name)
+  end
   if set_entry then
     if status and status.gear and status.gear ~= "" then
-      return string.format("Server gear: %s. Grid shows cached manual '%s' set (server auto-picked items are not reported back).",
-        status.gear, set_entry.name)
+      return string.format("Server gear: %s. Grid shows cached manual '%s' set.", status.gear, set_entry.name)
     end
-    return string.format("Grid shows cached manual '%s' set (server does not send auto-picked items back).", set_entry.name)
+    return string.format("Grid shows cached manual '%s' set.", set_entry.name)
+  end
+  if trusts.builder_active() then
+    return total > 0 and string.format("Building %d/%d sets from your bags...", done, total)
+      or "Auto gear is off: scanning bags to build nuanced sets..."
   end
   if status and status.gear and status.gear ~= "" then
-    return string.format("Server gear: %s. No cached manual set locally (server does not report auto-picked items back).", status.gear)
+    return string.format("Server gear: %s. Turn Auto gear off to build nuanced sets locally.", status.gear)
   end
-  return "No cached manual set for this Trust. Server picks gear when Auto gear is on."
+  return "Turn Auto gear off to build nuanced sets locally, or click a grid slot to set gear manually."
 end
 
 local function draw_trust_body(t, set_entry)
@@ -170,8 +216,32 @@ local function draw_trust_body(t, set_entry)
     return out, 0, 0
   end
 
-  local ids, labels, tips = {}, {}, {}
-  if set_entry then
+  local ids, labels, tips, hand = {}, {}, {}, {}
+  if set_entry and set_entry.is_plan then
+    trusts.want_set_visible(t, set_entry)
+    local final = trusts.final_of_set(t, set_entry.key)
+    for s = 0, 15 do
+      local sname_key = trusts.slot_name(s)
+      local picked = trusts.own_pick(t, set_entry.name, sname_key)
+      if picked then hand[s] = true end
+      local item_name = final[s]
+      if item_name and item_name ~= "" then
+        labels[s] = item_name
+        local item_ids = trusts.item_ids(item_name)
+        if item_ids and item_ids[1] then
+          ids[s] = item_ids[1]
+          local _, tip = slot_tip_and_label(item_ids[1], s)
+          tips[s] = tip
+        else
+          tips[s] = { title = (trusts.SLOT_LABELS[s] or ("Slot " .. s)) .. ": " .. item_name,
+            text = picked and "Manual override" or "Built piece" }
+        end
+      else
+        tips[s] = { title = trusts.SLOT_LABELS[s] or ("Slot " .. s),
+          text = picked == "remove" and "Forced empty" or "(empty)" }
+      end
+    end
+  elseif set_entry then
     for s = 0, 15 do
       local id = set_entry.ids[s]
       if id then
@@ -183,7 +253,7 @@ local function draw_trust_body(t, set_entry)
       end
     end
   end
-  local grid_cmds = grid.draw({ ids = ids, labels = labels, tips = tips, selected = view.slot }, grid.SIZE)
+  local grid_cmds = grid.draw({ ids = ids, labels = labels, tips = tips, hand = hand, selected = view.slot }, grid.SIZE)
   for _, c in ipairs(grid_cmds) do out[#out + 1] = c end
 
   local i = trusts.info_of(t)
@@ -586,13 +656,23 @@ function M.draw()
   els[#els + 1] = page({ type = "text", id = "t_slot_detail", text = slot_detail_text(t, set_entry), dim = true }, TAB_TRUSTS)
 
   local gear_items = { "Auto gear on", "Auto gear off" }
-  if t and set_entry then
+  if t and trusts.builder_active() then
+    gear_items[#gear_items + 1] = "Send all"
+    gear_items[#gear_items + 1] = "Rebuild"
+    if set_entry and set_entry.is_plan then
+      gear_items[#gear_items + 1] = "Reset set"
+      gear_items[#gear_items + 1] = "Clear set"
+    elseif set_entry then
+      gear_items[#gear_items + 1] = "Clear set"
+    end
+  elseif t and set_entry and not set_entry.is_plan then
     gear_items[#gear_items + 1] = "Send set"
     gear_items[#gear_items + 1] = "Clear set"
+    gear_items[#gear_items + 1] = "Clear all"
   end
   els[#els + 1] = page({ type = "buttons", id = "t_gear", label = "Gear",
     items = gear_items,
-    tip = "Auto gear on|off, or click a grid slot to pick gear and Send set / Clear set (!trustgear)." }, TAB_TRUSTS)
+    tip = "Auto gear on|off; Clear set / Clear all removes manual server sets (!trustgear ... clear)." }, TAB_TRUSTS)
 
   local uses_btns = {}
   if total_uses > vis_uses then
@@ -626,7 +706,7 @@ function M.draw()
 end
 
 local function select_set_named(t, name)
-  for idx, s in ipairs(trusts.saved_sets(t)) do
+  for idx, s in ipairs(combined_sets(t)) do
     if s.name == name then view.set = idx return end
   end
 end
@@ -635,6 +715,24 @@ local function choose_slot(slot, redraw)
   local t = current()
   if not t then return end
   local set_entry = current_set(t)
+  if set_entry and set_entry.is_plan then
+    local sname_key = trusts.slot_name(slot)
+    local cands = trusts.alternatives(t, set_entry.name, slot)
+    local items = { "Automatic", "Empty" }
+    for _, c in ipairs(cands) do items[#items + 1] = c.name end
+    ui.menu(items, function(i)
+      if not i then return end
+      if i == 1 then
+        trusts.set_pick(t, set_entry.name, sname_key, nil)
+      elseif i == 2 then
+        trusts.set_pick(t, set_entry.name, sname_key, "remove")
+      else
+        trusts.set_pick(t, set_entry.name, sname_key, cands[i - 2].name)
+      end
+      redraw()
+    end)
+    return
+  end
   local set_name = set_entry and set_entry.name or nil
   if not set_name then
     trusts.ensure_saved_set(t, "engaged")
@@ -846,12 +944,35 @@ function M.install()
       else
         local t = current()
         local set_entry = current_set(t)
-        if t and set_entry then
+        if t and trusts.builder_active() then
+          if e.index == 3 then
+            trusts.send_all()
+            say_line("sending all built trust sets (!trustgear)")
+          elseif e.index == 4 then
+            trusts.rebuild()
+            say_line("rebuilding trust sets...")
+          elseif e.index == 5 and set_entry then
+            if set_entry.is_plan then
+              trusts.reset_set(t, set_entry.name)
+              say_line(string.format("reset overrides for %s %s", t.name or "Trust", set_entry.name))
+            else
+              trusts.clear_saved_set(t, set_entry.name)
+              view.set, view.slot = 1, nil
+            end
+          elseif e.index == 6 and set_entry and set_entry.is_plan then
+            trusts.clear_saved_set(t, set_entry.key)
+            say_line(string.format("clearing %s %s on server", t.name or "Trust", set_entry.key))
+          end
+        elseif t and set_entry and not set_entry.is_plan then
           if e.index == 3 then
             trusts.send_saved_set(t, set_entry.name)
             say_line(string.format("sending %s %s to server (!trustgear)", t.name or "Trust", set_entry.name))
           elseif e.index == 4 then
             trusts.clear_saved_set(t, set_entry.name)
+            view.set, view.slot = 1, nil
+          elseif e.index == 5 then
+            trusts.clear_all_saved_sets(t)
+            say_line(string.format("clearing all cached sets for %s on server", t.name or "Trust"))
             view.set, view.slot = 1, nil
           end
         end
@@ -955,7 +1076,10 @@ function M.poll_stamp()
   for _, t in ipairs(list) do
     local i = trusts.info_of(t)
     local g = trusts.gambits_of(t)
-    parts[#parts + 1] = ("%d:%s:%d:%d"):format(t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)), #g)
+    local done, total = trusts.build_progress(t)
+    parts[#parts + 1] = ("%d:%s:%d:%d:%d:%d"):format(
+      t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)), #g, done, total
+    )
   end
   return table.concat(parts, ",")
 end
