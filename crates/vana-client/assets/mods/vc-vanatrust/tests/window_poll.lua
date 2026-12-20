@@ -1,4 +1,4 @@
--- //vt poll: redraw when build or queue state changes, not every tick.
+-- //vt poll: redraw when lineup call, queue, or pending trust info changes, not every tick.
 
 local window = require("src.trust_window")
 

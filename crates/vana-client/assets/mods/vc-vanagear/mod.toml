@@ -1,5 +1,5 @@
 name = "vc-vanagear"
-version = "0.1.19"
+version = "0.2.2"
 description = "For the Vanadreams server: builds every set of your job from the gear you hold (//vg) with vanagear's engine, and swaps gear around your actions from your LuAshitacast profile. Trust gear is the separate vc-vanatrust mod. Turn stock Gearshift off while this one is on."
 permissions = ["packets.read", "packets.write", "automation"]
 
@@ -66,7 +66,7 @@ forms = [
   { args = "stage [on|off]", help = "Precast, interim safety gear during the cast bar, then the spell's set just before it lands (on by default)." },
   { args = "kite [on|off]", help = "Movement gear over everything else: run a monster around while it holds its target." },
   { args = "th [on|off]", help = "Treasure hunter gear over everything else." },
-  { args = "idle auto|regen|refresh|speed", help = "Standing still: auto puts regen on below 60% HP and refresh below 70% MP; speed puts the movement gear over Idle." },
+  { args = "idle auto|regen|refresh|speed|plain", help = "Standing still: auto puts regen on below 60% HP and refresh below 70% MP; speed puts the movement gear over Idle; plain never swaps for regen or refresh." },
   { args = "pet tp|dt|acc", help = "What your gear does for your pet while it fights." },
   { args = "lock <slot|all>", help = "Keeps a slot as you have it: nothing equips it, kept for this job. unlock frees it." },
   { args = "weapon main|sub|range <item|none>", help = "Your weapon in every set; none leaves the slot alone." },

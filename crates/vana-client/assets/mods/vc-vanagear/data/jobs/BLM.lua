@@ -3,8 +3,8 @@
 
     Which kinds of sets this job gets, and any weight that differs from vg\roles.lua. A weight
     here replaces the one in roles.lua for that stat; 0 turns the stat off for this job. Bands
-    are level ranges (M401): the band the player's level falls in is laid over Tweaks. No
-    fighting set: the only melee section (BG-wiki, 99) is cape augments with no priorities.
+    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Engaged
+    uses the shared melee weights alongside the job-specific support sets.
 
     Read 22 Oct 2026 against:
     - FFXIclopedia, Black Mage Equipment Guide by Eclipstic (1-90, read in full), by Cefeida

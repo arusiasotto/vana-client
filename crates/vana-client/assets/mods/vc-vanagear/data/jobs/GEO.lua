@@ -3,8 +3,8 @@
 
     Which kinds of sets this job gets, and any weight that differs from vg\roles.lua. A weight
     here replaces the one in roles.lua for that stat; 0 turns the stat off for this job. Bands
-    are level ranges (M401): the band the player's level falls in is laid over Tweaks. No
-    fighting set: "semi gimp DD", no melee gear section in any guide.
+    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Engaged
+    uses the shared melee weights alongside the job-specific support sets.
 
     Read 22 Oct 2026 against:
     - BG-wiki, Geomancer's Thought Bubble (2019, level 99; the Community Geomancer Guide is
@@ -32,7 +32,7 @@ return {
         Idle = { Stats = { REFRESH = 7, REGEN = 3 } },
         Geomancy = { Stats = { GEOMANCY_SKILL = 1.5, HANDBELL_SKILL = 1.5, CONSERVE_MP = 0.3 } },
         Indi = { Stats = { GEOMANCY_SKILL = 1.5, HANDBELL_SKILL = 1.5, CONSERVE_MP = 0.3 } },
-        PetDT = { Pet = { REGEN = 2, DMG = -5 } },
+        PetDT = { Pet = { REGEN = 2, DMG = -5 }, PetCaps = { DMG = -37.5 } },
     },
     Bands = {
         { To = 30, Tweaks = {} },                                                                           -- no guide covers GEO gear below 99; the base weights apply

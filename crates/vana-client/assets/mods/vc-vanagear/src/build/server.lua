@@ -78,14 +78,86 @@ local UNIT = { haste = 100, dt = 100, pdt = 100, pdt2 = 100, mdt = 100, mdt2 = 1
 local PET = { [0] = "pet", "avatar", "wyvern", "automaton", "automaton", "automaton", "automaton", "automaton", "luopan" }
 
 local items, mod_key, blocks
-local function load()
-  if items then return end
-  items = M.H.items() or {}
+local pending_items
+
+local function load_meta()
+  if mod_key then return end
   blocks = M.H.blocks() or {}
   mod_key = {}
   for id, name in pairs(M.H.mods() or {}) do
     -- A mod no stat above names is kept as "mod_<name>", for a set that weighs it (job abilities, pets, spell effects).
     mod_key[id] = KEY[name] or ("mod_" .. name:lower())
+  end
+end
+
+local function load()
+  if items then return end
+  pending_items = nil
+  items = M.H.items() or {}
+  load_meta()
+end
+
+function M.ready()
+  return items ~= nil
+end
+
+local default_items = M.H.items
+
+-- Compiles data/items.lua's 400-item chunks within `budget_sec` per frame so the initial load never exceeds the
+-- Lua time budget. Returns true once ready (falls back to synchronous require when fs/load are absent or mocked).
+function M.prepare_step(budget_sec)
+  if items then return true end
+  if M.H.items ~= default_items or not (fs and fs.read and _G.load) then
+    load()
+    return true
+  end
+  local started = clock and clock() or 0
+  local budget = budget_sec or 0.0015
+  if not pending_items then
+    local source = fs.read("data/items.lua")
+    if not source then
+      load()
+      return true
+    end
+    local _, pos = source:find("\nlocal t = {}", 1, true)
+    if not pos then
+      load()
+      return true
+    end
+    pending_items = { source = source, pos = pos + 1, items = {} }
+  end
+  local p = pending_items
+  while true do
+    local first = p.source:find("(function()", p.pos, true)
+    local last
+    if first then _, last = p.source:find("\nend)();", first, true) end
+    if not first or not last then
+      local tail = p.source:sub(p.pos)
+      pending_items = nil
+      if tail:match("^%s*return t%s*$") then
+        items = p.items
+        load_meta()
+      else
+        load()
+      end
+      return true
+    end
+    local chunk = _G.load("local t = ...\n" .. p.source:sub(first, last), "@data/items.lua")
+    if not chunk then
+      pending_items = nil
+      load()
+      return true
+    end
+    local ok = pcall(chunk, p.items)
+    if not ok then
+      pending_items = nil
+      load()
+      return true
+    end
+    p.pos = last + 1
+    if clock and (clock() - started >= budget) then
+      return false
+    end
   end
 end
 

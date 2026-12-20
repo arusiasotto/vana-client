@@ -105,6 +105,15 @@ function M.trustlead(args)
   send_server("!trustlead " .. name)
 end
 
+function M.trustlead_id(id)
+  if not id then return end
+  send_server("!trustlead " .. tostring(id))
+end
+
+function M.auto_gear(on)
+  send_server("!trustgear auto " .. (on and "on" or "off"))
+end
+
 function M.alliance(args)
   local arg = table.concat(args, " ")
   if arg == "" then
@@ -120,6 +129,7 @@ M.LINES = {
   { "/trustengage [on|off]", "!trustengage — trusts fight on their own (off: normal)" },
   { "/trustlead <name|first>", "!trustlead — who sets the party target" },
   { "/alliance <player>|off", "!alliance — link parties (leader only; off to split)" },
+  { "/vt auto on|off", "!trustgear auto — server picks trust gear from what you carry and are not wearing" },
 }
 
 return M

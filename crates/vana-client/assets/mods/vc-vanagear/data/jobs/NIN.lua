@@ -37,7 +37,7 @@ return {
     Tweaks = {
         Tp_Default = { Stats = { DAKEN = 0.5 } },                                                -- Daken throws the shuriken in the ammo slot as you swing (attackround.cpp reads DAKEN)
         Tp_Hybrid = { Stats = { PDT = -3.5, MDT = -2.5 } },
-        Ninjutsu = { Stats = { MATT = 2, MACC = 1, NINJUTSU = 0.8, NIN_NUKE_BONUS_INNIN = 1 } },
+        Ninjutsu = { Stats = { MATT = 2, MACC = 1, NINJUTSU = 0.8, NIN_NUKE_BONUS_GEAR = 2 } }, -- damage_spell.lua reads gear bonus; Innin's bonus comes from its effect
     },
     Modes = { 'Macc', 'Burst' },
     Bands = {

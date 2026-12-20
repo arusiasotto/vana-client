@@ -1,23 +1,13 @@
 name = "vc-vanatrust"
-version = "0.1.10"
-description = "Vanadreams server: builds gear sets for trusts you call from pieces in your bags and sends them with !trustgear. Scores them itself; with vc-vanagear on, pieces your own sets use are left out."
+version = "0.2.0"
+description = "Vanadreams server: Trust lineups, party controls (!trustaggro, !trustengage, !trustlead), ability toggles (!trustuse), and server-side Trust gear picking (!trustgear auto on|off)."
 permissions = ["packets.read", "packets.write", "automation"]
 
 [settings.on]
 type = "bool"
 default = true
-label = "Trust Gear"
-help = "Builds trust sets from your bags and sends !trustgear / !trustuse to the server. Off: nothing is sent."
-
-[settings.grid_scale]
-type = "int"
-default = 150
-min = 80
-max = 200
-step = 5
-scope = "character"
-label = "Grid Scale"
-help = "Size of the trust equipment grid window, as a percent."
+label = "Trust Queries"
+help = "Queries summoned Trusts (!trustgear / !trustuse info) so their abilities can be toggled. Off: no queries are sent."
 
 [settings.summon_slots]
 type = "enum"
@@ -28,18 +18,16 @@ label = "Trust summon slots"
 help = "Auto: 3, or 4/5 with Rhapsody in White (KI 2884) / Rhapsody in Crimson (KI 2887), same as retail and Vanadreams."
 
 [commands.vanatrust]
-help = "Trust gear on Vanadreams: builds sets for party trusts and sends them to the server."
+help = "Vanadreams Trusts: lineups, server auto gear (!trustgear auto), and ability toggles (!trustuse)."
 args = ""
 forms = [
-  { args = "", help = "Opens the trust gear window." },
+  { args = "", help = "Opens the trust window." },
   { args = "help", help = "Lists commands and each trust's status." },
-  { args = "window", help = "Opens the trust gear window." },
-  { args = "on", help = "Starts sending trust gear to the server." },
-  { args = "off", help = "Stops sending to the server." },
-  { args = "send", help = "Sends every set of every trust again." },
-  { args = "rebuild", help = "Builds the trusts' sets again." },
-  { args = "<trust> [<set>]", help = "Shows a trust's sets, or one set's pieces." },
-  { args = "set <trust> <set> <slot> <item|remove|auto>", help = "Picks a piece for one slot of a trust's set." },
+  { args = "window", help = "Opens the trust window." },
+  { args = "auto on|off", help = "Tells the server to pick Trust gear from what you carry (!trustgear auto on|off)." },
+  { args = "on", help = "Starts querying summoned Trusts." },
+  { args = "off", help = "Stops querying summoned Trusts." },
+  { args = "<trust>", help = "Shows a trust's status and actions." },
   { args = "use <trust> <on|off> <action>", help = "Switches a spell, ability or weapon skill for a trust (!trustuse)." },
 ]
 
@@ -47,7 +35,7 @@ forms = [
 help = "Short alias for /vanatrust."
 args = ""
 forms = [
-  { args = "", help = "Opens the trust gear window." },
+  { args = "", help = "Opens the trust window." },
   { args = "help", help = "Lists commands and each trust's status." },
 ]
 

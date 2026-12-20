@@ -1,6 +1,7 @@
 -- Builds scored sets from plan.For (weapons/ammo excluded unless hand-picked).
 
 local vplan = require("src.vg.plan")
+local vdata = require("src.vg.data")
 local score = require("src.vg.score")
 local pieces_of = require("src.vg.pieces")
 local pick = require("src.build.pick")
@@ -73,8 +74,34 @@ function M.plan(ctx)
   return list, by
 end
 
+local build_cache = { sig = nil, pieces = nil, wearable = nil, same = nil }
+
+local function build_sig(ctx)
+  return table.concat({
+    ctx.job or "", ctx.job_id or 0, ctx.level or 0, ctx.sub_id or 0,
+    (ctx.player and ctx.player.sub_level) or 0, ctx.race or 0, ctx.cap or 0,
+    tostring(ctx.owned),
+  }, "|")
+end
+
+local function ensure_build_cache(ctx)
+  local s = build_sig(ctx)
+  if build_cache.sig == s and build_cache.pieces then return build_cache end
+  local pieces = {}
+  for _, o in ipairs(ctx.owned) do
+    pick.pace()
+    local piece = pieces_of.of(o)
+    if piece then pieces[#pieces + 1] = piece end
+  end
+  build_cache = { sig = s, pieces = pieces, wearable = {}, same = {} }
+  return build_cache
+end
+
+local rated = {}
 function M.forget()
   cache = { sig = nil, list = nil, by = nil }
+  build_cache = { sig = nil, pieces = nil, wearable = nil, same = nil }
+  rated = {}
 end
 
 -- The names of the sets to build, in plan.For's order.
@@ -100,12 +127,18 @@ function M.build(name, ctx)
     -- A scored set needs weights; an empty Stats table means nothing to dress for.
     if not entry.Mode.Pet then return { slots = {}, score = 0, engine = true, mode = entry.Mode } end
   end
-  local pieces = {}
-  for _, o in ipairs(ctx.owned) do
-    local piece = pieces_of.of(o)
-    if piece then pieces[#pieces + 1] = piece end
+  local bc = ensure_build_cache(ctx)
+  local same_key = entry.SameAs
+  if same_key and entry.Spell and vdata.Enfeeble(entry.Spell) then same_key = nil end
+  local cached = same_key and bc.same[same_key]
+  local set, total
+  if cached then
+    set, total = cached.set, cached.total
+  else
+    local compiled = score.Compile(entry.Mode)
+    set, _, total = score.Build(compiled, bc.pieces, who_of(ctx), entry.Slots, { 0 }, true, bc.wearable)
+    if same_key then bc.same[same_key] = { set = set, total = total } end
   end
-  local set, _, total = score.Build(score.Compile(entry.Mode), pieces, who_of(ctx), entry.Slots, { 0 }, true)
   local out = { slots = {}, score = total, engine = true, mode = entry.Mode }
   for slot = 0, 15 do
     local piece = set[slot + 1]
@@ -121,7 +154,6 @@ function M.build(name, ctx)
 end
 
 -- What one piece is worth in a slot of a set (0 to 15) by the engine's weights.
-local rated = {}
 function M.rate(name, ctx, o, slot)
   local key = table.concat({ name, signature(ctx) }, "|")
   local compiled = rated[key]
@@ -152,8 +184,13 @@ local TP_WHEN = {
 }
 
 -- A catalogue-shaped def for the window (label / when), from a plan entry.
-function M.def(name, ctx)
-  local _, by = M.plan(ctx)
+-- no_plan: read only the cached plan (for packet hooks and UI draws that must not trigger vplan.For synchronously).
+function M.def(name, ctx, no_plan)
+  local by = cache.by
+  if not by or (not no_plan and cache.sig ~= signature(ctx)) then
+    if no_plan then return nil end
+    _, by = M.plan(ctx)
+  end
   local entry = by[name]
   if not entry then return nil end
   local when = TP_WHEN[name]

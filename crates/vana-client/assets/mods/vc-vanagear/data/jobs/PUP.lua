@@ -27,6 +27,7 @@
 
 return {
     Fighter = true, Pet = true,
+    Modes = { 'PupIdle', 'PupTank', 'PupMelee', 'PupRanger', 'PupMage' },
     Tweaks = {
         Tp_Default = { Stats = { MARTIAL_ARTS = 0.5 } },
         PetTP = { Pet = { HASTE_GEAR = 4, ACC = 0.8, DOUBLE_ATTACK = 2.2, STORETP = 0.8 } },

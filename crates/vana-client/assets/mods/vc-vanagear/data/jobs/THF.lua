@@ -32,6 +32,8 @@ return {
     },
     Bands = {
         { To = 30, Tweaks = {
+            Tp_Acc = { Stats = { ACC = 2, STORETP = 0, TRIPLE_ATTACK = 0 } },
+            Tp_Hybrid = { Stats = { ACC = 1, ATT = 0.5, DEX = 0.45, STR = 0.3, STORETP = 0, TRIPLE_ATTACK = 0 } },
             Tp_Default = { Stats = { ACC = 1.0, ATT = 0.5, DEX = 0.45, STR = 0.3, EVA = 0.1, TRIPLE_ATTACK = 0, TREASURE_HUNTER = 0 } }, -- Falk 1-30: the accuracy and attack set; Battle Gloves, Spike Necklace, Rajas and Courage rings
             Idle = { Stats = { DEF = 0.05, EVA = 0.05 } },                                          -- Falk 15-29: "must incorporate some defense gear" for Sneak Attack hate
         } },

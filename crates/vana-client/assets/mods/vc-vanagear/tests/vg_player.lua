@@ -105,5 +105,5 @@ local engine = require("src.vg.player")
 local list = engine.names({ job = "WHM", job_id = 3, level = 75, sub_id = 0, owned = {}, locked = {}, player = {} })
 local have = {}
 for _, n in ipairs(list) do have[n] = true end
-assert(have.Idle and have.Cure and have.Precast, "WHM plan sets")
-assert(not have.Tp_Default, "WHM support job has no Tp_Default")
+assert(have.Idle and have.Cure and have.Precast and have.Tp_Default, "WHM plan sets (0.3.1 includes Tp_Default)")
+assert(not have.Ws_Default, "WHM support job has no Ws_Default")

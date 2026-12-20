@@ -1,6 +1,5 @@
--- Vanadreams trust gear client: chat, queue, storage and commands (!trustgear / !trustuse).
+-- Vanadreams trust client: !trustgear auto on|off, !trustgear <id> info, !trustuse <id> info / on|off.
 
-local bridge = require("src.bridge")
 local party = require("src.party")
 local control = require("src.control")
 
@@ -24,21 +23,17 @@ local asked, echoes = {}, {}
 local use_ask_at = {}
 local queue, send_at = {}, 0
 local party_sig = ""
-local party_trusts = {}
 local USE_RETRY = 8
 
 local function trust_store()
   local st = storage.character
   st.trustgear = st.trustgear or {}
-  local s = st.trustgear
-  s.sent = s.sent or {}
-  s.own = s.own or {}
-  return s
+  return st.trustgear
 end
 
 function M.snapshot()
   local s = trust_store()
-  return { info = info, info_version = info_version, own = s.own, sent = s.sent, disabled = s.disabled }
+  return { info = info, info_version = info_version, disabled = s.disabled, auto_gear = s.auto_gear }
 end
 
 function M.enabled()
@@ -52,35 +47,7 @@ function M.enqueue(key, line)
   queue[#queue + 1] = { key = key, line = line }
 end
 
-function M.set_sent(name, map)
-  trust_store().sent[name] = map
-end
-
-local function say(text) M.H.print("Trust gear: " .. text) end
-
-function M.trust_built(name, from_cache)
-  say(name .. ": " .. (from_cache and "sets ready" or "sets built"))
-end
-
-local function listing_trust_id(text)
-  if not text:match("%w+ %(%d+%)") then return nil end
-  local tname = text:match("^(.-): ")
-  if not tname then return nil end
-  local want = M.key(tname:match("^%s*(.-)%s*$"))
-  for _, t in ipairs(party_trusts) do
-    if M.key(t.name) == want then return t.id end
-  end
-  for id, i in pairs(info) do
-    if type(id) == "number" and i.name and M.key(i.name) == want then return id end
-  end
-end
-
--- Server reply to !trustgear <id>: "<name>: set (n), ...". No game state here (only party_trusts from tick / info).
-local function hide_trust_listing(text)
-  if not M.enabled() or not listing_trust_id(text) then return false end
-  bridge.verify_reply(text)
-  return true
-end
+local function say(text) M.H.print("Trust: " .. text) end
 
 function M.called()
   return party.trusts(M.H.party, M.H.job)
@@ -96,8 +63,6 @@ local function apply_uses(id, list)
   for name_u, kind in list:gmatch("([%w_]+):(%a+)") do i.uses[#i.uses + 1] = { name = name_u, kind = kind } end
   i.uses_ready = true
   info_version = info_version + 1
-  bridge.note_pick()
-  bridge.refresh_scan()
 end
 
 function M.filter(text)
@@ -118,8 +83,6 @@ function M.filter(text)
       apply_uses(id, pending)
     end
     info_version = info_version + 1
-    bridge.note_pick()
-    bridge.refresh_scan()
     return false
   end
   local off_id, off_list = text:match("%[VG off%] (%d+)|([^\r\n]*)")
@@ -128,6 +91,7 @@ function M.filter(text)
     if i then
       i.off = {}
       for key in off_list:gmatch("%w+") do i.off[key] = true end
+      info_version = info_version + 1
     end
     return false
   end
@@ -136,7 +100,7 @@ function M.filter(text)
     apply_uses(tonumber(uses_id), list)
     return false
   end
-  if hide_trust_listing(text) then return false end
+  if text:find("[VG saved]", 1, true) then return false end
   if next(echoes) and (text:find("!trustgear ", 1, true) or text:find("!trustuse ", 1, true)) then
     local now = M.H.now()
     for line, expires in pairs(echoes) do
@@ -159,14 +123,12 @@ end
 
 function M.tick()
   if not M.enabled() then return end
-  party_trusts = party.trusts(M.H.party, M.H.job)
-  local order = party_trusts
+  local order = party.trusts(M.H.party, M.H.job)
   local sig = {}
   for _, t in ipairs(order) do sig[#sig + 1] = t.id .. ":" .. t.job_id .. ":" .. t.level end
   sig = table.concat(sig, ",")
   if sig ~= party_sig then
     party_sig = sig
-    bridge.note_pick()
     local seen = {}
     for _, t in ipairs(order) do
       seen[t.id] = true
@@ -178,8 +140,7 @@ function M.tick()
     end
     for id in pairs(asked) do
       if not seen[id] then
-        asked[id], info[id], use_ask_at[id] = nil, nil, nil
-        bridge.forget_trust(id)
+        asked[id], info[id], use_ask_at[id], pending_uses[id] = nil, nil, nil, nil
       end
     end
   end
@@ -191,7 +152,7 @@ function M.tick()
       M.enqueue(t.id .. " off", string.format("/say !trustuse %d info", t.id))
     end
   end
-  if #queue > 0 and now > send_at then
+  if #queue > 0 and now >= send_at then
     local q = table.remove(queue, 1)
     local echo = q.line:gsub("^/say ", "")
     echoes[echo] = now + 8
@@ -200,50 +161,27 @@ function M.tick()
   end
 end
 
-function M.rebuild()
-  bridge.rebuild()
-  bridge.refresh_scan()
-  bridge.note_pick()
+function M.uses_of(t)
+  local i = t and info[t.id]
+  if not i then return {} end
+  local off = i.off or {}
+  local out = {}
+  for _, u in ipairs(i.uses or {}) do
+    out[#out + 1] = { name = u.name, kind = u.kind, off = off[M.key(u.name)] == true }
+  end
+  return out
 end
 
-function M.want_set_visible(t, entry)
-  if t and entry and entry.key then bridge.want_set(t.id, entry.key) end
-end
-
-function M.build_progress(t)
-  if not t then return 0, 0 end
-  local p = bridge.progress(t.id)
-  return p.done or 0, p.total or 0
-end
-
-function M.plan_of(t) return bridge.plan_of(t.id) end
-function M.final_of_set(t, key) return bridge.final_of(t.id, key) end
-function M.uses_of(t) return bridge.uses_of(t.id) end
-function M.info_of(t) return info[t.id] end
-function M.alternatives(t, set, slot) return bridge.alternatives(t, set, slot) end
-function M.send_all() bridge.send_all() end
+function M.info_of(t) return t and info[t.id] end
 function M.queued() return #queue end
 
-function M.own_pick(t, set_name, slot_name)
-  local own = trust_store().own[t.name]
-  return own and own[set_name] and own[set_name][slot_name]
+function M.auto_gear(on)
+  trust_store().auto_gear = on == true
+  control.auto_gear(on == true)
 end
 
-function M.set_pick(t, set_name, slot_name, value)
-  local s = trust_store()
-  s.own[t.name] = s.own[t.name] or {}
-  s.own[t.name][set_name] = s.own[t.name][set_name] or {}
-  s.own[t.name][set_name][slot_name] = value
-  if not next(s.own[t.name][set_name]) then s.own[t.name][set_name] = nil end
-  bridge.note_pick()
-  bridge.refresh_scan()
-end
-
-function M.reset_set(t, set_name)
-  local own = trust_store().own[t.name]
-  if own then own[set_name] = nil end
-  bridge.note_pick()
-  bridge.refresh_scan()
+function M.auto_gear_state()
+  return trust_store().auto_gear
 end
 
 function M.set_off(t, action, off)
@@ -253,12 +191,6 @@ function M.set_off(t, action, off)
   i.off[M.key(action)] = off and true or nil
   M.enqueue(t.id .. " use " .. action, string.format("/say !trustuse %d %s %s", t.id, off and "off" or "on", action))
   return true
-end
-
-local SLOT_BY_NAME = {}
-function M.slot_index(name)
-  if not name or name == "" then return nil end
-  return SLOT_BY_NAME[name:lower()]
 end
 
 local function find(word)
@@ -277,27 +209,21 @@ end
 
 local function describe(t)
   local i = info[t.id]
-  local nsets = bridge.plan_count(t.id)
   local base = string.format("%s (%s/%s %d)", t.name or "?", t.job, t.sub ~= "" and t.sub or "-", t.level)
   if not i then return base .. ", not yours or not answered yet" end
   if not i.uses_ready then
     return base .. ", server trust OK — waiting for !trustuse info (retries every " .. USE_RETRY .. "s)"
   end
-  if nsets then return base .. ", " .. nsets .. " sets" end
-  if not bridge.bags_ready() then return base .. ", scanning bags…" end
-  return base .. ", no sets built — /vanatrust rebuild"
+  return base .. ", " .. #(i.uses or {}) .. " actions"
 end
 
 M.LINES = {
   { "/vanatrust, /vt", "open the trust window (Lineups tab first)" },
   { "/vanatrust help", "these commands and each trust's status" },
-  { "/vanatrust window", "open the trust gear window" },
-  { "/vanatrust on, /vanatrust off", "start or stop sending !trustgear to the server" },
-  { "/vanatrust send", "send every set of every trust again" },
-  { "/vanatrust rebuild", "build every trust's sets again in the background" },
-  { "/vanatrust <trust>", "list a trust's sets" },
-  { "/vanatrust <trust> <set>", "show one set's pieces" },
-  { "/vanatrust set <trust> <set> <slot> <item | remove | auto>", "pick a piece for one slot" },
+  { "/vanatrust window", "open the trust window" },
+  { "/vanatrust auto on|off", "tell the server to pick trust gear from what you carry (!trustgear auto)" },
+  { "/vanatrust on, /vanatrust off", "start or stop querying trusts (!trustgear / !trustuse info)" },
+  { "/vanatrust <trust>", "show a trust's status and actions" },
   { "/vanatrust use <trust> <on|off> <action>", "toggle a spell, ability or weaponskill (!trustuse)" },
 }
 
@@ -311,8 +237,8 @@ local function status_summary()
 end
 
 function M.help()
-  say("gear:")
-  for _, l in ipairs(M.LINES) do chat.add("Trust gear: " .. l[1] .. "  " .. l[2]) end
+  say("commands:")
+  for _, l in ipairs(M.LINES) do chat.add("Trust: " .. l[1] .. "  " .. l[2]) end
   chat.add("Trust control (Vanadreams server !commands):")
   for _, l in ipairs(control.LINES) do chat.add("  " .. l[1] .. "  " .. l[2]) end
   status_summary()
@@ -321,7 +247,7 @@ end
 function M.command(args)
   local cmd = (args[1] or ""):lower()
   local s = trust_store()
-  if cmd == "" then
+  if cmd == "" or cmd == "window" then
     if M.window then M.window() end
     return
   end
@@ -331,25 +257,16 @@ function M.command(args)
   end
   if cmd == "off" or cmd == "on" then
     s.disabled = cmd == "off" or nil
-    say(cmd == "off" and "off: nothing is sent to the server" or "on")
+    say(cmd == "off" and "off: queries paused" or "on")
     return
   end
-  if cmd == "window" then
-    if M.window then M.window() end
-    return
-  end
-  if cmd == "send" then
-    local n = 0
-    for _, t in ipairs(M.called()) do
-      bridge.send(t.id, true)
-      n = n + 1
+  if cmd == "auto" or cmd == "gear" then
+    local mode = (args[2] or ""):lower()
+    if mode ~= "on" and mode ~= "off" then
+      say("/vanatrust auto on|off  (!trustgear auto)")
+      return
     end
-    say("sending every set of " .. n .. " trust" .. (n == 1 and "" or "s") .. " again")
-    return
-  end
-  if cmd == "rebuild" then
-    M.rebuild()
-    say("building every trust's sets again in the background, one trust after another")
+    M.auto_gear(mode == "on")
     return
   end
   if cmd == "use" then
@@ -364,60 +281,25 @@ function M.command(args)
       or "that trust has not answered yet")
     return
   end
-  if cmd == "set" then
-    local t, set_name, slot, item = find(args[2]), args[3], (args[4] or ""):lower(), table.concat(args, " ", 5)
-    if not t or not set_name or not M.slot_index(slot) or item == "" then
-      say("/vanatrust set <trust> <set> <slot> <item | remove | auto>")
-      return
-    end
-    local plan = M.plan_of(t)
-    local entry
-    for _, e in ipairs(plan) do
-      if e.key == M.key(set_name) then entry = e end
-    end
-    if not entry then say("no set " .. set_name .. " for " .. (t.name or "?")) return end
-    local slot_name = bridge.slot_name(M.slot_index(slot))
-    M.set_pick(t, entry.name, slot_name, item:lower() ~= "auto" and item or nil)
-    say(entry.name .. " " .. slot .. ": " .. (item:lower() == "auto" and "automatic" or item))
-    return
-  end
   local t = cmd ~= "" and find(cmd)
   if t then
-    local plan = M.plan_of(t)
-    if #plan == 0 then
-      say(describe(t))
-      local i = info[t.id]
-      if i and not i.uses_ready then
-        say("To server: /say !trustuse " .. t.id .. " info (for the [VG uses] line)")
-      elseif i then
-        say("Sets are built on this client from your bags, not downloaded. Try /vanatrust rebuild.")
-      end
+    say(describe(t))
+    local i = info[t.id]
+    if i and not i.uses_ready then
+      say("To server: /say !trustuse " .. t.id .. " info (for the [VG uses] line)")
       return
     end
-    local want = args[2] and M.key(table.concat(args, " ", 2))
-    if not want then
-      say(describe(t))
-      for _, e in ipairs(plan) do say("  " .. e.name .. ": " .. e.when) end
-      return
-    end
-    for _, e in ipairs(plan) do
-      if e.key == want then
-        local final = M.final_of_set(t, e.key)
-        say(e.name .. " for " .. (t.name or "?"))
-        for slot = 0, 15 do
-          say(string.format("  %-9s %s", bridge.slot_name(slot), final[slot] or "-"))
-        end
-        return
+    local uses = M.uses_of(t)
+    if #uses == 0 then
+      say("  Uses only its weapon.")
+    else
+      for _, u in ipairs(uses) do
+        say(string.format("  %-24s %s (%s)", M.pretty(u.name), u.off and "off" or "on", u.kind or ""))
       end
     end
-    say("no set " .. table.concat(args, " ", 2))
     return
   end
   say("/vanatrust help lists commands (or /vt to open the window)")
-end
-
-function M.bind_slots(names)
-  for slot, n in pairs(names) do SLOT_BY_NAME[n:lower()] = slot end
 end
 
 return M

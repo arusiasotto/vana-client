@@ -30,8 +30,43 @@ M.H = {
   item = function(id) return res.item(id) end,
 }
 
--- Called in every long loop: the engine sets it to yield when its frame's share of time is used (tests: nothing).
-M.pace = function() end
+-- Called in every long loop: yields only when the current coroutine owns the active pacer (tests: nothing).
+local pacer = nil
+
+function M.pace()
+  if pacer and coroutine.running() == pacer.co then
+    pacer.fn()
+  end
+end
+
+function M.set_pacer(fn)
+  local prev = pacer
+  if fn and coroutine.isyieldable() then
+    pacer = { co = coroutine.running(), fn = fn }
+  else
+    pacer = nil
+  end
+  return prev
+end
+
+function M.restore_pacer(prev)
+  pacer = prev
+end
+
+function M.with_pacer(share, fn)
+  if not coroutine.isyieldable() then return fn() end
+  local t0 = clock()
+  local prev = M.set_pacer(function()
+    if clock() - t0 > share then
+      sleep_frames(1)
+      t0 = clock()
+    end
+  end)
+  local ok, a, b, c, d = pcall(fn)
+  M.restore_pacer(prev)
+  if not ok then error(a, 0) end
+  return a, b, c, d
+end
 
 -- An item's record, read once (records never change; each read is a call into the game), with the server's level,
 -- jobs, slots and weapon figures over the client's where the server's tables know the item.

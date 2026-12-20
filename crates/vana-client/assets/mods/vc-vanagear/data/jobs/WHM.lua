@@ -3,9 +3,8 @@
 
     Which kinds of sets this job gets, and any weight that differs from vg\roles.lua. A weight
     here replaces the one in roles.lua for that stat; 0 turns the stat off for this job. Bands
-    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Support
-    means the standing sets and the magic sets, no fighting set: every guide read says the
-    job is a healer, and the one melee section (BG-wiki, 99) gives no priorities.
+    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Engaged
+    uses the shared melee weights alongside the job-specific support sets.
 
     Read 22 Oct 2026 against:
     - FFXIclopedia, White Mage/Equipment Guide (chart, 1-85), White Mage Equipment Guide by
@@ -40,7 +39,7 @@ return {
     },
     Bands = {
         { To = 30, Tweaks = {
-            Cure = { Stats = { CURE_POTENCY = 3.5, MND = 0.6, ENMITY = -0.4, VIT = 0, HEALING = 0, MP = 0.02 } }, -- the chart's intro: MP, MND, enmity down; Fredjan: VIT and healing skill barely improve cures
+            Cure = { Stats = { CURE_POTENCY = 0, CURE_POTENCY_II = 0, MND = 0.6, ENMITY = -0.4, VIT = 0, HEALING = 0, MP = 0.02 } }, -- the chart's intro: MP, MND, enmity down; potency gear becomes a priority from 40
             Resting = { Stats = { MPHEAL = 3 } },                                                                 -- Fredjan: as much MP recovered while healing as you can carry
             Idle = { Stats = { REFRESH = 8, MP = 0.02 } },                                                        -- no Refresh gear exists yet; MP
         } },

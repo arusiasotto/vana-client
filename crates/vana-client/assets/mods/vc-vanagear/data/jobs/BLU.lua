@@ -61,11 +61,12 @@ return {
             Macc = { Stats = { MACC = 2, BLUE = 0.9 } },                                                -- the Endgame guide: magic accuracy for Head Butt; the Damage Guide: skill lowers resists
         } },
         { To = 99, Modes = { 'Burst' }, Tweaks = {
-            BluePhysical = { Stats = { STR = 1, DEX = 0.7, ACC = 0.5, ATT = 0 } },                     -- Azure Tomes: STR then DEX; attack not used
-            BlueMagical = { Stats = { MATT = 2, INT = 1 } },                                            -- Azure Tomes: INT and magic attack
+            BluePhysical = { Stats = { STR = 1, DEX = 0.7, ACC = 0.5, ATT = 0, BLUE = 0.9 } },                     -- Azure Tomes: STR then DEX; attack not used
+            BlueMagical = { Stats = { MATT = 2, INT = 1, BLUE = 0.9 } },                                            -- Azure Tomes: INT and magic attack
             Burst = { Stats = { MAGIC_BURST_BONUS_CAPPED = 4, MAGIC_BURST_BONUS_UNCAPPED = 4, MACC = 0.3 } }, -- the burst pages: the 40% gear cap, the trait and Damage II outside it
             Macc = { Stats = { MACC = 2 } },                                                            -- Community guide: the magic accuracy set for the debuffs
-            Cure = { Stats = { CURE_POTENCY = 3, HP = 0.02, MND = 0 } },                                -- Azure Tomes: White Wind takes cure potency and max HP, MND no effect
+            WhiteWind = { Stats = { CURE_POTENCY = 3, HP = 0.1, MND = 0 } }, -- Azure Tomes: White Wind takes cure potency and max HP, MND no effect
+            Cure = { Stats = { CURE_POTENCY = 3, BLUE = 0.3 } }, -- other cures retain their normal healing stats
         } },
     },
 };

@@ -1,4 +1,5 @@
--- Per-job saved builds in built_sets.json. A save matches job + the gear you carry (owned_sig).
+-- Per-job saved builds in storage.character.built_sets (migrated once from built_sets.json if present).
+-- A save matches job + the gear you carry (owned_sig).
 
 local pick = require("src.build.pick")
 
@@ -32,7 +33,28 @@ function M.sigs_match(a, b)
   return normalize_owned_sig(a) == normalize_owned_sig(b)
 end
 
+local migrated = false
+
 local function load_db()
+  if storage and storage.character then
+    if type(storage.character.built_sets) ~= "table" then
+      local jobs = {}
+      if not migrated and fs and fs.read then
+        migrated = true
+        local text = fs.read(FILE)
+        if text and text ~= "" then
+          local ok, data = pcall(json.decode, text)
+          if ok and type(data) == "table" and type(data.jobs) == "table" then
+            jobs = data.jobs
+          end
+        end
+      end
+      storage.character.built_sets = { jobs = jobs }
+      if next(jobs) and storage.save then storage.save() end
+    end
+    storage.character.built_sets.jobs = storage.character.built_sets.jobs or {}
+    return storage.character.built_sets
+  end
   local text = fs.read(FILE)
   if not text or text == "" then return { jobs = {} } end
   local ok, data = pcall(json.decode, text)
@@ -42,7 +64,12 @@ local function load_db()
 end
 
 local function save_db(data)
-  fs.write(FILE, json.encode(data))
+  if storage and storage.save and storage.character then
+    storage.character.built_sets = data
+    storage.save()
+  else
+    fs.write(FILE, json.encode(data))
+  end
 end
 
 function M.saved_sig(job)

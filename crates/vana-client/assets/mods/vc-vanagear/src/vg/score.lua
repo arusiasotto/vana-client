@@ -30,7 +30,7 @@ score.Virtual = virtual;
 -- Weights and caps by stat name -> by key, in server units. Keys: 'm<mod id>' for the player's
 -- stats, 'p<mod id>' for the pet's, 'v<NAME>' for a virtual stat.
 score.Compile = function(mode)
-    local c = { w = {}, cap = {}, parts = {}, Name = mode.Name };
+    local c = { w = {}, cap = {}, parts = {}, Name = mode.Name, MinGain = mode.MinGain };
     local function key(name, pet)
         if (virtual[name] ~= nil) and (not pet) then
             return 'v' .. name;
@@ -87,7 +87,7 @@ score.Compile = function(mode)
         if (#mods > 0) then
             local members = {};
             for _, itemId in ipairs(s.items) do members[itemId] = true; end
-            c.sets[#c.sets + 1] = { id = setId, min = s.min or 2, max = s.max or 17, req = s.req, mods = mods, members = members };
+            c.sets[#c.sets + 1] = { id = setId, key = 's' .. setId, reqKey = 'q' .. setId, min = s.min or 2, max = s.max or 17, req = s.req, mods = mods, members = members };
             for _, itemId in ipairs(s.items) do
                 c.setOf[itemId] = c.setOf[itemId] or {};
                 table.insert(c.setOf[itemId], c.sets[#c.sets]);
@@ -97,6 +97,8 @@ score.Compile = function(mode)
     c.Drawn = mode.Drawn;
     return c;
 end
+
+local none = {};   -- shared, so a piece with no latents or set bonuses allocates nothing
 
 -- A latent stat holds for this set and this player when its condition is one a set can be built
 -- for and is true now (data\latents.lua): job, level, zone, Dynamis, weapon drawn or sheathed.
@@ -132,7 +134,10 @@ local function vector(piece, slot, mode, petTypes)
         end
     end
     local s = piece.Server;
+    -- Server equipped bonuses (73 player, 72 avatar) apply independently of current rank.
+    local unity = vdata.UnityRank and vdata.UnityRank()[piece.Id];
     add(s.mods, 'm');
+    if (unity and unity.player) then add(unity.player, 'm'); end
     if (s.inslot ~= nil) then
         add(s.inslot[slot - 1], 'm');
     end
@@ -142,17 +147,20 @@ local function vector(piece, slot, mode, petTypes)
     if (mode.HasPet) then
         for _, t in ipairs(petTypes or {}) do
             add(s.pet and s.pet[t], 'p');
+            if (t == 1 and unity and unity.avatar) then add(unity.avatar, 'p'); end
             add(piece.Aug and piece.Aug.pet[t], 'p');
         end
     end
     -- latent stats whose condition holds for this set
-    for _, l in ipairs(((vdata.Latents ~= nil) and vdata.Latents() or {})[piece.Id] or {}) do
+    local latents = vdata.Latents and vdata.Latents()[piece.Id] or none;
+    for _, l in ipairs(latents) do
         if (latentHolds(l, mode, mode.Who)) then add({ [l.mod] = l.v }, 'm'); end
     end
     -- membership of a set whose bonus this set values, and the item a set may require
-    for _, st in ipairs((mode.setOf ~= nil) and mode.setOf[piece.Id] or {}) do
-        v['s' .. st.id] = 1;
-        if (st.req == piece.Id) then v['q' .. st.id] = 1; end
+    local setList = (mode.setOf ~= nil) and mode.setOf[piece.Id] or none;
+    for _, st in ipairs(setList) do
+        v[st.key] = 1;
+        if (st.req == piece.Id) then v[st.reqKey] = 1; end
     end
     return v;
 end
@@ -162,8 +170,8 @@ local function total(mode, totals)
     -- set bonuses for the pieces worn, added to their stats before the caps
     local all = totals;
     for _, st in ipairs(mode.sets or {}) do
-        local count = totals['s' .. st.id] or 0;
-        if (count >= st.min) and ((st.req == nil) or ((totals['q' .. st.id] or 0) > 0)) then
+        local count = totals[st.key] or 0;
+        if (count >= st.min) and ((st.req == nil) or ((totals[st.reqKey] or 0) > 0)) then
             local tier = math.min(count, st.max) - st.min;
             if (all == totals) then
                 all = {};
@@ -197,22 +205,41 @@ local function apply(totals, v, sign)
     end
 end
 
+-- A piece that adds next to nothing to an idle set (less than MinGain, 0.1) is left out so the slot
+-- keeps what you wore before instead of swapping for a token gain.
+score.MinGain = 0.1;
+local function minGain(mode)
+    if (mode.MinGain ~= nil) then return mode.MinGain; end
+    local name = tostring(mode.Name or '');
+    return (name == 'Idle' or name:match('^Idle_') ~= nil) and score.MinGain or 0;
+end
+
 -- Builds one set over the given slots. Returns { [slot] = piece }, the ranked candidates per
 -- slot from the last round (for /vg why), the set's score and its stat totals.
 -- withSub: the support job's gear counts too (Vanadreams lets you and your trusts wear it).
-score.Build = function(mode, pieces, who, slots, petTypes, withSub)
+-- wearable: optional per-build slot eligibility cache shared across sets for the same bag snapshot.
+score.Build = function(mode, pieces, who, slots, petTypes, withSub, wearable)
     mode.Who = who;   -- for latent stats that depend on the player (job, level, zone)
+    wearable = wearable or {};
     local cands = {};
     for _, slot in ipairs(slots) do
         pace();
-        cands[slot] = {};
-        for _, piece in ipairs(pieces) do
-            pace();
-            if (piece.Equippable) and (pieces_of.can_wear(piece, slot, who, withSub)) then
-                local v = vector(piece, slot, mode, petTypes);
-                if (next(v) ~= nil) then
-                    cands[slot][#cands[slot] + 1] = { piece = piece, v = v };
+        if (wearable[slot] == nil) then
+            local eligible = {};
+            for _, piece in ipairs(pieces) do
+                pace();
+                if (piece.Equippable) and (pieces_of.can_wear(piece, slot, who, withSub)) then
+                    eligible[#eligible + 1] = piece;
                 end
+            end
+            wearable[slot] = eligible;
+        end
+        cands[slot] = {};
+        for _, piece in ipairs(wearable[slot]) do
+            pace();
+            local v = vector(piece, slot, mode, petTypes);
+            if (next(v) ~= nil) then
+                cands[slot][#cands[slot] + 1] = { piece = piece, v = v };
             end
         end
     end
@@ -326,6 +353,23 @@ score.Build = function(mode, pieces, who, slots, petTypes, withSub)
         return improved;
     end
     if (trySets()) then rounds(); end
+
+    local floor = minGain(mode);
+    if (floor > 0) then
+        local full, drop = total(mode, totals), {};
+        for _, slot in ipairs(slots) do
+            local c = choice[slot];
+            if (c ~= nil) then
+                apply(totals, c.v, -1);
+                if (full - total(mode, totals) < floor - 1e-6) then drop[#drop + 1] = slot; end
+                apply(totals, c.v, 1);
+            end
+        end
+        for _, slot in ipairs(drop) do
+            apply(totals, choice[slot].v, -1);
+            choice[slot] = nil;
+        end
+    end
 
     local set = {};
     for slot, c in pairs(choice) do

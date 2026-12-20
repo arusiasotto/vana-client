@@ -22,9 +22,9 @@ assert(held, "held slots returned")
 local names = {}
 for _, o in ipairs(list) do names[o.Name] = o end
 
--- Support job (WHM): Idle, Dt, Movement; not Tp_Default (Fighter).
+-- Support job (WHM): Idle, Dt, Movement, Tp_Default (added in vanagear 0.3.1).
 assert(names.Idle and names.Dt and names.Movement and names.Doomed and names.TH and names.HolyWater)
-assert(not names.Tp_Default, "a support job has no fighting set of its own")
+assert(names.Tp_Default, "every job gets a basic Tp_Default set")
 -- Caster from WHM skills and BLM sub: Precast, Cure, Nuke, ...
 assert(names.Precast and names.Interim and names.Cure and names.Nuke and names.Enhancing and names.Enfeebling)
 assert(names.Dark, "BLM sub brings Dark")

@@ -1,4 +1,10 @@
--- Action name lists for specialty routing (BLU, SMN pacts, BST Ready).
+--[[
+    vanagear: name lists the handlers sort actions by.
+
+    The Blue Magic and blood pact lists are from GetAwayCoxn's Luashitacast-Profiles (common/gcinclude.lua,
+    MIT licence, Copyright (c) 2022 GetAwayCoxn). The magical Ready moves are Ferrin's BST
+    profile's list.
+]]--
 
 local lists = {};
 
@@ -34,6 +40,9 @@ lists.BluePhysical = set({
     'Benthic Typhoon', 'Quad. Continuum', 'Empty Thrash', 'Delta Thrust', 'Heavy Strike', 'Quadrastrike', 'Tourbillion',
     'Amorphic Spikes', 'Barbed Crescent', 'Bilgestorm', 'Bloodrake', 'Glutinous Dart', 'Paralyzing Triad',
     'Thrashing Assault', 'Sinker Drill', 'Sweeping Gouge', 'Saurian Slide',
+    -- Physical hits with additional effects also appear in BlueDebuff. That set takes
+    -- priority for accuracy, while Chain Affinity still recognizes the physical hit.
+    'Head Butt', 'Frypan', 'Tail Slap', 'Sub-zero Smash', 'Sudden Lunge',
 });
 
 -- The other blue spells by what they need (GetAwayCoxn's gcinclude.lua lists): the ones that have to
@@ -76,5 +85,13 @@ lists.BPBuff = set({
     'Altana\'s Favor', 'Reraise', 'Reraise II', 'Reraise III', 'Raise', 'Raise II', 'Raise III', 'Wind\'s Blessing',
     'Healing Ruby', 'Healing Ruby II', 'Whispering Wind', 'Spring Water',
 });
+
+-- Gear used from the slot, by the word a player types: /vg warp, /vg xp. Any other usable piece
+-- answers to the first word of its name.
+lists.UseWords = {
+    ['Empress Band'] = 'xp', ['Emperor Band'] = 'xp', ['Chariot Band'] = 'xp', ['Kupofried\'s Ring'] = 'xp',
+    ['Resolution Ring'] = 'xp', ['Capacity Ring'] = 'cp', ['Trizek Ring'] = 'cp', ['Vocation Ring'] = 'vocation',
+    ['Tavnazian Ring'] = 'tav', ['Dim. Ring (Holla)'] = 'holla', ['Dim. Ring (Dem)'] = 'dem', ['Dim. Ring (Mea)'] = 'mea',
+};
 
 return lists;

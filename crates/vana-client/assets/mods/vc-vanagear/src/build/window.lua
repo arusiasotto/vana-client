@@ -28,14 +28,13 @@ local redraw_queued = false
 
 local function pace_ui()
   local t0 = clock()
-  local prev = pick.pace
-  pick.pace = function()
+  local prev = pick.set_pacer(function()
     if clock() - t0 > UI_SHARE then
       sleep_frames(1)
       t0 = clock()
     end
-  end
-  return function() pick.pace = prev end
+  end)
+  return function() pick.restore_pacer(prev) end
 end
 
 local function is_status_set(name)
@@ -216,14 +215,14 @@ local function summary(s, def, n)
 end
 
 local function set_label(name)
-  local def = run.set_def(name)
+  local def = run.set_def(name, true)
   return def and def.label or name
 end
 
 local function current(list, groups)
   sync_set_view(list, groups)
   local name = list[view.set] or list[1]
-  return name, name and run.set_def(name)
+  return name, name and run.set_def(name, true)
 end
 
 local function warn_key(name, r)
@@ -241,6 +240,7 @@ local function warnings(name, def, r)
   local p = run.H.player() or {}
   local me = run.H.me() or {}
   for _, e in ipairs(run.state.elsewhere or {}) do
+    pick.pace()
     local rec = pick.item(e.id)
     for slot = 0, 15 do
       local o = r and r.slots[slot]
@@ -447,21 +447,24 @@ end
 
 function M.draw()
   local done = pace_ui()
-  M.apply_layout_scale()
-  sync_warn_inv()
-  local list = run.state.job and run.job_sets(run.state.job) or {}
-  local plan_by = run.plan_entries()
-  local groups = set_groups(list, plan_by)
-  sync_set_view(list, groups)
-  local title = run.state.job and ("Vanagear: %s %d"):format(run.state.job, run.state.level or 0) or "Vanagear"
-  local els = {}
-  for _, e in ipairs(player_elements(list, groups, plan_by)) do els[#els + 1] = e end
-  ui.window(M.WIN, {
-    title = title, width = M.canvas_w() + 32,
-    help = "Your sets built from what you carry. Grid scale is on this mod's Extras page. Trust gear: /vt or /vanatrust.",
-    elements = els,
-  })
+  local ok, err = pcall(function()
+    M.apply_layout_scale()
+    sync_warn_inv()
+    local list = run.state.job and run.job_sets(run.state.job) or {}
+    local plan_by = run.plan_entries()
+    local groups = set_groups(list, plan_by)
+    sync_set_view(list, groups)
+    local title = run.state.job and ("Vanagear: %s %d"):format(run.state.job, run.state.level or 0) or "Vanagear"
+    local els = {}
+    for _, e in ipairs(player_elements(list, groups, plan_by)) do els[#els + 1] = e end
+    ui.window(M.WIN, {
+      title = title, width = M.canvas_w() + 32,
+      help = "Your sets built from what you carry. Grid scale is on this mod's Extras page. Trust gear: /vt or /vanatrust.",
+      elements = els,
+    })
+  end)
   done()
+  if not ok then error(err, 0) end
 end
 
 local function alternatives(name, def, slot)
@@ -471,6 +474,7 @@ local function alternatives(name, def, slot)
   local me = run.H.me() or {}
   local seen, cands = {}, {}
   for _, e in ipairs(run.state.owned or {}) do
+    pick.pace()
     local rec = pick.item(e.id)
     if pick.fits(rec, slot, p.main_job or 0, me.race, run.state.level, p.sub_job) and not seen[e.key] then
       seen[e.key] = true
@@ -490,7 +494,10 @@ end
 local function choose_slot(slot, list, groups)
   local name, def = current(list, groups)
   if not name then return end
-  local cands = alternatives(name, def, slot)
+  local done = pace_ui()
+  local ok, cands = pcall(alternatives, name, def, slot)
+  done()
+  if not ok then error(cands, 0) end
   local items = { "Automatic" }
   for _, c in ipairs(cands) do
     items[#items + 1] = c.engine and ("%s (%.1f)"):format(c.name, c.score)
@@ -618,14 +625,17 @@ function M.install()
       if not g or #g.indices == 0 then return end
       local done = pace_ui()
       local labels, indices = {}, {}
-      for si, global_idx in ipairs(g.indices) do
-        pick.pace()
-        local n = list[global_idx]
-        local ent = plan_by and plan_by[n]
-        labels[si] = (ent and ent.Spell) or (ent and ent.Weaponskill) or (ent and ent.Ability) or set_label(n)
-        indices[si] = global_idx
-      end
+      local ok, err = pcall(function()
+        for si, global_idx in ipairs(g.indices) do
+          pick.pace()
+          local n = list[global_idx]
+          local ent = plan_by and plan_by[n]
+          labels[si] = (ent and ent.Spell) or (ent and ent.Weaponskill) or (ent and ent.Ability) or set_label(n)
+          indices[si] = global_idx
+        end
+      end)
       done()
+      if not ok then error(err, 0) end
       ui.menu(labels, function(i)
         if not i then return end
         view.set, view.slot = indices[i], nil

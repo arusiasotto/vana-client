@@ -30,6 +30,7 @@ end
 
 function M.ModName(id) return load("mods")[id] end
 function M.Latents() return load("latents") end
+function M.UnityRank() return load("unity_rank") end
 function M.GearSets() return load("gearsets") end
 function M.SlotBlocks() return load("slotblocks") end
 function M.Augments() return load("augments") end

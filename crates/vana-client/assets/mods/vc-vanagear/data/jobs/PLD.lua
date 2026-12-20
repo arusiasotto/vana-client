@@ -39,6 +39,8 @@ return {
         Phalanx = { Stats = { PHALANX_RECEIVED = 6, ENHANCE = 0.6, SPELLINTERRUPT = 0.5 }, Caps = { SPELLINTERRUPT = 102 } },
         Divine = { Stats = { ENMITY = 1, FASTCAST = 1 } },
     },
+    -- From 31, ignore small idle gains below 0.5 (roughly 10 HP), including HP+3 and VIT+1 together.
+    -- From 31 onward keep the base Store TP weight in normal melee. Tp_Acc still prioritizes accuracy.
     Bands = {
         { To = 30, Tweaks = {
             Idle = { Stats = { VIT = 0.3, DEF = 0.05, AGI = 0.15, HP = 0.03, MP = 0.02 } },                   -- Willriker: "VIT > Def > AGI > HP > MP"
@@ -46,21 +48,21 @@ return {
             Tp_Default = { Stats = { VIT = 0.3, DEF = 0.05, AGI = 0.15, HP = 0.03, MP = 0.03, ENMITY = 0.3, STORETP = 0 } }, -- Akirus: the exceptions are enmity and MP
         } },
         { To = 60, Tweaks = {
-            Idle = { Stats = { VIT = 0.3, DEF = 0.06, AGI = 0.15, HP = 0.04, MP = 0.02 } },                   -- Akirus: VIT to 50, DEF 50-56, VIT again
+            Idle = { MinGain = 0.5, Stats = { VIT = 0.3, DEF = 0.06, AGI = 0.15, HP = 0.04, MP = 0.02 } },                   -- Akirus: VIT to 50, DEF 50-56, VIT again
             Dt = { Stats = { VIT = 0.3, DEF = 0.08, AGI = 0.15, HP = 0.04 } },                                -- Akirus: DEF has diminishing returns after 55
-            Tp_Default = { Stats = { VIT = 0.3, DEF = 0.06, AGI = 0.15, HP = 0.04, ENMITY = 0.5, ACC = 0.5, MP = 0.03, STORETP = 0 } }, -- Akirus: Life Belt for Spirits Within, Mermaid Ring, the artifact enmity
+            Tp_Default = { Stats = { VIT = 0.3, DEF = 0.06, AGI = 0.15, HP = 0.04, ENMITY = 0.5, ACC = 0.5, MP = 0.03 } }, -- Akirus: Life Belt for Spirits Within, Mermaid Ring, the artifact enmity
             Divine = { Stats = { ENMITY = 1, FASTCAST = 1 } },                                                -- Hate Guide and Larahmie: Flash is hate; haste and fast cast shorten it
         } },
         { To = 75, Tweaks = {
-            Idle = { Stats = { VIT = 0.2, DEF = 0.03, AGI = 0.1, HP = 0.06, MP = 0.02 } },                    -- Willriker, end-game: HP above VIT
+            Idle = { MinGain = 0.5, Stats = { VIT = 0.2, DEF = 0.03, AGI = 0.1, HP = 0.06, MP = 0.02 } },                    -- Willriker, end-game: HP above VIT
             Dt = { Stats = { HP = 0.08, VIT = 0.2, DEF = 0.03 } },                                            -- Willriker: "every scrap of HP"
-            Tp_Default = { Stats = { HP = 0.06, VIT = 0.2, ENMITY = 0.6, ACC = 0.5, STORETP = 0 } },          -- Willriker: enmity the multiplier, HP first
+            Tp_Default = { Stats = { HP = 0.06, VIT = 0.2, ENMITY = 0.6, ACC = 0.5 } },          -- Willriker: enmity the multiplier, HP first
             Tp_Acc = { Stats = { ACC = 1.5, ATT = 0.6, STR = 0.6 } },                                         -- Willriker, burn parties only: "Accuracy, Attack, Strength"
             Movement = { Stats = { MOVE_SPEED_GEAR_BONUS = 12 } },                                            -- Willriker: kiting
             Utsusemi = { Stats = { HASTE_GEAR = 4, FASTCAST = 3, ENMITY = 0.5, HP = 0.03, SPELLINTERRUPT = 1 } }, -- Thycian, PLD/NIN: haste, enmity, HP; shield skill so a block does not interrupt
         } },
         { To = 99, Tweaks = {
-            Idle = { Stats = { PDT = -8, MDT = -6, HP = 0.05, DEF = 0.02 } },                                 -- Community guide: cap damage taken
+            Idle = { MinGain = 0.5, Stats = { PDT = -8, MDT = -6, HP = 0.05, DEF = 0.02 } },                                 -- Community guide: cap damage taken
             Dt = { Stats = { PDT = -12, MDT = -10, HP = 0.06, MEVA = 0.1 } },                                 -- Community guide: "as close as possible to capping Damage Taken"
             Tp_Default = { Stats = { DEF = 0.03, HP = 0.05, ACC = 0.4, ATT = 0.2, SHIELDBLOCKRATE = 1, SHIELD = 0.2, ENMITY = 0.6, ENMITY_LOSS_REDUCTION = 0.3 } }, -- Community guide: the base tank set, DEF, HP, accuracy, attack, block rate, enmity
             Tp_Hybrid = { Stats = { HP = 0.05, PDT = -5, MDT = -4, ACC = 0.6, ATT = 0.3, STORETP = 0.8, DOUBLE_ATTACK = 0.8 } }, -- Community guide: "HP > DT/PDT/MDT > Accuracy/Attack > STP/DA/TA/QA"

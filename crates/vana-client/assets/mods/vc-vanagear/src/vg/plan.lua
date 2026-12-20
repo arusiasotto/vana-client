@@ -32,12 +32,33 @@ local function copy(t)
 end
 M.copy = copy
 
+-- Stance variants retain the selected TP mode and add the stats the stance makes useful.
+local STANCE_VARIANTS = {}
+for _, stance in ipairs({ "Hasso", "Seigan", "FootworkTP" }) do
+  for _, tier in ipairs({ "Acc", "Hybrid" }) do
+    STANCE_VARIANTS[stance .. "_" .. tier] = { base = "Tp_" .. tier, stance = stance }
+  end
+end
+local STANCE_STATS = {
+  Hasso = { "ZANSHIN", "ZANSHIN_DOUBLE_DAMAGE" },
+  Seigan = { "THIRD_EYE_COUNTER_RATE", "THIRD_EYE_RETENTION_RATE", "ZANSHIN", "PDT", "MDT" },
+  FootworkTP = { "KICK_DMG", "KICK_ATTACK_RATE", "EXTRA_KICK_ATTACK" },
+}
+
 -- roles.lua's mode with the job file's tweaks laid over it, stat by stat.
 function M.Mode(name, tweaks)
+  local variant = STANCE_VARIANTS[name]
+  if variant then
+    local m, stance = M.Mode(variant.base, tweaks), M.Mode(variant.stance, tweaks)
+    m.Name = name
+    for _, stat in ipairs(STANCE_STATS[variant.stance]) do m.Stats[stat] = stance.Stats[stat] end
+    return m
+  end
   local m = copy(roles.Modes[name]) or {}
   m.Name = name
   local t = tweaks and tweaks[name]
   if t then
+    if t.MinGain ~= nil then m.MinGain = t.MinGain end
     for _, part in ipairs({ "Stats", "Caps", "Pet", "PetCaps" }) do
       if t[part] then
         m[part] = m[part] or {}
@@ -74,6 +95,7 @@ function M.BandTweaks(job, level)
   local out = copy(job.Tweaks or {})
   for mode_name, t in pairs(band.Tweaks) do
     out[mode_name] = out[mode_name] or {}
+    if t.MinGain ~= nil then out[mode_name].MinGain = t.MinGain end
     for _, part in ipairs({ "Stats", "Caps", "Pet", "PetCaps" }) do
       if t[part] then
         out[mode_name][part] = out[mode_name][part] or {}
@@ -173,6 +195,8 @@ M.EffectSets = {
   { set = "Tank_Main", job = "RUN", level = 1, mainOnly = true },
   { set = "Tank_MEVA", job = "RUN", level = 1, mainOnly = true },
   { set = "FootworkTP", job = "MNK", level = 65, mainOnly = true },
+  { set = "FootworkTP_Acc", job = "MNK", level = 65, mainOnly = true },
+  { set = "FootworkTP_Hybrid", job = "MNK", level = 65, mainOnly = true },
   { set = "Futae", job = "NIN", level = 77, mainOnly = true },
   { set = "Breath", job = "DRG", level = 1, mainOnly = true },
   { set = "ChainAffinity", job = "BLU", level = 40 },
@@ -186,10 +210,16 @@ M.EffectSets = {
   { set = "ThirdEye", job = "SAM", level = 15 },
   { set = "Hasso", job = "SAM", level = 25 },
   { set = "Seigan", job = "SAM", level = 35 },
+  { set = "Hasso_Acc", job = "SAM", level = 25, mainOnly = true },
+  { set = "Hasso_Hybrid", job = "SAM", level = 25, mainOnly = true },
+  { set = "Seigan_Acc", job = "SAM", level = 35, mainOnly = true },
+  { set = "Seigan_Hybrid", job = "SAM", level = 35, mainOnly = true },
   { set = "Sengikori", job = "SAM", level = 77, mainOnly = true },
   { set = "Barrage", job = "RNG", level = 30 },
   { set = "Velocity", job = "RNG", level = 45 },
   { set = "Velocity_Preshot", job = "RNG", level = 45 },
+  { set = "Velocity_Preshot_Flurry", job = "RNG", level = 45 },
+  { set = "Velocity_Preshot_FlurryII", job = "RNG", level = 45 },
   { set = "TrueShot", job = "RNG", level = 78, mainOnly = true },
   { set = "DoubleShot", job = "RNG", level = 79, mainOnly = true },
 }
@@ -398,7 +428,7 @@ function M.For(who, equipment, opts)
     by_name[ability] = m
   end
   for ability, m in pairs(by_name) do
-    if next(m.Stats) ~= nil or m.Pet ~= nil then
+    if not seen[m.Name] and (next(m.Stats) ~= nil or m.Pet ~= nil) then
       out[#out + 1] = { Name = m.Name, Mode = m, Slots = slots, Ability = ability }
     end
   end
@@ -408,6 +438,21 @@ function M.For(who, equipment, opts)
   local main = worn_skill(equipment, "Main")
   if main then skills_in_hand[main] = true end
   if range_skill then skills_in_hand[range_skill] = true end
+  -- Weaponskills granted by a weapon in Main/Range (ADDS_WEAPONSKILL mod 355) and learned level-0 WSs (75+).
+  local granted = {}
+  local server = require("src.build.server")
+  for _, slot_name in ipairs({ "Main", "Range" }) do
+    local e = equipment and equipment[slot_name]
+    local s = e and e.Id and server.item(e.Id)
+    local adds = s and s.mods and s.mods[355]
+    if adds then granted[adds] = true end
+  end
+  local function learned_usable(ws)
+    if (who.Level or 0) < 75 then return false end
+    local mask = ws.jobs or 0
+    local function has(j) return j and j > 0 and (mask & (1 << (j - 1))) ~= 0 end
+    return has(who.Job) or (not ws.mainonly and has(who.Sub))
+  end
   local combat = (M.H.skills().combat) or {}
   local function skill_of(skill_id)
     local s = combat[skill_id]
@@ -415,7 +460,8 @@ function M.For(who, equipment, opts)
   end
   for id, ws in pairs(vdata.Weaponskills()) do
     pace()
-    if skills_in_hand[ws.skill] and next(ws.wsc) ~= nil and ws.level <= skill_of(ws.skill) then
+    if skills_in_hand[ws.skill] and next(ws.wsc) ~= nil and ws.level <= skill_of(ws.skill)
+      and (ws.level > 0 or granted[id] or (ws.unlock ~= nil and learned_usable(ws))) then
       local rec = M.H.ability(id)
       local display = (rec and rec.name) or ws.key
       local m = M.WsMode(ws, display)

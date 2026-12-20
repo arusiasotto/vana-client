@@ -52,7 +52,7 @@ function M.decode_augments()
     local ok, a = pcall(res.augments, id, ext)
     M.augments[ext] = (ok and a and a.lines) or {}
     n = n + 1
-    if n >= 32 then return end
+    if n >= 6 then return end
   end
 end
 
@@ -173,7 +173,7 @@ end
 local function ext_for(cur, items, owned)
   if cur and owned then
     for _, o in ipairs(owned) do
-      if o.bag == cur.bag and o.index == cur.index then return o.extdata end
+      if o.bag == cur.bag and o.index == cur.index and o.id == cur.id then return o.extdata end
     end
   end
   return cur and ext_at(items, cur.bag, cur.index)
@@ -182,10 +182,11 @@ end
 function M.piece_fits(cur, w, items, opt)
   if not cur then return false end
   local r = M.record(cur.id)
-  local ext = ext_for(cur, items, opt and opt.owned)
   local log = opt and opt.log_names
-  return named(r, w.name, log) and (not w.bag or w.bag == cur.bag) and M.augments_match(ext, w.augments, cur.id)
-    and (not w.test or w.test(ext))
+  if not named(r, w.name, log) or (w.bag and w.bag ~= cur.bag) then return false end
+  local need_ext = (w.augments and #w.augments > 0) or w.test
+  local ext = need_ext and ext_for(cur, items, opt and opt.owned) or nil
+  return M.augments_match(ext, w.augments, cur.id) and (not w.test or w.test(ext))
 end
 
 -- Whether what is on the character now matches `wants` (not optimistic in-flight sends).
@@ -238,9 +239,10 @@ function M.resolve(wants, opt)
     if w.remove then return pend.index == 0 end
     if pend.index == 0 then return false end
     local r = M.record(pend.id)
-    local ext = ext_at(items, pend.bag, pend.index)
-    return named(r, w.name, opt.log_names) and M.augments_match(ext, w.augments, pend.id)
-      and (not w.test or w.test(ext))
+    if not named(r, w.name, opt.log_names) then return false end
+    local need_ext = (w.augments and #w.augments > 0) or w.test
+    local ext = need_ext and ext_for({ bag = pend.bag, index = pend.index, id = pend.id }, items, opt.owned) or nil
+    return M.augments_match(ext, w.augments, pend.id) and (not w.test or w.test(ext))
   end
   for slot, w in pairs(wants) do
     local cur = worn[slot]
@@ -261,10 +263,24 @@ function M.resolve(wants, opt)
     if not left[s] and not wants[s] then used[key(c.bag, c.index)] = true end
   end
   if next(left) and opt.owned then
+    local live_at = {}
+    local function at_slot(bag, index)
+      local b = live_at[bag]
+      if b == nil then
+        b = {}
+        for _, it in ipairs(items(bag)) do
+          local lock = it.locked or 0
+          if lock == 0 or lock == 5 then b[it.slot] = it.id end
+        end
+        live_at[bag] = b
+      end
+      return b[index]
+    end
     for slot, w in pairs(left) do
       local want_name = (w.name or ""):lower()
       for _, o in ipairs(opt.owned) do
-        if (o.name or ""):lower() == want_name and not used[key(o.bag, o.index)] then
+        if (o.name or ""):lower() == want_name and not used[key(o.bag, o.index)]
+          and at_slot(o.bag, o.index) == o.id then
           local r = M.record(o.id)
           if wearable(r, slot, p) and M.augments_match(o.extdata, w.augments, o.id)
             and (not w.test or w.test(o.extdata)) then

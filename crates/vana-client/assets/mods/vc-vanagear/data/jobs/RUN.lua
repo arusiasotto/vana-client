@@ -30,6 +30,8 @@
 return {
     Fighter = true, Tank = true, Skills = { 'Enhancing Magic', 'Divine Magic' },
     Tweaks = {
+        -- The final tank overlay should value RUN's parry tools rather than PLD shield blocks.
+        Tank_Main = { Stats = { SHIELDBLOCKRATE = 0, PARRY = 0.4, INQUARTATA = 1 } },
         Idle = { Stats = { PDT = -5, MDT = -5, HP = 0.04, MEVA = 0.1, ENMITY = 0.2 } },
         Dt = { Stats = { MEVA = 0.15, HP = 0.06, ENMITY = 0.3 } },
         Tp_Default = { Stats = { PDT = -2, MDT = -2, ENMITY = 0.5, PARRY = 0.3, INQUARTATA = 1 } },

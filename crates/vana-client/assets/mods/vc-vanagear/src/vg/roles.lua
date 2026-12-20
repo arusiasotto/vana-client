@@ -1,4 +1,14 @@
--- Base scoring modes (Stats/Caps); job files in data/jobs tweak weights.
+--[[
+    vanagear: the modes every job's sets are built from.
+
+    Each mode is Stats (weight of one point of a stat, in the units players read: 1% haste, 1%
+    damage taken, 1 point of STR) and Caps (the most gear can usefully give). Pet modes weigh
+    the pet's stats under Pet and PetCaps. The job files in jobs\ pick which of these a job gets
+    and change any weight; a weight set to 0 there turns that stat off for the job.
+
+    Stat names are the server's mod names (scripts/enum/mod.codegen.lua). PDT and MDT are
+    damage taken plus physical or magical damage taken, which share the -50% limit.
+]]--
 
 local roles = {};
 
@@ -187,6 +197,8 @@ roles.Modes = {
     TrueShot = { Stats = { TRUE_SHOT_EFFECT = 2, RACC = 1.5, STORETP = 2, AGI = 0.4, RATT = 0.4 } },
     Velocity = { Stats = { VELOCITY_RATT_BONUS = 3, RACC = 1.5, STORETP = 2, AGI = 0.4, RATT = 0.5 } },
     Velocity_Preshot = { Stats = { VELOCITY_SNAPSHOT_BONUS = 3, SNAPSHOT = 3, RAPID_SHOT = 1.5 }, Caps = { SNAPSHOT = 70 } },
+    Velocity_Preshot_Flurry = { Stats = { VELOCITY_SNAPSHOT_BONUS = 3, SNAPSHOT = 3, RAPID_SHOT = 1.5 }, Caps = { SNAPSHOT = 55 } },
+    Velocity_Preshot_FlurryII = { Stats = { VELOCITY_SNAPSHOT_BONUS = 3, SNAPSHOT = 3, RAPID_SHOT = 1.5 }, Caps = { SNAPSHOT = 40 } },
     DoubleShot = { Stats = { DOUBLE_SHOT_RATE = 3, RACC = 1.5, STORETP = 1.5, AGI = 0.4, RATT = 0.5 } },
     Barrage = { Stats = { BARRAGE_ACC = 3, BARRAGE_COUNT = 30, RACC = 2, RATT = 0.6, AGI = 0.4 } },
 
@@ -210,8 +222,6 @@ roles.Modes = {
 
     -- Beastmaster abilities (Killer Instinct: The Beastmaster Compendium, FFXIAH node 227)
     ReadyPrecast = { Stats = { SIC_READY_RECAST = 5 } },
-    Ready = { Pet = { ACC = 1, ATT = 1, DOUBLE_ATTACK = 1, CRITHITRATE = 0.5 } },
-    Ready_Magic = { Pet = { MATT = 2, MACC = 1.5 } },
     Reward = { Stats = { REWARD_HP_BONUS = 2, MND = 1, REWARD_RECAST = 1 } },
     Charm = { Stats = { CHR = 1, CHARM_CHANCE = 2, MACC = 0.4, CHARM_TIME = 0.5 } },
     Call = { Stats = { JUG_LEVEL_RANGE = 10, CALL_BEAST_DELAY = 2 } },
@@ -244,13 +254,24 @@ roles.Modes = {
     PetRangedWS = { Pet = { RATT = 1, RACC = 0.8, AGI = 0.4, PET_TP_BONUS = 0.02 } },
     PetMab = { Pet = { MATT = 2, MACC = 1, INT = 0.5 } },
     PetAcc = { Pet = { ACC = 2, MACC = 1.5, ATT = 0.3 } },
+    -- Puppetmaster automaton roles. Each role includes the stats it needs for its own activity.
+    PupIdle = { Pet = { REGEN = 2, DMG = -4, DMGPHYS = -2, DMGMAGIC = -2 },
+                PetCaps = { DMG = -50, DMGPHYS = -50, DMGMAGIC = -50 } },
+    PupTank = { Pet = { REGEN = 2, DMG = -6, DMGPHYS = -4, DMGMAGIC = -3, DEF = 0.1, ENMITY = 1,
+                        HASTE_GEAR = 2, ACC = 0.5, STORETP = 1 },
+                PetCaps = { DMG = -50, DMGPHYS = -50, DMGMAGIC = -50, HASTE_GEAR = 25 } },
+    PupMelee = { Pet = { HASTE_GEAR = 4, ACC = 0.8, ATT = 0.5, DOUBLE_ATTACK = 2.2, STORETP = 1.5 },
+                 PetCaps = { HASTE_GEAR = 25 } },
+    PupRanger = { Pet = { RACC = 1.2, RATT = 1, STORETP = 1.5, HASTE_GEAR = 2, DOUBLE_ATTACK = 1 },
+                  PetCaps = { HASTE_GEAR = 25 } },
+    PupMage = { Pet = { MATT = 2, MACC = 1.5, INT = 0.5, REGEN = 0.5, DMG = -1 },
+                PetCaps = { DMG = -50 } },
 };
 
 -- Mode names each kind of job gets.
 roles.Fighter = { 'Idle', 'Idle_Regen', 'Resting', 'Dt', 'Dt_Physical', 'Dt_Magic', 'Movement', 'Tp_Default', 'Tp_Hybrid', 'Tp_Acc', 'Ws_Default' };
--- a support job (WHM, BLM, SCH, GEO, SMN, BRD: Lee, 22 Oct 2026, "their guides will be about maxing
--- that support") gets the standing sets but no fighting or weaponskill set unless a band adds them
-roles.Support = { 'Idle', 'Idle_Regen', 'Resting', 'Dt', 'Dt_Physical', 'Dt_Magic', 'Movement' };
+-- Every support job gets Engaged. Job bands still supply specialist weights and extra modes.
+roles.Support = { 'Idle', 'Idle_Regen', 'Resting', 'Dt', 'Dt_Physical', 'Dt_Magic', 'Movement', 'Tp_Default' };
 roles.Caster = { 'Idle_Refresh', 'Precast', 'Interim' };
 roles.Shooter = { 'Preshot', 'Preshot_Flurry', 'Preshot_FlurryII', 'Midshot', 'Midshot_Acc' };
 roles.Pet = { 'PetTP', 'PetDT', 'PetAtk', 'PetMab', 'PetAcc' };

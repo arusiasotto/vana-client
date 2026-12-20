@@ -24,10 +24,14 @@ function M.summoning_pre(job_sets)
   return M.have("BPDelay", job_sets) or M.have("Precast", job_sets)
 end
 
+local RUNES = { Ignis = true, Gelus = true, Flabra = true, Tellus = true, Sulpor = true, Unda = true, Lux = true,
+  Tenebrae = true }
+
 -- Job abilities and similar (category 7 and 9): { precast, midcast } set names.
 function M.job_ability(a, job_sets, modes)
   if not a or not a.name then return nil, nil end
   local name = a.name
+  if RUNES[name] then return nil, nil end
   local n = vplan.WsSetName(name)
   local h = M.have
   local rtype = a.recast_id and lac_types[a.recast_id]

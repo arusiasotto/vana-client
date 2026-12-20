@@ -1,17 +1,13 @@
--- Trust gear window (/vanatrust, /vt): lineups tab first, then gear sets.
+-- Trust window (/vanatrust, /vt): Lineups tab first, then Trusts (server gear + abilities + lead).
 
 local trusts = require("src.trusts")
-local bridge = require("src.bridge")
-local bags = require("src.bags")
-local grid = require("src.equip_grid")
 local lineups = require("src.lineups")
 local control = require("src.control")
-local pick = require("src.build.pick")
 
 local M = {}
 M.WIN = "vc-vanatrust"
-local TAB_LINEUP, TAB_GEAR = 1, 2
-local view = { tab = TAB_LINEUP, trust = 1, set = 1, slot = nil, uses_top = 0,
+local TAB_LINEUP, TAB_TRUSTS = 1, 2
+local view = { tab = TAB_LINEUP, trust = 1, uses_top = 0,
   lineup_at = 1, lineup_name = "", lineup_slots = { "", "", "", "", "" } }
 
 local function summon_n()
@@ -37,54 +33,29 @@ local function picker_button(id, label, text, tip, tab)
   }, tab)
 end
 
-local function say_line(text) chat.add("Trust gear: " .. text) end
-
-local SLOT_LABEL = { [0] = "Main", "Sub", "Range", "Ammo", "Head", "Body", "Hands", "Legs", "Feet", "Neck", "Waist",
-  "L. Ear", "R. Ear", "L. Ring", "R. Ring", "Back" }
-M.USES_GAP = 12
-M.USES_W = 260
+local function say_line(text) chat.add("Trust: " .. text) end
 
 local GOOD, FAIR = { 240, 170, 60, 255 }, { 230, 220, 110, 255 }
 local OFF = { 150, 150, 150, 255 }
 local MUTED = { 140, 140, 140, 255 }
-local DIVIDER = { 100, 95, 85, 140 }
+local INK = { 220, 220, 220, 255 }
 
-local ROW_H = 17
-local USES_HEAD = 36
+local ROW_H = 18
+local USES_HEAD = 26
+local USES_H = 270
 local use_hits = {}
 local LINEUP_ROW = 18
 local lineup_slot_hits = {}
-local POLL_BUILD, POLL_OTHER = 1.0, 0.5
+local POLL_INTERVAL = 0.5
 local poll_last_stamp, poll_last_draw = nil, 0
 local redraw_queued = false
-local UI_SHARE = 0.0015
-local item_ids_cache_sig, item_ids_by_name = nil, nil
 
-local function pace_ui()
-  local t0 = clock()
-  local prev = pick.pace
-  pick.pace = function()
-    if clock() - t0 > UI_SHARE then
-      sleep_frames(1)
-      t0 = clock()
-    end
-  end
-  return function() pick.pace = prev end
-end
-
-function M.apply_layout_scale()
-  local pct = settings.get("grid_scale")
-  if pct == nil then pct = 150 end
-  return grid.configure(pct / 100)
-end
-
-function M.canvas_w()
-  return M.USES_GAP + M.USES_W + grid.SIZE + 40
-end
-
--- One width for both tabs (Gear needs the canvas); avoids the panel jumping when content or help text changes.
 function M.window_width()
-  return math.max(M.canvas_w() + 32, 480)
+  return 480
+end
+
+local function panel_w()
+  return M.window_width() - 48
 end
 
 local function current()
@@ -94,106 +65,54 @@ local function current()
   return list[view.trust], list
 end
 
-local function set_entry(t)
-  local plan = trusts.plan_of(t)
-  if #plan == 0 then return nil, plan end
-  view.set = math.max(1, math.min(view.set, #plan))
-  return plan[view.set], plan
-end
-
-local function rebuild_item_id_cache()
-  local sig = bags.sig()
-  if sig == item_ids_cache_sig and item_ids_by_name then return end
-  item_ids_cache_sig, item_ids_by_name = sig, {}
-  for _, o in ipairs(bags.owned()) do
-    pick.pace()
-    if o.name and o.id and not item_ids_by_name[o.name] then item_ids_by_name[o.name] = o.id end
-  end
-end
-
-local function id_of_name(name)
-  if not name or name == "-" then return nil end
-  rebuild_item_id_cache()
-  return item_ids_by_name[name]
-end
-
-local function trust_grid(t, entry)
-  local final = trusts.final_of_set(t, entry.key)
-  local ids, labels, tips, hand = {}, {}, {}, {}
-  for slot = 0, 15 do
-    local piece = final[slot]
-    local slot_name = bridge.slot_name(slot)
-    local mine = trusts.own_pick(t, entry.name, slot_name)
-    local title = SLOT_LABEL[slot]
-    if piece and piece ~= "-" then
-      ids[slot] = id_of_name(piece)
-      labels[slot] = piece
-      local note = mine == "remove" and "Slot left empty by you." or (mine and "Picked by you." or "")
-      tips[slot] = { title = title, text = piece .. (note ~= "" and (" — " .. note) or "") }
-      if mine then hand[slot] = true end
-    else
-      tips[slot] = { title = title, text = mine == "remove" and "Empty by your choice." or "Empty" }
-    end
-  end
-  return grid.draw({ ids = ids, labels = labels, tips = tips, hand = hand, selected = view.slot }, grid.SIZE)
-end
-
-local function uses_x0()
-  return grid.SIZE + M.USES_GAP
-end
-
 local function uses_visible_rows()
-  return math.max(1, math.floor((grid.SIZE - USES_HEAD - 10) / ROW_H))
+  return math.max(1, math.floor((USES_H - USES_HEAD - 6) / ROW_H))
 end
 
-local function draw_uses_panel(t, out)
-  local x0, panel_w = uses_x0(), M.USES_W
+local function draw_uses_panel(t)
+  local w = panel_w()
+  local out = {}
+  use_hits = {}
+  if not t then
+    out[#out + 1] = { type = "text", x = 4, y = 8, text = "No summoned Trusts in this party.", size = 1, colour = MUTED }
+    return out, 0, 0
+  end
+  local i = trusts.info_of(t)
   local uses = trusts.uses_of(t)
   local vis = uses_visible_rows()
   local max_top = math.max(0, #uses - vis)
   view.uses_top = math.max(0, math.min(view.uses_top or 0, max_top))
 
-  use_hits = {}
+  out[#out + 1] = { type = "text", x = 4, y = 4,
+    text = "Click an action to toggle it on/off (!trustuse). Grey = off.", size = 1, colour = MUTED }
 
-  out[#out + 1] = { type = "line", x1 = x0 - 6, y1 = 4, x2 = x0 - 6, y2 = grid.SIZE - 4, width = 1, colour = DIVIDER }
-  out[#out + 1] = { type = "text", x = x0, y = 4, text = "Uses", size = 1, colour = { 220, 220, 220, 255 } }
-  out[#out + 1] = { type = "text", x = x0, y = 18, text = "Click to toggle (grey = off)", size = 1, colour = MUTED }
-
+  if not i or not i.uses_ready then
+    out[#out + 1] = { type = "text", x = 4, y = USES_HEAD,
+      text = "Asking the server what " .. (t.name or "this Trust") .. " uses…", size = 1, colour = MUTED }
+    return out, 0, 0
+  end
   if #uses == 0 then
-    out[#out + 1] = { type = "text", x = x0, y = USES_HEAD, text = "Waiting for the server…", size = 1, colour = MUTED }
-    return
+    out[#out + 1] = { type = "text", x = 4, y = USES_HEAD, text = "Uses only its weapon.", size = 1, colour = MUTED }
+    return out, 0, 0
   end
 
+  local col_w = math.floor(w / 2)
   for row = 1, vis do
     local idx = view.uses_top + row
     local u = uses[idx]
     if not u then break end
     local y = USES_HEAD + (row - 1) * ROW_H
-    local ink = u.off and OFF or { 220, 220, 220, 255 }
+    local ink = u.off and OFF or INK
     local label = trusts.pretty(u.name)
-    local tip = (u.off and "Off — click to turn on." or "On — click to turn off.") .. "  " .. (u.kind or "")
-    out[#out + 1] = { type = "tip", x = x0, y = y, w = panel_w, h = ROW_H - 2, title = label, text = tip }
-    out[#out + 1] = { type = "text", x = x0 + 2, y = y + 2, text = label, size = 1, colour = ink }
-    use_hits[#use_hits + 1] = { index = idx, x = x0, y = y, w = panel_w, h = ROW_H - 2 }
+    local kind = u.kind and u.kind ~= "" and (" (" .. u.kind .. ")") or ""
+    local tip = (u.off and "Off — click to turn on." or "On — click to turn off.") .. kind
+    out[#out + 1] = { type = "tip", x = 0, y = y, w = w, h = ROW_H - 2, title = label, text = tip }
+    out[#out + 1] = { type = "text", x = 4, y = y + 2, text = label, size = 1, colour = ink }
+    out[#out + 1] = { type = "text", x = col_w + 4, y = y + 2, text = u.off and "off" or (u.kind or "on"),
+      size = 1, colour = u.off and OFF or MUTED }
+    use_hits[#use_hits + 1] = { index = idx, x = 0, y = y, w = w, h = ROW_H - 2 }
   end
-end
-
-local function trust_body(t, entry)
-  if not entry then return {} end
-  local out = trust_grid(t, entry)
-  draw_uses_panel(t, out)
-  return out
-end
-
-local function slot_detail(t, entry)
-  if view.slot == nil then return "Click a slot in the grid to pick a piece for this trust's set." end
-  if not entry then return "" end
-  local final = trusts.final_of_set(t, entry.key)
-  local piece = final[view.slot] or "-"
-  local slot_name = bridge.slot_name(view.slot)
-  local mine = trusts.own_pick(t, entry.name, slot_name)
-  local note = mine == "remove" and " (empty by your choice)" or (mine and " (picked by you)" or "")
-  return SLOT_LABEL[view.slot] .. ": " .. piece .. note
+  return out, #uses, vis
 end
 
 local function describe(t)
@@ -204,11 +123,10 @@ local function describe(t)
   local n = #trusts.uses_of(t)
   local sub = t.sub ~= "" and t.sub or "no support job"
   if not i.uses_ready then
-    return string.format("%s: %s%d / %s — waiting for !trustuse info (action list).", i.name ~= "" and i.name or t.name,
-      t.job, t.level, sub), FAIR
+    return string.format("%s: %s%d / %s — waiting for !trustuse info (action list).",
+      i.name ~= "" and i.name or t.name, t.job, t.level, sub), FAIR
   end
-  return string.format("%s: %s%d / %s, %d actions it uses.", i.name ~= "" and i.name or t.name, t.job, t.level, sub, n),
-    nil
+  return string.format("%s: %s%d / %s, %d actions.", i.name ~= "" and i.name or t.name, t.job, t.level, sub, n), nil
 end
 
 local function hit_uses(x, y)
@@ -218,7 +136,7 @@ local function hit_uses(x, y)
 end
 
 local function lineup_canvas_w()
-  return math.max(320, M.window_width() - 48)
+  return math.max(320, panel_w())
 end
 
 local function hit_lineup_row(y)
@@ -253,12 +171,11 @@ local function lineup_slots_draw()
     local y = LINEUP_ROW * i + 2
     local n = view.lineup_slots[i]
     local spell = (n and n ~= "" and n or nil)
-    out[#out + 1] = { type = "text", x = 4, y = y, text = tostring(i), size = 1, colour = { 220, 220, 220, 255 } }
+    out[#out + 1] = { type = "text", x = 4, y = y, text = tostring(i), size = 1, colour = INK }
     out[#out + 1] = { type = "text", x = 40, y = y, text = spell or "(empty)", size = 1,
-      colour = spell and { 220, 220, 220, 255 } or MUTED }
+      colour = spell and INK or MUTED }
     if spell then
-      add_lead_mark(out, lead_x + 4, y,
-        lead and lineups.same_spell(lead, spell))
+      add_lead_mark(out, lead_x + 4, y, lead and lineups.same_spell(lead, spell))
     end
     lineup_slot_hits[i] = { x = 0, y = LINEUP_ROW * i, w = w, h = LINEUP_ROW }
   end
@@ -284,14 +201,6 @@ local function set_lineup_lead(row, redraw)
     say_line((who or trust) .. " is trust leader (!trustlead)")
   end
   redraw()
-end
-
-local function pick_lineup_slot_menu(redraw)
-  local labels = {}
-  for i = 1, summon_n() do labels[i] = ("Slot %d"):format(i) end
-  ui.menu(labels, function(i)
-    if i then pick_lineup_slot(i, redraw) end
-  end)
 end
 
 local function lineup_index(names, name)
@@ -333,6 +242,14 @@ local function pick_lineup_slot(row, redraw)
   end)
 end
 
+local function pick_lineup_slot_menu(redraw)
+  local labels = {}
+  for i = 1, summon_n() do labels[i] = ("Slot %d"):format(i) end
+  ui.menu(labels, function(i)
+    if i then pick_lineup_slot(i, redraw) end
+  end)
+end
+
 local function lineup_name_text()
   if ui.is_open(M.WIN) then
     local ok, v = pcall(ui.get, M.WIN, "l_name")
@@ -349,7 +266,7 @@ local function lineup_elements()
   local nsum = summon_n()
   sync_lineup_slots()
   local name_text = lineup_name_text()
-  local out = {
+  return {
     page({ type = "text", id = "l_info",
       text = string.format(
         "Summon slots: %d. Learned trust spells: %d (game.spells, ids 896–1023). Lineups use the first %d slots.",
@@ -370,84 +287,51 @@ local function lineup_elements()
     page({ type = "buttons", id = "l_engage", label = "Engage", items = { "On", "Off", "Ask" } }, TAB_LINEUP),
     page({ type = "buttons", id = "l_lead", label = "Leader", items = { "First called" } }, TAB_LINEUP),
   }
-  return out
 end
 
 function M.draw()
-  local done = pace_ui()
-  M.apply_layout_scale()
   local t, list = current()
   local names = {}
   for i, u in ipairs(list) do names[i] = string.format("%s (%s%d)", u.name, u.job, u.level) end
-  local entry, plan = t and set_entry(t) or nil, t and trusts.plan_of(t) or {}
-  if t and entry then trusts.want_set_visible(t, entry) end
-  local built_n, built_total = 0, 0
-  if t then built_n, built_total = trusts.build_progress(t) end
-  local labels = {}
-  for i, e in ipairs(plan) do labels[i] = e.name end
-  local info_text, info_colour = t and describe(t) or "No trusts in the party. Call one and its sets appear here.", nil
+  local info_text, info_colour = t and describe(t) or "No trusts in the party. Call one to toggle its actions or set it as leader.", nil
   local b_queue = trusts.queued()
-  local body_w = grid.SIZE + M.USES_GAP + M.USES_W
+  local uses_draw, total_uses, vis_uses = draw_uses_panel(t)
   local els = {
-    { type = "tabs", id = "tabs", items = { "Lineups", "Gear" }, at = view.tab },
+    { type = "tabs", id = "tabs", items = { "Lineups", "Trusts" }, at = view.tab },
   }
   for _, e in ipairs(lineup_elements()) do els[#els + 1] = e end
+
   els[#els + 1] = picker_button("t_trust", "Trust", names[view.trust] or (#names == 0 and "-" or names[1]),
-    "Trusts in your party — click to switch.", TAB_GEAR)
-  els[#els + 1] = page({ type = "text", id = "t_info", text = info_text, colour = info_colour or false }, TAB_GEAR)
-  local set_label = labels[view.set] or (#labels == 0 and "-" or labels[1])
-  els[#els + 1] = picker_button("t_set", "Set", set_label, "Sets for this trust — click to switch.", TAB_GEAR)
-  els[#els + 1] = page({ type = "text", id = "t_when", text = entry and ("Worn for " .. entry.when .. ".") or (t and trusts.info_of(t) and
-    (#plan == 0 and "Building sets from your bags (item index may still be warming)…"
-      or "Pick a set when the list fills in.") or "Waiting for the server's answer."),
-    dim = true }, TAB_GEAR)
-  els[#els + 1] = page({ type = "text", id = "t_build", text = t and built_total > 0 and
-    ("Sets built for this trust: " .. built_n .. " / " .. built_total) or "", dim = true }, TAB_GEAR)
-  els[#els + 1] = page({ type = "canvas", id = "t_gear", w = body_w, h = grid.SIZE,
-    draw = entry and trust_body(t, entry) or {} }, TAB_GEAR)
-  els[#els + 1] = page({ type = "text", id = "t_slot_detail", text = entry and slot_detail(t, entry) or "", dim = true },
-    TAB_GEAR)
-  els[#els + 1] = page({ type = "text", id = "t_status", text = b_queue > 0 and (b_queue .. " line" .. (b_queue == 1 and "" or "s")
-    .. " waiting to go to the server.")
-    or (built_total > 0 and built_n < built_total and
-      ("Built " .. built_n .. "/" .. built_total .. " sets for this trust — grid fills as sets finish."))
-    or (entry and next(trusts.final_of_set(t, entry.key)) and "Everything has been sent.")
-    or (built_total > 0 and "Waiting for this set's gear (use Rebuild trusts or wait a few seconds).")
-    or "Everything has been sent.", colour = b_queue > 0 and FAIR or GOOD }, TAB_GEAR)
-  els[#els + 1] = page({ type = "buttons", id = "t_actions", items = { "Send all again", "Rebuild trusts", "Reset set" } },
-    TAB_GEAR)
+    "Trusts in your party — click to switch.", TAB_TRUSTS)
+  els[#els + 1] = page({ type = "buttons", id = "t_lead", label = "Party lead",
+    items = { "Set as lead", "First called" },
+    tip = "Server accepts only your own summoned Trust as leader (!trustlead)." }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "text", id = "t_info", text = info_text, colour = info_colour or false }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "canvas", id = "t_uses", w = panel_w(), h = USES_H,
+    draw = uses_draw, tip = "Click an ability/spell to toggle it (!trustuse)." }, TAB_TRUSTS)
+  if total_uses > vis_uses then
+    els[#els + 1] = page({ type = "buttons", id = "t_uses_scroll", label = "Abilities",
+      items = { "Up", "Down" } }, TAB_TRUSTS)
+  end
+  els[#els + 1] = page({ type = "text", id = "t_gear_info",
+    text = "Server gear: the server picks each Trust's gear from what you carry and are not wearing.",
+    dim = true }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "buttons", id = "t_gear", label = "Auto gear",
+    items = { "Auto gear on", "Auto gear off" },
+    tip = "Sends !trustgear auto on or !trustgear auto off." }, TAB_TRUSTS)
+  els[#els + 1] = page({ type = "text", id = "t_status",
+    text = b_queue > 0 and (b_queue .. " line" .. (b_queue == 1 and "" or "s") .. " waiting to go to the server.")
+      or (trusts.auto_gear_state() == true and "Server auto gear: On (last sent)."
+        or trusts.auto_gear_state() == false and "Server auto gear: Off (last sent)."
+        or "Ready."),
+    colour = b_queue > 0 and FAIR or GOOD }, TAB_TRUSTS)
+
   ui.window(M.WIN, {
     title = "Vanadreams trusts",
     width = M.window_width(),
-    help = "Lineups: click a row with a trust to toggle Lead (check in the box); empty row picks a spell; Set trust changes a slot.",
+    help = "Lineups: click a row with a trust to toggle Lead; empty row picks a spell. Trusts: toggle abilities (!trustuse) and server auto gear (!trustgear auto on|off).",
     elements = els,
   })
-  done()
-end
-
-local function choose_slot(slot, redraw)
-  local t = current()
-  local entry = t and set_entry(t)
-  if not entry then return end
-  timer.after(0, function()
-    local restore = pace_ui()
-    local cands = trusts.alternatives(t, entry.name, slot)
-    restore()
-    local items = { "Automatic", "Empty" }
-    for _, c in ipairs(cands) do items[#items + 1] = c.name end
-    ui.menu(items, function(i)
-      if not i then return end
-      local slot_name = bridge.slot_name(slot)
-      if i == 1 then
-        trusts.set_pick(t, entry.name, slot_name, nil)
-      elseif i == 2 then
-        trusts.set_pick(t, entry.name, slot_name, "remove")
-      else
-        trusts.set_pick(t, entry.name, slot_name, cands[i - 2].name)
-      end
-      redraw()
-    end)
-  end)
 end
 
 function M.install()
@@ -538,57 +422,31 @@ function M.install()
       end
       ui.menu(menu_labels, function(i)
         if not i then return end
-        view.trust, view.set, view.slot, view.uses_top = i, 1, nil, 0
+        view.trust, view.uses_top = i, 0
         redraw()
       end)
-    elseif e.kind == "press" and e.id == "t_set" then
-      local t = current()
-      if not t then return end
-      local plan = trusts.plan_of(t)
-      if #plan == 0 then return end
-      local menu_labels = {}
-      for i, ent in ipairs(plan) do menu_labels[i] = ent.name end
-      ui.menu(menu_labels, function(i)
-        if not i then return end
-        view.set, view.slot = i, nil
-        local entry = set_entry(t)
-        if entry then trusts.want_set_visible(t, entry) end
-        redraw()
-      end)
-    elseif e.kind == "click" and e.id == "t_gear" and e.button == "left" then
-      local x0 = uses_x0()
-      if e.x >= x0 - 8 then
-        local h = hit_uses(e.x, e.y)
-        if h and h.index then
-          local t = current()
-          local u = t and trusts.uses_of(t)[h.index]
-          if u then trusts.set_off(t, u.name, not u.off) end
-          redraw()
-        end
-      else
-        local slot = grid.hit(e.x, e.y)
-        if slot then
-          view.slot = slot
-          redraw()
-          choose_slot(slot, redraw)
-        end
-      end
-    elseif e.kind == "press" and e.id == "t_actions" then
-      local t = current()
-      local entry = t and set_entry(t)
+    elseif e.kind == "press" and e.id == "t_lead" then
       if e.index == 1 then
-        trusts.send_all()
-        redraw()
+        local t = current()
+        if t then control.trustlead_id(t.id) end
       elseif e.index == 2 then
-        local te = current()
-        local en = te and set_entry(te)
-        if te and en then trusts.want_set_visible(te, en) end
-        trusts.rebuild()
-        redraw()
-      elseif e.index == 3 and entry then
-        trusts.reset_set(t, entry.name)
+        control.trustlead({ "first" })
+      end
+    elseif e.kind == "click" and e.id == "t_uses" and e.button == "left" then
+      local h = hit_uses(e.x, e.y)
+      if h and h.index then
+        local t = current()
+        local u = t and trusts.uses_of(t)[h.index]
+        if u then trusts.set_off(t, u.name, not u.off) end
         redraw()
       end
+    elseif e.kind == "press" and e.id == "t_uses_scroll" then
+      local step = math.max(1, math.floor(uses_visible_rows() / 2))
+      view.uses_top = (view.uses_top or 0) + (e.index == 1 and -step or step)
+      redraw()
+    elseif e.kind == "press" and e.id == "t_gear" then
+      trusts.auto_gear(e.index == 1)
+      redraw()
     end
   end)
 end
@@ -619,30 +477,30 @@ function M.poll_stamp()
   if lineups.busy() then return ("l:%s"):format(tostring(lineups.busy())) end
   local q = trusts.queued()
   if q > 0 then return ("q:%d"):format(q) end
-  if view.tab ~= TAB_GEAR then return nil end
+  if view.tab ~= TAB_TRUSTS then return nil end
   local list = trusts.called()
   if #list == 0 then return nil end
   local parts = {}
-  for ti, t in ipairs(list) do
-    local n, total = trusts.build_progress(t)
-    parts[#parts + 1] = ("%d:%d:%d"):format(t.id, n, total)
-    if ti == view.trust then
-      local p = trusts.plan_of(t)
-      parts[#parts + 1] = ("v:%d:%d"):format(view.set, #p)
-    end
+  for _, t in ipairs(list) do
+    local i = trusts.info_of(t)
+    parts[#parts + 1] = ("%d:%s:%d"):format(t.id, i and i.uses_ready and "1" or "0", #(trusts.uses_of(t)))
   end
   return table.concat(parts, ",")
 end
 
 function M.poll_interval()
-  if view.tab == TAB_GEAR then
-    local t = current()
-    if t then
-      local n, total = trusts.build_progress(t)
-      if total > 0 and n < total then return POLL_BUILD end
-    end
+  return POLL_INTERVAL
+end
+
+function M.needs_poll()
+  if lineups.busy() then return true end
+  if trusts.queued() > 0 then return true end
+  if view.tab ~= TAB_TRUSTS then return false end
+  for _, t in ipairs(trusts.called()) do
+    local i = trusts.info_of(t)
+    if not i or not i.uses_ready then return true end
   end
-  return POLL_OTHER
+  return false
 end
 
 function M.poll_tick()
@@ -656,22 +514,6 @@ function M.poll_tick()
   if stamp == poll_last_stamp then return end
   poll_last_stamp, poll_last_draw = stamp, now
   M.redraw()
-end
-
--- Full ui.window() rebuild is expensive and resets inputs unless we ui.get them back; poll only while something moves.
-function M.needs_poll()
-  if lineups.busy() then return true end
-  if trusts.queued() > 0 then return true end
-  if view.tab ~= TAB_GEAR then return false end
-  local list = trusts.called()
-  if #list == 0 then return false end
-  for _, t in ipairs(list) do
-    local n, total = trusts.build_progress(t)
-    if total > 0 and n < total then return true end
-    local i = trusts.info_of(t)
-    if i and #trusts.plan_of(t) == 0 and i.uses_ready then return true end
-  end
-  return false
 end
 
 return M

@@ -41,7 +41,7 @@ return {
         { To = 99, Tweaks = {
             Tp_Default = { Stats = { DOUBLE_ATTACK = 2.2, STORETP = 1.5, ACC = 0.6 } },     -- Community guide: DA to 72-100%, gear haste 25%, Store TP, accuracy pieces
             Tp_Hybrid = { Stats = { PDT = -3, MDT = -2 } },                                 -- Community guide: the hybrid is full Sakpata
-            Dt = { Stats = { PDT = -12, MEVA = 0.15 } },                                    -- Community guide: DT -50% first, magic evasion second
+            Dt = { Stats = { PDT = -12, MDT = -12, DMG = -12, MEVA = 0.15 } },              -- Community guide: physical and magical DT -50% first, magic evasion second
             Ws_Default = { Stats = { STR = 1.2, ALL_WSDMG_ALL_HITS = 3, ATT = 0.5 } },      -- Community guide: "as much STR and Weapon Skill Damage as possible", attack until capped
         } },
     },

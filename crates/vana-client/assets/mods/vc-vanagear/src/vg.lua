@@ -23,7 +23,7 @@ M.LINES = {
   { "/vg stage [on | off]", "precast, then interim safety gear while casting, then the spell's set just before it lands (on by default)" },
   { "/vg kite [on | off]", "movement gear over everything else: run a monster around while it holds its target" },
   { "/vg th [on | off]", "treasure hunter gear over everything else" },
-  { "/vg idle auto | regen | refresh | speed", "standing still: auto puts regen on below 60% HP and refresh below 70% MP" },
+  { "/vg idle auto | regen | refresh | speed | plain", "standing still: auto puts regen on below 60% HP and refresh below 70% MP; plain never swaps for either" },
   { "/vg pet tp | dt | acc", "what your gear does for your pet while it fights" },
   { "/vg lock <slot | all>, /vg unlock <slot | all>", "keep a slot as you have it: nothing equips it, saved for this job" },
   { "/vg weapon main | sub | range <item | none>", "your weapon in every set (none: leave the slot alone)" },
@@ -132,7 +132,7 @@ function M.command(args, ctx)
     run.rebuild()
     say("Treasure hunter gear " .. (modes.th and "on" or "off") .. ".")
   elseif cmd == "idle" then
-    local pick = ({ auto = "auto", regen = "regen", refresh = "refresh", speed = "speed" })[arg] or "auto"
+    local pick = ({ auto = "auto", regen = "regen", refresh = "refresh", speed = "speed", plain = "plain" })[arg] or "auto"
     modes.idle = pick ~= "auto" and pick or nil
     run.rebuild()
     say("Idle: " .. pick .. ".")

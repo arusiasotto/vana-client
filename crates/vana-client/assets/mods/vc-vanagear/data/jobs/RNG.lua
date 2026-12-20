@@ -40,11 +40,12 @@ return {
     Bands = {
         { To = 30, Tweaks = {
             Midshot = { Stats = { RACC = 2, STR = 0.5, RATT = 0.2, CRITHITRATE = 0, STORETP = 1 } },       -- Tyson: ranged accuracy first, STR next, ranged attack least; crits "don't bother"
-            Preshot = { Stats = { RAPID_SHOT = 2, SNAPSHOT = 1 } },                                        -- Tyson: Rapid Shot from 15; no Snapshot gear before 71
+            Preshot = { Stats = { RAPID_SHOT = 2, SNAPSHOT = 0 } },                                        -- Tyson: Rapid Shot from 15; no Snapshot gear before 71
+            Ws_Default = { Stats = { RACC = 1, STR = 1, AGI = 0.5, RATT = 0.25, ACC = 0, DEX = 0 } },     -- ranged weaponskills need ranged accuracy
         } },
         { To = 60, Tweaks = {
             Midshot = { Stats = { RACC = 2, STR = 0.6, RATT = 0.2, CRITHITRATE = 0, STORETP = 1.5 } },     -- Tyson: ranged accuracy's "MASSIVE effect"; Radiënt: ignore ranged attack
-            Preshot = { Stats = { RAPID_SHOT = 2, SNAPSHOT = 1 } },                                        -- the Equipment Guide: Hunter's Beret at 54
+            Preshot = { Stats = { RAPID_SHOT = 2, SNAPSHOT = 0 } },                                        -- the Equipment Guide: Hunter's Beret at 54
             Ws_Default = { Stats = { RACC = 0.8, STR = 1, AGI = 0.5, RATT = 0.25, ACC = 0, DEX = 0 } },    -- Radiënt: STR the top weaponskill modifier, AGI 30% on Marksmanship; Tyson: Sidewinder needs accuracy
         } },
         { To = 75, Tweaks = {

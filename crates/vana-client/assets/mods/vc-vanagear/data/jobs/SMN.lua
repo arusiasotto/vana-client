@@ -3,9 +3,8 @@
 
     Which kinds of sets this job gets, and any weight that differs from vg\roles.lua. A weight
     here replaces the one in roles.lua for that stat; 0 turns the stat off for this job. Bands
-    are level ranges (M401): the band the player's level falls in is laid over Tweaks. No
-    fighting set for the master: no guide gives melee priorities ("don't be afraid when
-    soloing to help your pet out with some melee" is all).
+    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Engaged
+    uses the shared melee weights alongside the job-specific support sets.
 
     Read 22 Oct 2026 against:
     - FFXIclopedia, Summoner Equipment Guide by Alamoth (1-75, per slot with reasons) and
@@ -20,8 +19,8 @@
       Torque for avatar magic attack and attack.
     - BG-wiki, The Heretical Art: Comprehensive Summoner Guide and its Equipment page (2017-
       2022, level 99): "primarily a damage dealer with support duties"; idle skill about 537,
-      perpetuation -14 (the cap), Refresh 10-11, haste; blood pact delay I capped at -15 s and
-      II at -6 s with skill for the Favor tiers; physical pacts accuracy, attack, pact damage,
+      perpetuation -14 (the cap), Refresh 10-11, haste; blood pact delay I and II capped at
+      -15 s each, with skill for the Favor tiers; physical pacts accuracy, attack, pact damage,
       double attack, crit; magical pacts magic attack, magic damage, magic accuracy, pact
       damage; enfeebling pacts skill and magic accuracy; enhancing pacts skill; fast cast 80%
       on /RDM; cure potency 50%.

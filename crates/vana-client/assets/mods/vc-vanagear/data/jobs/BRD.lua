@@ -3,8 +3,8 @@
 
     Which kinds of sets this job gets, and any weight that differs from vg\roles.lua. A weight
     here replaces the one in roles.lua for that stat; 0 turns the stat off for this job. Bands
-    are level ranges (M401): the band the player's level falls in is laid over Tweaks. The
-    fighting set comes in at 76, where the one guide that has a melee section is. Song is the
+    are level ranges (M401): the band the player's level falls in is laid over Tweaks. Engaged
+    uses shared melee weights until the job-specific tweaks at 76. Song is the
     buff songs; SongDebuff (Elegy, Lullaby, Requiem, Threnody, Finale) is the songs that must
     land, split off for this job.
 

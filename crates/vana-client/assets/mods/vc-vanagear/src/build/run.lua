@@ -2,6 +2,7 @@
 
 local core = require("src.core")
 local pick = require("src.build.pick")
+local server = require("src.build.server")
 local sets = require("src.build.sets")
 local wslist = require("src.build.ws")
 local blu = require("src.build.blu")
@@ -55,7 +56,7 @@ M.H = {
 
 -- Equipment item ids (armour and weapons).
 M.RANGES = { { 0x2800, 0x3FFF }, { 0x4000, 0x59FF }, { 0x5A00, 0x6FFF } }
-M.SLICE = 250
+M.SLICE = 120
 
 local state = {
   index = {}, next_id = nil, range = 1, ready = false,
@@ -102,10 +103,17 @@ local function gear_cache_key()
   return cache.gear_key(state)
 end
 
+local build_dirty, build_persist_count = false, 0
+
 local function persist_cache()
   if not state.job or not state.cands_ready or not next(state.built or {}) then return end
   state.cache_key = gear_cache_key()
   cache.write_job(state, state.built)
+  build_dirty, build_persist_count = false, 0
+end
+
+function M.flush_cache()
+  if build_dirty then persist_cache() end
 end
 
 local function try_load_cache()
@@ -274,9 +282,9 @@ function M.plan_entry(name)
   return by and by[name]
 end
 
-function M.set_def(name)
+function M.set_def(name, no_plan)
   if M.H.engine() and state.job then
-    local d = engine.def(name, ctx())
+    local d = engine.def(name, ctx(), no_plan)
     if d then return d end
   end
   local id = name:match("^WS:(%d+)$")
@@ -302,8 +310,20 @@ local function catalogue_sets_key(job)
     modes.idle or "", modes.hybrid and "h" or "", modes.acc and "a" or "", table.concat(bits, ",") }, "|")
 end
 
+local list_ref, list_map = nil, {}
+local function job_sets_map(job)
+  local list = M.job_sets(job)
+  if list ~= list_ref then
+    list_ref = list
+    list_map = {}
+    for _, s in ipairs(list) do list_map[s] = true end
+  end
+  return list_map
+end
+
 local function clear_sets_list_cache()
   sets_list_cache.job, sets_list_cache.key, sets_list_cache.list, sets_list_cache.by = nil, nil, nil, nil
+  list_ref = nil
 end
 
 -- The job's sets in the window's order: vanagear's plan.For for the job, subjob and weapons you have right now.
@@ -386,7 +406,11 @@ function M.build(name)
   if state.build_track and state.build_track.active then
     state.build_track.done[name] = true
   end
-  persist_cache()
+  build_dirty = true
+  build_persist_count = build_persist_count + 1
+  if (#state.queue == 0 and not state.queue_fill) or build_persist_count >= 16 then
+    persist_cache()
+  end
   return r
 end
 
@@ -504,17 +528,18 @@ end
 
 -- Every bag: for //vg and Rebuild. Yields so it stays inside the time budget (default: paced).
 function M.refresh_bags(paced)
-  local t0 = clock()
-  M.set_frame_pace(function()
-    if paced == false then return end
-    if clock() - t0 > 0.0015 then
-      if pcall(sleep_frames, 1) then
-        t0 = clock()
-      end
-    end
+  if paced ~= false and not server.ready() then return end
+  if paced == false then
+    M.set_frame_pace()
+    apply_bag_scan()
+    return
+  end
+  pick.with_pacer(0.0015, function()
+    M.set_frame_pace(pick.pace)
+    local ok, err = pcall(apply_bag_scan)
+    M.set_frame_pace()
+    if not ok then error(err, 0) end
   end)
-  apply_bag_scan()
-  M.set_frame_pace()
 end
 
 function M.refresh(opts)
@@ -591,21 +616,17 @@ local function candidates_step()
   return true
 end
 
--- One step of the work: a slice of the index; then candidates slot by slot; plan.For off the UI; one set from the queue.
--- Returns true while there is work left.
+-- One step of the work: prepare the server item table in small slices; check cached sets; plan.For off the UI;
+-- lazily warm index/candidates only when sets are not already cached; one set from the queue.
 function M.step()
   if not M.H.on() then return false end
-  if not state.ready then
-    index_step()
-    if state.ready and state.cands_phase == nil then reset_candidates() end
-    return true
+  if not server.ready() then
+    if not server.prepare_step(0.0015) then return true end
   end
-  if not state.job then return false end
-  if not state.cands_ready and candidates_step() then return true end
-  if state.want_cache then
+  if state.want_cache and state.job and state.owned_sig and state.owned_sig ~= "" then
     if try_load_cache() then
       state.want_cache = false
-    elseif state.owned_sig and state.owned_sig ~= "" then
+    else
       local saved = cache.saved_sig(state.job)
       if not saved or not cache.sigs_match(state.owned_sig, saved) then
         state.want_cache = false
@@ -613,6 +634,19 @@ function M.step()
     end
   end
   if plan_step() then return true end
+  local have_cached = next(state.built or {}) ~= nil and state.cache_key == gear_cache_key()
+  local need_warmup = not have_cached or state.build_all or state.queue_fill or #state.queue > 0
+  if not state.ready then
+    if not need_warmup then return false end
+    index_step()
+    if state.ready and state.cands_phase == nil then reset_candidates() end
+    return true
+  end
+  if not state.job then return false end
+  if not state.cands_ready then
+    if not need_warmup then return false end
+    if candidates_step() then return true end
+  end
   if queue_fill_step() then return true end
   if #state.queue > 0 then
     local name = table.remove(state.queue, 1)
@@ -644,11 +678,11 @@ function M.pump_idle(limit)
   end
 end
 
--- The worker: steps the work in the background, yielding when its share of a frame is used.
-local SHARE = 0.0015
+-- The worker: steps the work in the background, yielding well under the 2 ms Lua soft cap.
+local SHARE = 0.0007
 function M.worker()
   local t0 = clock()
-  pick.pace = function()
+  local worker_pace = function()
     if clock() - t0 > SHARE then
       sleep_frames(1)
       t0 = clock()
@@ -656,16 +690,41 @@ function M.worker()
   end
   while true do
     t0 = clock()
-    sleep_frames(M.step() and 1 or 10)
+    local prev = pick.set_pacer(worker_pace)
+    local ok, more = pcall(M.step)
+    pick.restore_pacer(prev)
+    if not ok then
+      chat.add("vanagear: build error: " .. tostring(more))
+      sleep_frames(30)
+    else
+      sleep_frames(more and 1 or 30)
+    end
   end
 end
 
-
 -- A set's pieces: the hand picks first, then the build's (a set not built yet is asked for first).
-function M.pieces(name)
+local pieces_cache = {}
+local function copy_pieces(src)
   local out = {}
+  for slot, p in pairs(src) do out[slot] = p end
+  return out
+end
+
+function M.pieces(name)
   local r = state.built[name]
   if not (state.fresh and state.fresh[name]) then M.want_first(name) end
+  local weps = saved().weapons
+  local hand = M.hand(state.job, name)
+  local sig_parts = {}
+  for k, v in pairs(weps or {}) do sig_parts[#sig_parts + 1] = "w:" .. k .. "=" .. tostring(v) end
+  for k, h in pairs(hand) do sig_parts[#sig_parts + 1] = "h:" .. k .. "=" .. tostring(h and h.name or "") end
+  table.sort(sig_parts)
+  local sig = table.concat(sig_parts, ";")
+  local c = pieces_cache[name]
+  if c and c.r == r and c.sig == sig then
+    return copy_pieces(c.out)
+  end
+  local out = {}
   if r then
     for slot, o in pairs(r.slots) do
       if o.pick then
@@ -675,17 +734,18 @@ function M.pieces(name)
     end
   end
   -- /vg weapon: the player's weapon in every set.
-  for slot_name, weapon in pairs(saved().weapons or {}) do
+  for slot_name, weapon in pairs(weps or {}) do
     for slot, n in pairs(pick.SLOT_NAMES) do
       if n == slot_name then out[slot] = { name = weapon } end
     end
   end
-  for slot_name, h in pairs(M.hand(state.job, name)) do
+  for slot_name, h in pairs(hand) do
     for slot, n in pairs(pick.SLOT_NAMES) do
       if n == slot_name then out[slot] = h end
     end
   end
-  return out
+  pieces_cache[name] = { r = r, sig = sig, out = out }
+  return copy_pieces(out)
 end
 
 -- The owned piece named in `names` (the first we hold), for the element rules.
@@ -841,11 +901,19 @@ local function auto_idle(p)
   return auto.regen and "regen" or (auto.refresh and "refresh") or nil
 end
 
+local function has_buff_name(target)
+  local want = target:lower()
+  for _, b in ipairs(M.H.buffs() or {}) do
+    local ok, nm = pcall(function() return res and res.status and res.status(b.id) end)
+    if ok and type(nm) == "string" and nm:lower() == want then return true end
+  end
+  return false
+end
+
 -- The set our status and toggles want between actions (vanagear template names when the engine is on).
 function M.default_set()
   local p = M.H.player() or {}
-  local job_sets = {}
-  for _, s in ipairs(M.job_sets(state.job or "")) do job_sets[s] = true end
+  local job_sets = job_sets_map(state.job or "")
   local modes = M.modes()
   local function first(...)
     for _, s in ipairs({ ... }) do
@@ -854,13 +922,25 @@ function M.default_set()
   end
   local eng = M.H.engine()
   if p.status == 1 then
-    -- Engaged: Tp_<mode> (Default / Acc / Hybrid), or a pet fighting set.
+    -- Engaged: Tp_<mode> (Default / Acc / Hybrid), stance variants, or a pet fighting set.
     local tp = modes.hybrid and "Hybrid" or (modes.acc and "Acc") or "Default"
     if eng then
       if M.H.pet() then
         if modes.pet == "dt" then return first("PetDT", "PetTP", "Tp_" .. tp, "Tp_Default") end
         if modes.pet == "acc" then return first("PetAcc", "PetTP", "Tp_" .. tp, "Tp_Default") end
         return first("PetTP", "Tp_" .. tp, "Tp_Default")
+      end
+      if has_buff_name("Hasso") then
+        local st = tp == "Default" and "Hasso" or ("Hasso_" .. tp)
+        return first(st, "Hasso", "Tp_" .. tp, "Tp_Default")
+      end
+      if has_buff_name("Seigan") then
+        local st = tp == "Default" and "Seigan" or ("Seigan_" .. tp)
+        return first(st, "Seigan", "Tp_" .. tp, "Tp_Default")
+      end
+      if has_buff_name("Footwork") then
+        local st = tp == "Default" and "FootworkTP" or ("FootworkTP_" .. tp)
+        return first(st, "FootworkTP", "Tp_" .. tp, "Tp_Default")
       end
       return first("Tp_" .. tp, "Tp_Default")
     end
@@ -879,6 +959,7 @@ function M.default_set()
     return first("Idle_Avatar", "Idle_Luopan", "Idle_Pet", "Idle")
   end
   local idle = modes.idle or "auto"
+  if idle == "plain" then return "Idle" end
   if idle == "auto" then idle = auto_idle(p) end
   if idle == "regen" then return first("Idle_Regen", "Idle") end
   if idle == "refresh" then return first("Idle_Refresh", "Idle") end
@@ -889,6 +970,7 @@ end
 local busy_until = 0
 -- An action wore its sets: the status set goes back on once it ends.
 local restore = false
+local restore_tries = 0
 -- /vg stage: timers for Interim and midcast are cancelled when the cast ends or a new one starts.
 local cast_swaps = { gen = 0 }
 local STAGE_MIN_CAST = 0.35
@@ -911,14 +993,13 @@ end
 -- Wearing the sets: the settings, and the player turned it on in the window (nothing moves after an update until
 -- they do).
 function M.loaded()
-  return M.H.on() and M.active() and state.job ~= nil and state.ready
+  return M.H.on() and M.active() and state.job ~= nil and (state.ready or next(state.built or {}) ~= nil)
 end
 
 -- The sets an action wears: {precast, midcast} names, and its element / weapon skill.
 -- With the engine on, names are vanagear's (Cure, Nuke, Burst, Ws_Default, SavageBlade...); otherwise the catalogue's.
 function M.route(act)
-  local job_sets = {}
-  for _, s in ipairs(M.job_sets(state.job)) do job_sets[s] = true end
+  local job_sets = job_sets_map(state.job)
   local modes = M.modes()
   local eng = M.H.engine()
   local function have(name) return name and job_sets[name] and name or nil end
@@ -1042,6 +1123,7 @@ function M.action(act)
     end)
     busy_until = clock() + math.max(3, cast + 2)
     restore = true
+    restore_tries = 0
     return false
   end
   -- A weapon skill or an ability lands at once: its set goes first (the server also refuses weapons and ammo once a
@@ -1051,7 +1133,7 @@ function M.action(act)
   if act.category == 7 and M.H.ws_line() then
     local a = M.H.ability(act.param)
     local ws = a and a.name or ("weapon skill " .. act.param)
-    local def = r[2] and M.set_def(r[2])
+    local def = r[2] and M.set_def(r[2], true)
     local set = def and def.label or r[2]
     if changed == 0 then
       chat.add(string.format("Gearshift: %s, the %s set already on.", ws, set))
@@ -1065,6 +1147,7 @@ function M.action(act)
   -- Held until the action ends (its finish or interruption below), at most its cast time and a margin.
   busy_until = clock() + math.max(3, (r.cast or 0) + 2)
   restore = true
+  restore_tries = 0
   return false
 end
 
@@ -1086,9 +1169,18 @@ function M.on_action(a)
       if w.id == a.param and rec and (rec.max_charges or 0) > 0 and not core.put_by_us(slot, w) then
         used[a.param] = true
         restore = true
+        restore_tries = 0
       end
     end
   end
+end
+
+function M.on_zone_change()
+  if not M.loaded() then return end
+  busy_until = 0
+  bump_cast_swaps()
+  restore = true
+  restore_tries = 0
 end
 
 -- Between actions: the status's set, and the Movement set's moving pieces while we run.
@@ -1185,22 +1277,50 @@ end
 
 -- The status set is worn when it changes (the status, a toggle, the level's picks, running) or after an action, not
 -- every tick: a piece changed by hand stays on until then.
-local last_sig
+local last_sig, last_tick_state
 function M.tick()
   if not M.loaded() or clock() < busy_until then return end
   if #state.queue > 0 or state.queue_fill or state.build_all or state.current_build then return end
   local name = M.default_set()
   -- Not while it is being built: half a set would be worn, then the whole one.
-  if not state.built[name] then
+  local built_ref = state.built[name]
+  if not built_ref then
     M.want_first(name)
     return
   end
-  local pieces = M.pieces(name)
-  -- Gear laid over the status set: Movement while we run, or always with /vg kite (and /vg idle speed, standing
-  -- still), Treasure Hunter with /vg th.
   local modes = M.modes()
   local running = moving()
   local p = M.H.player() or {}
+  if not restore then
+    local mparts = {}
+    for k, v in pairs(modes) do
+      if v then mparts[#mparts + 1] = k .. "=" .. tostring(v) end
+    end
+    table.sort(mparts)
+    local slp, dom, wk = false, false, false
+    for _, b in ipairs(M.H.buffs() or {}) do
+      local id = b.id
+      if SLEEP[id] then slp = true
+      elseif DOOM[id] then dom = true
+      elseif WEAKNESS[id] then wk = true end
+    end
+    local zone = (p.status or 0) == 0 and (M.H.zone_name() or "") or ""
+    local pet_low = (M.H.pet_hpp() or 100) < 50 and "1" or "0"
+    local quick = ("%s|%s|%s|%s|%s|%s|%s|%s|%s%s%s"):format(
+      name, tostring(p.status or 0), running and "1" or "0",
+      tostring(p.hpp or 100), tostring(p.mpp or 100), table.concat(mparts, ","),
+      tostring(zone), pet_low, slp and "1" or "0", dom and "1" or "0", wk and "1" or "0"
+    )
+    if last_tick_state and quick == last_tick_state.quick and built_ref == last_tick_state.built then
+      return
+    end
+    last_tick_state = { quick = quick, built = built_ref }
+  else
+    last_tick_state = nil
+  end
+  -- Gear laid over the status set: Movement while we run, or always with /vg kite (and /vg idle speed, standing
+  -- still), Treasure Hunter with /vg th.
+  local pieces = M.pieces(name)
   if running or modes.kite or (modes.idle == "speed" and (p.status or 0) == 0) then overlay(pieces, "Movement", "move") end
   if modes.th and p.status == 1 then overlay(pieces, "TH", "th") end
   M.lay_status_sets(pieces, p, modes)
@@ -1209,8 +1329,18 @@ function M.tick()
   for slot = 0, 15 do sig[#sig + 1] = pieces[slot] and pieces[slot].name or "" end
   sig = name .. "|" .. table.concat(sig, "|")
   if sig == last_sig and not restore then return end
-  wear(pieces, "auto")
-  last_sig, restore = sig, false
+  local force_restore = restore and restore_tries > 0
+  local n = wear(pieces, "auto", force_restore and { force = true } or nil)
+  last_sig = sig
+  if restore then
+    if (force_restore and n == 0) or core.wants_met(wants(pieces), { log_names = false, owned = state.owned }) then
+      restore, restore_tries = false, 0
+    elseif restore_tries < 5 then
+      restore_tries = restore_tries + 1
+    else
+      restore, restore_tries = false, 0
+    end
+  end
 end
 
 function M.current() return last_default end
@@ -1248,7 +1378,7 @@ function M.find_set(word)
   local w = norm(word)
   if w == "" then return nil end
   for _, name in ipairs(M.job_sets(state.job or "")) do
-    local def = M.set_def(name)
+    local def = M.set_def(name, true)
     if norm(name) == w or (def and norm(def.label) == w) then return name end
   end
 end
@@ -1294,13 +1424,13 @@ function M.set_weapon(slot_name, item)
   local name = owned_name(item)
   if not name then return false end
   b.weapons[slot_name] = name
-  last_sig = nil
+  last_sig, last_tick_state = nil, nil
   return true, name
 end
 
 -- Hand picks changed: the auto-wear tick should run again.
 function M.bump_wear()
-  last_sig = nil
+  last_sig, last_tick_state = nil, nil
 end
 
 -- /vg set <set> <slot> <item | auto>: one slot of a built set by hand, as the window's lists do.
@@ -1313,7 +1443,7 @@ function M.set_slot(set_name, slot_name, item)
   local name = owned_name(item)
   if not name then return false end
   h[slot_name] = { name = name }
-  last_sig = nil
+  last_sig, last_tick_state = nil, nil
   return true, name
 end
 
@@ -1335,6 +1465,7 @@ function M.why(set_name, slot)
   local c = ctx()
   local list, seen = {}, {}
   for _, o in ipairs(state.owned or {}) do
+    pick.pace()
     local rec = pick.item(o.id)
     if not seen[o.name] and pick.fits(rec, slot, c.job_id, c.race, c.level, c.sub_id) then
       seen[o.name] = true
@@ -1357,6 +1488,7 @@ function M.upgrades()
         local cur = r.slots[slot] and r.slots[slot].pick
         local cur_score = cur and (cur.owned and M.rate(name, def, cur.owned, slot) or pick.score(cur.s, def)) or 0
         for _, o in ipairs(state.elsewhere or {}) do
+          pick.pace()
           local rec = pick.item(o.id)
           if pick.fits(rec, slot, c.job_id, c.race, c.level, c.sub_id) then
             local sc = M.rate(name, def, o, slot)
