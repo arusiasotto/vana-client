@@ -3039,6 +3039,28 @@
     },
     {
       "authors": [],
+      "description": "Shows your current target's server ID on the HUD.",
+      "files": [
+        {
+          "path": "init.lua",
+          "sha256": "fc67d4712e6d5f0e30f8550d74ed8126cc60a21cf8d0b24217b5e106a89fc2e2",
+          "size": 1782,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/target-id/init.lua"
+        },
+        {
+          "path": "mod.toml",
+          "sha256": "fc56ca63ef4f7c34ddfb57311d9a2025c84f60bbd16505d33cdd99ac9f2f123e",
+          "size": 451,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/target-id/mod.toml"
+        }
+      ],
+      "id": "target-id",
+      "kind": "lua",
+      "name": "Target ID",
+      "version": "1.0.0"
+    },
+    {
+      "authors": [],
       "description": "Your target's distance and HP percent in the target window (the distance and target-info add-ons).",
       "files": [
         {
