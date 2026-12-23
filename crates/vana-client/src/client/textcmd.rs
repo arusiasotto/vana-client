@@ -539,6 +539,7 @@ pub(super) fn act(w: &mut super::World, t: (u32, u16), category: u16, param: u32
 /// `act` with the three floats set (packet +0x10 / +0x14 / +0x18).
 fn act_at(w: &mut super::World, t: (u32, u16), category: u16, param: u32, at: glam::Vec3) {
     super::pending::on_out_01a(w, t.0, category, param);
+    super::target::sent(w, category);
     let mut body = super::net::action_body(t.0, t.1, category);
     body[8..12].copy_from_slice(&param.to_le_bytes());
     for (i, v) in at.to_array().into_iter().enumerate() {

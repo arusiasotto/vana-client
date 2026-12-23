@@ -1225,6 +1225,8 @@ fn auto_target(w: &World) -> Option<u32> {
 pub struct Closest {
     on: bool,
     asked: Option<std::time::Instant>,
+    /// We sent a disengage the server has not answered yet: its let-go is ours, not a cue to engage.
+    letting_go: Option<std::time::Instant>,
 }
 
 impl Closest {
@@ -1236,10 +1238,33 @@ impl Closest {
 /// How long an attack or a disengage we sent explains the server's 0x058 or idle status.
 const ASKED_SECS: f32 = 2.0;
 const CLOSEST_RANGE: f32 = 30.0;
+/// How long a disengage we sent stays unanswered before a let-go counts as the server's again.
+const LETGO_SECS: f32 = 60.0;
+/// A monster farther above or below us than this is on another level: never auto-targeted (ours).
+const LEVEL_SPAN: f32 = 3.0;
 
 /// We sent /attack (engage, switch or off) or /attackoff.
 pub fn asked(w: &mut World) {
     w.closest.asked = Some(std::time::Instant::now());
+}
+
+/// We sent an engage (category ATTACK) or a disengage (DISENGAGE).
+pub fn sent(w: &mut World, category: u16) {
+    use super::textcmd::cat;
+    match category {
+        cat::DISENGAGE => w.closest.letting_go = Some(std::time::Instant::now()),
+        cat::ATTACK => w.closest.letting_go = None,
+        _ => {}
+    }
+}
+
+fn letting_go(w: &World) -> bool {
+    w.closest.letting_go.is_some_and(|t| t.elapsed().as_secs_f32() < LETGO_SECS)
+}
+
+/// A monster on our level: the height the server last gave (not the drawn one) against ours.
+fn on_our_level(w: &World, e: &super::Entity) -> bool {
+    (e.server_y - w.pos.y).abs() <= LEVEL_SPAN
 }
 
 fn asked_lately(w: &World) -> bool {
@@ -1276,7 +1301,8 @@ fn closest(w: &World, skip: Option<u32>, why: Option<&str>) -> Option<u32> {
     let ours =
         |e: &super::Entity| ours(e.claim, |c| side.contains(&c), e.face != 0 && faces_us(e.face), e.motion.status);
     let dir = super::event::rad_of(w.net.me.lock().map_or(0, |m| m.dir));
-    let near = w.entities.iter().filter(|&(&id, e)| Some(id) != skip && ours(e) && fightable(w, id, e));
+    let near =
+        w.entities.iter().filter(|&(&id, e)| Some(id) != skip && ours(e) && fightable(w, id, e) && on_our_level(w, e));
     let pick = front_first(w.pos, dir, near.map(|(&id, e)| (id, e.pos)));
     if let Some(why) = why {
         // Every monster in range, with what the pick looked at.
@@ -1286,8 +1312,9 @@ fn closest(w: &World, skip: Option<u32>, why: Option<&str>) -> Option<u32> {
             .filter(|(_, e)| e.mob && e.pos.distance(w.pos) <= CLOSEST_RANGE)
             .map(|(&id, e)| {
                 format!(
-                    "{id:#x} {:.1}y claim {:#x} face {} hpp {} flags {} st {} untgt {} off {} model {} skip {} ours {} ok {}",
+                    "{id:#x} {:.1}y dy {:.1} claim {:#x} face {} hpp {} flags {} st {} untgt {} off {} model {} skip {} ours {} ok {}",
                     e.pos.distance(w.pos),
+                    e.server_y - w.pos.y,
                     e.claim,
                     e.face,
                     e.hpp,
@@ -1408,6 +1435,20 @@ pub fn assist(w: &mut World, player: u32, target: u32) {
         closest_attack(w, c, "over the server's pick");
         return;
     }
+    // The server's auto-target on another level, with none on ours: let go rather than chase it.
+    if player == w.my_id
+        && target != 0
+        && closest_on(w)
+        && w.my_motion.status == 1
+        && !asked_lately(w)
+        && !letting_go(w)
+        && w.entities.get(&target).is_some_and(|e| e.mob && !on_our_level(w, e))
+    {
+        log::info!("0x058 assist {target:#x}: the server's auto-target on another level, let go");
+        super::textcmd::act(w, (w.my_id, w.my_index), super::textcmd::cat::DISENGAGE, 0);
+        asked(w);
+        return;
+    }
     let rule = assist_rule(player, w.my_id, target, modelled, monster, w.auto_lock);
     log::info!("0x058 assist {target:#x}: {rule:?} (monster {monster}, auto lock-on {})", w.auto_lock);
     let Some(locks) = rule else { return };
@@ -1420,7 +1461,10 @@ pub fn assist(w: &mut World, player: u32, target: u32) {
 /// The server let us go without our asking (no monster in its front cone after a kill; the target may show
 /// dead up to 3 s later): engage the closest at once.
 fn closest_after_letgo(w: &mut World, st: u8) {
-    if w.last_status != 1 || st != 0 || asked_lately(w) {
+    if w.last_status != 1 || st != 0 {
+        return;
+    }
+    if w.closest.letting_go.take().is_some_and(|t| t.elapsed().as_secs_f32() < LETGO_SECS) || asked_lately(w) {
         return;
     }
     if !closest_on(w) {

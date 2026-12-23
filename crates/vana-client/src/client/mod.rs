@@ -6687,6 +6687,16 @@ fn near_fade_tail(f: f32, led: bool, fishing: Option<f32>, half: bool) -> f32 {
     if half { 0.5 } else { f.min(1.0) }
 }
 
+/// Ours: 0 with the eye inside the box (model-space `corners` through `model`), linear to 1 at BOX_FADE outside it.
+fn box_eye_fade(model: glam::Mat4, corners: &[Vec3; 8], eye: Vec3, scale: f32) -> f32 {
+    const BOX_FADE: f32 = 0.4;
+    let lo = corners.iter().copied().fold(Vec3::splat(f32::MAX), Vec3::min);
+    let hi = corners.iter().copied().fold(Vec3::splat(f32::MIN), Vec3::max);
+    let e = model.inverse().transform_point3(eye);
+    let out = (lo - e).max(e - hi).max(Vec3::ZERO).length() * scale.max(1e-3);
+    (out / BOX_FADE).min(1.0)
+}
+
 /// FUN_100cd040 with R 0.5 / r 0.2 (the 0x5e-chunk radii of a few large models are not kept): the eye's horizontal
 /// distance h from point `p`; 0 within 0.2, linear to 1 at 0.5; no fade with the eye more than 0.5 above the point.
 fn near_camera_fade(p: Vec3, eye: Vec3) -> f32 {
@@ -13426,10 +13436,10 @@ impl App {
                         world.ko_deadline = end.saturating_sub(360);
                     }
                     world.my_pet = pet;
-                    // Held mid-swing: applied when the hold ends (the disengage waits for the swing). Ours: our
-                    // engage is never held, so the draw comes before our first hits while a monster acts on us.
+                    // Held mid-swing: applied when the hold ends. Ours: our engage and disengage are never held
+                    // (monsters' hits on us kept a disengage parked for over a minute).
                     let rising = chair::rise(world, world.my_id, status);
-                    let engage = status == 1 && world.my_motion.status == 0;
+                    let engage = matches!((world.my_motion.status, status), (0, 1) | (1, 0));
                     let held = combat::held(world, world.my_id) && !engage;
                     if rising || held || fishrod::walking_hold(world, world.my_id, status) {
                         if world.my_motion.status != status {
@@ -21753,6 +21763,13 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
                 near_camera_fade(at(&a.bones), eye)
             }
         };
+        // Ours: a fallen actor (any other in VR) fades as the eye nears its box, so the eye is never inside it.
+        let cam_fade = if *id != w.my_id && (matches!(status, 2 | 3) || w.vr_eyes) {
+            let bx = ch.skeleton.boxes.get(box_index(status)).or(ch.skeleton.boxes.first()).copied();
+            bx.map_or(cam_fade, |b| cam_fade.min(box_eye_fade(model, &box_corners(b), eye, a.scale)))
+        } else {
+            cam_fade
+        };
         let cam_fade = if w.entities.get(id).is_some_and(|e| e.no_near_fade) {
             1.0
         } else if self_first {
@@ -23845,6 +23862,22 @@ mod tests {
         assert_eq!(at(0.1, -2.1), 1.0);
         assert_eq!(at(0.1, -1.9), 0.0);
         assert_eq!(at(0.1, 5.0), 0.0);
+    }
+
+    /// A fallen actor's box: hidden with the eye inside, half at 0.2 out, whole at 0.4 (through a scaled frame).
+    #[test]
+    fn box_eye_fade_edges() {
+        let cs = box_corners([-1.0, 1.0, 0.0, -0.5, 1.0, -1.0]);
+        let model = glam::Mat4::from_translation(Vec3::new(10.0, 0.0, 5.0)) * glam::Mat4::from_scale(Vec3::splat(2.0));
+        let lo = cs.iter().copied().fold(Vec3::splat(f32::MAX), Vec3::min);
+        let hi = cs.iter().copied().fold(Vec3::splat(f32::MIN), Vec3::max);
+        let mid = model.transform_point3((lo + hi) * 0.5);
+        let edge = model.transform_point3(Vec3::new(hi.x, (lo.y + hi.y) * 0.5, (lo.z + hi.z) * 0.5));
+        let at = |dx: f32| box_eye_fade(model, &cs, edge + Vec3::new(dx, 0.0, 0.0), 2.0);
+        assert_eq!(box_eye_fade(model, &cs, mid, 2.0), 0.0);
+        assert_eq!(at(-0.1), 0.0);
+        assert!((at(0.2) - 0.5).abs() < 1e-4);
+        assert_eq!(at(0.5), 1.0);
     }
 
     /// s2c 0x017 lines and modes (LAB_100e37a0): GM tag, yell zone, system header, dropped kinds.

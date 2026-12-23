@@ -2369,7 +2369,10 @@ pub(super) fn choose(w: &mut World, c: u8) -> bool {
         super::target::asked(w);
     }
     match (c, target) {
-        (cmd::ATTACK, Some((t, i))) => send(w, NetCommand::Act { target: t, index: i, action: 2 }),
+        (cmd::ATTACK, Some((t, i))) => {
+            super::target::sent(w, super::textcmd::cat::ATTACK);
+            send(w, NetCommand::Act { target: t, index: i, action: 2 })
+        }
         // Case 0x12: the sub-target prompt over monsters (FUN_10159440 flags 0x20), then "/attack <id>" of the pick.
         (cmd::SWITCH_TARGET, _) => {
             // No candidate: nothing (the result is ignored).
@@ -2382,6 +2385,7 @@ pub(super) fn choose(w: &mut World, c: u8) -> bool {
         (cmd::TREASURE, _) => super::treasure::open(w),
         (cmd::DISENGAGE, _) => {
             let (t, i) = target.unwrap_or((w.my_id, 0));
+            super::target::sent(w, super::textcmd::cat::DISENGAGE);
             send(w, NetCommand::Act { target: t, index: i, action: 4 });
         }
         // FUN_1012b880 cases 9 / 0xa (the player layouts' Check and Check). Engaged, retail opens the sub-target prompt
@@ -2452,7 +2456,10 @@ pub(super) fn choose(w: &mut World, c: u8) -> bool {
             w.chat_caret = None;
             w.typing = true;
         }
-        (mon::ATTACK, Some((t, i))) => send(w, NetCommand::Act { target: t, index: i, action: 2 }),
+        (mon::ATTACK, Some((t, i))) => {
+            super::target::sent(w, super::textcmd::cat::ATTACK);
+            send(w, NetCommand::Act { target: t, index: i, action: 2 })
+        }
         (mon::SWITCH, _) => return choose(w, cmd::SWITCH_TARGET),
         (mon::MAGIC, _) => super::magic::open_magic(w, 0, false, 0),
         (mon::ABILITIES, _) => super::magic::open_cats(w, "menu    mp_abisc"),
