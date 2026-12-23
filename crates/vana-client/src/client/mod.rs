@@ -7003,6 +7003,9 @@ fn draw_30hz() -> bool {
 /// another level is more than 12 away and taken at once. `server` is the goal's height as sent and the server's
 /// height along the slide (unsnapped), which keeps an actor out of holes the server walks it over. Returns the slide
 /// (where the actor is drawn) and whether the goal was taken at once.
+/// How far an actor may be drawn from the server's height before it is put back on the floor nearest it.
+const LEVEL_GAP: f32 = 2.5;
+
 fn slide_frame(
     pos: Vec3,
     target: &mut Vec3,
@@ -7031,10 +7034,16 @@ fn slide_frame(
     if let Some(g) = floor
         && let Some(mut y) = g.snap(slide.x, slide.z, slide.y)
     {
-        // Not retail: more than 8 under the server's height (LSB's navmesh crosses the rims of holes in the floor)
-        // stands the actor on the floor nearest that height, or at it over a hole.
-        if y - *raw > 8.0 {
-            y = g.nearest(slide.x, slide.z, *raw, 3.0).unwrap_or(*raw);
+        // Not retail: a snap that left the server's height for another level (a face within 2 above, step by step up
+        // stairs onto the floor above; a gap down to the floor below) stands the actor on the floor nearest that
+        // height. More than 8 under it (LSB's navmesh crosses the rims of holes) and no floor near: at that height.
+        let deep = y - *raw > 8.0;
+        if (y - *raw).abs() > LEVEL_GAP {
+            match g.nearest(slide.x, slide.z, *raw, if deep { 3.0 } else { LEVEL_GAP }) {
+                Some(n) => y = n,
+                None if deep => y = *raw,
+                None => {}
+            }
         }
         slide.y = y;
         target.y = y;

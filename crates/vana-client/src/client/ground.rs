@@ -1423,6 +1423,27 @@ pub(super) mod tests {
         assert!((back.y + 37.16).abs() < 0.2, "{back}");
     }
 
+    /// Dynamis - San d'Oria (a user's run): actors drawn a level above or below the server's height come back to the
+    /// floor nearest it, and one on it stays.
+    #[test]
+    fn remote_actor_comes_back_to_the_servers_level() {
+        let Some(g) = zone(185) else { return };
+        let run = |pos: Vec3, sent: f32| {
+            let (mut goal, mut remain, mut raw) = (Vec3::new(pos.x, sent, pos.z), 0.0, sent);
+            super::super::slide_frame(pos, &mut goal, &mut remain, 1.0, Some(&g), (sent, &mut raw)).0.y
+        };
+        for (x, z, drawn, sent) in [
+            (148.2, 58.7, -13.0, -9.83),
+            (147.2, 58.3, -6.8, -9.82),
+            (157.1, 44.8, -10.3, -7.0),
+            (-146.2, 89.1, -9.26, -6.26),
+        ] {
+            let y = run(Vec3::new(x, drawn, z), sent);
+            assert!((y - sent).abs() <= super::super::LEVEL_GAP, "({x}, {z}) drawn {drawn}, sent {sent}: {y}");
+            assert!((run(Vec3::new(x, y, z), sent) - y).abs() < 1e-3, "({x}, {z}) stays");
+        }
+    }
+
     /// Garlaige Citadel: LSB's navmesh crosses the rim of a hole at (-299.9, 251) at -0.2, over the floor 20 below; an
     /// actor sent there (standing to fight, so no goal follows) stays at the server's height instead of dropping.
     #[test]
