@@ -30,6 +30,7 @@ pub struct Settings {
     pub vr_ui_lower: u32,
     pub vr_keyboard: u32,
     pub vr_keyboard_game: u32,
+    pub vr_keyboard_area: u32,
     pub vr_shake: u32,
     pub vr_flash: u32,
     pub vr_trails: bool,
@@ -96,6 +97,7 @@ impl Settings {
             vr_ui_lower: c.vr_ui_lower,
             vr_keyboard: c.vr_keyboard,
             vr_keyboard_game: c.vr_keyboard_game,
+            vr_keyboard_area: c.vr_keyboard_area,
             vr_shake: c.vr_shake,
             vr_flash: c.vr_flash,
             vr_trails: c.vr_trails,
@@ -156,6 +158,7 @@ impl Settings {
         c.vr_ui_lower = self.vr_ui_lower;
         c.vr_keyboard = self.vr_keyboard;
         c.vr_keyboard_game = self.vr_keyboard_game;
+        c.vr_keyboard_area = self.vr_keyboard_area;
         c.vr_shake = self.vr_shake;
         c.vr_flash = self.vr_flash;
         c.vr_trails = self.vr_trails;
@@ -224,6 +227,7 @@ enum Val {
     VrUiLower,
     VrKeyboard,
     VrKeyboardGame,
+    VrKeyboardArea,
     VrShake,
     VrFlash,
     VrTrails,
@@ -484,7 +488,7 @@ const fn row(
     SRow { label, help, val, choices, when }
 }
 
-const TABS: [&str; 14] = [
+const TABS: [&str; 15] = [
     "General",
     "Screen",
     "Textures",
@@ -497,12 +501,13 @@ const TABS: [&str; 14] = [
     "Upscaling",
     "VR",
     "VR Comfort",
+    "VR Keyboard",
     "DAT Packs",
     "Mods",
 ];
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
-const PACKS: usize = 12;
-const MODS: usize = 13;
+const PACKS: usize = 13;
+const MODS: usize = 14;
 const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
 
 /// Rows only the modern UI's Config page shows (it groups rows by name; no classic page holds them).
@@ -919,6 +924,9 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             &[(100, "100%"), (110, "110%"), (120, "120%"), (130, "130%"), (140, "140%"), (150, "150%")],
             Now,
         ),
+    ];
+    // Ours: VR Keyboard View (xr/keyboard.rs).
+    const VR_KEYBOARD: &[SRow] = &[
         row(
             "VR Keyboard View",
             "Lets you see your keyboard and desk in a VR headset: tilt your head down past this angle and the game fades out below it, the headset's view of your room showing through; raise your head and the game comes back. Needs a headset and runtime that can show the room behind a game (passthrough); otherwise it does nothing (not retail).",
@@ -944,6 +952,21 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             "How much of the game is left over your room where VR Keyboard View shows it: 0% shows the room alone (not retail).",
             VrKeyboardGame,
             &[(0, "0%"), (25, "25%"), (50, "50%")],
+            Now,
+        ),
+        row(
+            "VR Keyboard View Area",
+            "How far above the VR Keyboard View angle your room shows once it is on: more shows more of the desk, the far edge of the keyboard too (not retail).",
+            VrKeyboardArea,
+            &[
+                (0, "0 Degrees"),
+                (5, "5 Degrees"),
+                (10, "10 Degrees"),
+                (15, "15 Degrees"),
+                (20, "20 Degrees"),
+                (25, "25 Degrees"),
+                (30, "30 Degrees"),
+            ],
             Now,
         ),
     ];
@@ -1041,10 +1064,21 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
         Kind::Settings if !in_game && tab == 6 => &CLIENT[..CLIENT.len() - 1],
-        Kind::Settings => {
-            [GENERAL, SCREEN, TEXTURES, EFFECTS, SOUND, MISC, CLIENT, GAMEPAD, GRAPHICS, UPSCALING, VR, VR_COMFORT]
-                [tab.min(11)]
-        }
+        Kind::Settings => [
+            GENERAL,
+            SCREEN,
+            TEXTURES,
+            EFFECTS,
+            SOUND,
+            MISC,
+            CLIENT,
+            GAMEPAD,
+            GRAPHICS,
+            UPSCALING,
+            VR,
+            VR_COMFORT,
+            VR_KEYBOARD,
+        ][tab.min(12)],
     }
 }
 
@@ -1360,6 +1394,7 @@ impl SettingsUi {
             Val::VrUiLower => self.s.vr_ui_lower,
             Val::VrKeyboard => self.s.vr_keyboard,
             Val::VrKeyboardGame => self.s.vr_keyboard_game,
+            Val::VrKeyboardArea => self.s.vr_keyboard_area,
             Val::VrShake => self.s.vr_shake,
             Val::VrFlash => self.s.vr_flash,
             Val::VrTrails => self.s.vr_trails as u32,
@@ -1452,6 +1487,7 @@ impl SettingsUi {
             Val::VrUiLower => self.s.vr_ui_lower = x,
             Val::VrKeyboard => self.s.vr_keyboard = x,
             Val::VrKeyboardGame => self.s.vr_keyboard_game = x,
+            Val::VrKeyboardArea => self.s.vr_keyboard_area = x,
             Val::VrShake => self.s.vr_shake = x,
             Val::VrFlash => self.s.vr_flash = x,
             Val::VrTrails => self.s.vr_trails = x != 0,

@@ -443,10 +443,10 @@ impl Xr {
         self.layout.shape = panel::Shape::of(distance, size, lower);
     }
 
-    /// Settings' Keyboard View: where the fade starts (degrees under the horizon, 0 off) and the game left past it
-    /// (percent).
-    pub fn set_keyboard_view(&mut self, start: u32, keep: u32) {
-        self.keyboard = keyboard::Keyboard::of(start, keep);
+    /// Settings' Keyboard View: the head's tilt that shows the room (degrees under the horizon, 0 off), the game left
+    /// over it (percent) and how far above the tilt the room reaches (degrees).
+    pub fn set_keyboard_view(&mut self, start: u32, keep: u32, area: u32) {
+        self.keyboard = keyboard::Keyboard::of(start, keep, area);
     }
 
     /// Keyboard View this frame: each eye's fade while the frame is alpha-blended (the room shown, or within HOLD).

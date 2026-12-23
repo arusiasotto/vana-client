@@ -1,6 +1,6 @@
 //! Keyboard View (ours; config `vr_keyboard`): once the head tilts down past an angle, the game turns see-through below
-//! that angle under the horizon, and the runtime's picture of the room (an alpha-blended frame's background) shows the
-//! desk and the keyboard there.
+//! that angle under the horizon (less the area setting), and the runtime's picture of the room (an alpha-blended
+//! frame's background) shows the desk and the keyboard there.
 
 use crate::render::vrblit::Fade;
 use glam::{Quat, Vec3};
@@ -19,14 +19,18 @@ pub const HOLD: f32 = 3.0;
 pub struct Keyboard {
     /// The head's tilt that turns it on, and where the fade starts: degrees under the horizon.
     pub start: f32,
+    pub from: f32,
     /// The game's opacity past the band (0..1).
     pub keep: f32,
 }
 
 impl Keyboard {
-    /// Settings' rows: the angle in degrees (0: off) and the game left past the band (percent).
-    pub fn of(start: u32, keep: u32) -> Option<Self> {
-        (start > 0).then(|| Keyboard { start: start.min(80) as f32, keep: keep.min(100) as f32 / 100.0 })
+    /// Settings' rows: the angle in degrees (0: off), the game left past the band (percent), and how far above the
+    /// angle the fade starts (degrees).
+    pub fn of(start: u32, keep: u32, area: u32) -> Option<Self> {
+        let start = start.min(80) as f32;
+        let from = (start - area.min(60) as f32).max(-30.0);
+        (start > 0.0).then_some(Keyboard { start, from, keep: keep.min(100) as f32 / 100.0 })
     }
 
     /// One step of how far the room is shown (`level`, 0..1): on once the head tilts past the angle, off once it is
@@ -39,7 +43,7 @@ impl Keyboard {
 
     /// The sines of the band's ends.
     fn sines(&self) -> (f32, f32) {
-        (self.start.to_radians().sin(), (self.start + BAND).min(89.0).to_radians().sin())
+        (self.from.to_radians().sin(), (self.from + BAND).min(89.0).to_radians().sin())
     }
 
     /// The game's opacity past the band at `level`.
@@ -84,7 +88,7 @@ mod tests {
 
     #[test]
     fn the_game_fades_from_the_start_to_the_band_end() {
-        let k = Keyboard::of(30, 20).unwrap();
+        let k = Keyboard::of(30, 20, 0).unwrap();
         let at = |deg: f32, level| k.opacity(Vec3::new(0.0, -deg.to_radians().sin(), -deg.to_radians().cos()), level);
         assert_eq!(at(0.0, 1.0), 1.0);
         assert_eq!(at(29.0, 1.0), 1.0);
@@ -94,12 +98,24 @@ mod tests {
         // Off, or half faded in.
         assert_eq!(at(90.0, 0.0), 1.0);
         assert!((at(90.0, 0.5) - 0.6).abs() < 1e-4);
-        assert_eq!(Keyboard::of(0, 20), None);
+        assert_eq!(Keyboard::of(0, 20, 0), None);
+    }
+
+    #[test]
+    fn the_area_starts_the_room_higher_than_the_tilt() {
+        let k = Keyboard::of(35, 0, 15).unwrap();
+        let at = |deg: f32| k.opacity(Vec3::new(0.0, -deg.to_radians().sin(), -deg.to_radians().cos()), 1.0);
+        assert_eq!(at(19.0), 1.0);
+        assert!(at(25.0) < 0.9);
+        assert!(at(35.0).abs() < 1e-4);
+        // The tilt that turns it on is still 35.
+        assert_eq!(k.step(0.0, 34.0, 1.0), 0.0);
+        assert_eq!(k.step(0.0, 36.0, 1.0), 1.0);
     }
 
     #[test]
     fn only_a_head_tilted_past_the_angle_turns_it_on() {
-        let k = Keyboard::of(35, 0).unwrap();
+        let k = Keyboard::of(35, 0, 10).unwrap();
         let down = |deg: f32| tilt(Quat::from_rotation_x(-deg.to_radians()));
         assert!((down(35.0) - 35.0).abs() < 1e-3);
         // Level, or 34 degrees down: nothing, however long.
@@ -117,7 +133,7 @@ mod tests {
 
     #[test]
     fn the_uniform_gives_each_pixel_its_direction() {
-        let k = Keyboard::of(30, 0).unwrap();
+        let k = Keyboard::of(30, 0, 0).unwrap();
         let f = k.fade(Quat::IDENTITY, [-1.0, 0.5, -0.8, 0.6], 1.0);
         let at = |u: f32, v: f32| {
             let c = |i: usize| f.origin[i] + f.du[i] * u + f.dv[i] * v;

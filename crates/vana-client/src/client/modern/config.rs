@@ -245,7 +245,16 @@ const PAGES: [(&str, &str, &[Item]); 18] = [
         &[Head("Comfort"), Ours("VR Screen Shake"), Ours("VR Flashes"), Ours("VR Trails"), Ours("VR Cutscene Camera")],
     ),
     ("VR", "Menus", &[Head("Menus"), Ours("VR Menu Distance"), Ours("VR Menu Size"), Ours("VR Lower Spread")]),
-    ("VR", "Keyboard View", &[Head("Keyboard View"), Ours("VR Keyboard View"), Ours("VR Keyboard View Game")]),
+    (
+        "VR",
+        "Keyboard View",
+        &[
+            Head("Keyboard View"),
+            Ours("VR Keyboard View"),
+            Ours("VR Keyboard View Game"),
+            Ours("VR Keyboard View Area"),
+        ],
+    ),
     (
         "System",
         "Startup & Account",

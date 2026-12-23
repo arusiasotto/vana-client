@@ -200,9 +200,10 @@ the game does to the view on its own, in the headset only (the defaults are reta
 
 ### Keyboard View
 
-For playing with a keyboard in a headset: **VR Keyboard View** (VR page; VR > Keyboard View in the modern UI;
-`xr/keyboard.rs`) is an angle. Tilt your head down past it and the game turns see-through below that angle under the
-horizon, and the headset's view of your room shows there; raise your head and the game comes back. Looking ahead,
+For playing with a keyboard in a headset: **VR Keyboard View** (the VR Keyboard page; VR > Keyboard View in the
+modern UI; `xr/keyboard.rs`) is an angle. Tilt your head down past it and the game turns see-through below that
+angle under the horizon, less **VR Keyboard View Area** (10 degrees by default; more shows more of the desk), and the
+headset's view of your room shows there; raise your head and the game comes back. Looking ahead,
 nothing changes, however far down the headset sees.
 
 It is OpenXR's alpha-blended frame: a frame ended with `ALPHA_BLEND` in place of `OPAQUE` has the runtime's picture
@@ -214,7 +215,7 @@ passthrough on when the service starts.
   is back up 5 degrees above it, so it does not flicker at the edge. It fades in and out over 0.25 s. The log says
   `VR: Keyboard View on` / `off`.
 - **Where it fades.** Each eye's image goes to the headset through a blit that knows each pixel's direction in the
-  room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from the angle under the horizon to 15
+  room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from that angle under the horizon to 15
   degrees further down, the game fades to **VR Keyboard View Game**'s share (0% by default), its pixels
   premultiplied by that alpha. The edge is level and fixed in the room, so tilting further uncovers more of the desk.
 - **The cameras.** The frame stays alpha-blended (all opaque) for 3 s after the room has gone (`keyboard::HOLD`), so
