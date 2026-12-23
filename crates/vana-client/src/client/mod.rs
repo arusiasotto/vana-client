@@ -7034,16 +7034,12 @@ fn slide_frame(
     if let Some(g) = floor
         && let Some(mut y) = g.snap(slide.x, slide.z, slide.y)
     {
-        // Not retail: a snap that left the server's height for another level (a face within 2 above, step by step up
-        // stairs onto the floor above; a gap down to the floor below) stands the actor on the floor nearest that
-        // height. More than 8 under it (LSB's navmesh crosses the rims of holes) and no floor near: at that height.
+        // Not retail: a snap that left the server's height for another level (stairs climbed onto the floor above, a
+        // roof or walkway over a rim with nothing under it, a canal below) stands the actor on the floor nearest that
+        // height, or at that height when there is none (the server's place just past a rim).
         let deep = y - *raw > 8.0;
         if (y - *raw).abs() > LEVEL_GAP {
-            match g.nearest(slide.x, slide.z, *raw, if deep { 3.0 } else { LEVEL_GAP }) {
-                Some(n) => y = n,
-                None if deep => y = *raw,
-                None => {}
-            }
+            y = g.nearest(slide.x, slide.z, *raw, if deep { 3.0 } else { LEVEL_GAP }).unwrap_or(*raw);
         }
         slide.y = y;
         target.y = y;

@@ -1444,6 +1444,29 @@ pub(super) mod tests {
         }
     }
 
+    /// Dynamis - Bastok: the server stands monsters just past a canal's rim, where the only face is a walkway 5 above
+    /// or the canal's bed 5 to 7 below; they stay at the server's height, not up on the walkway or down in the canal.
+    #[test]
+    fn remote_actor_past_a_rim_stays_at_the_servers_height() {
+        let Some(g) = zone(186) else { return };
+        for (x, z, sent) in [(39.5, 12.4, -0.15), (56.0, -8.8, -0.16), (55.1, 4.0, -0.16), (7.2, 6.3, 6.84)] {
+            let snapped = g.snap(x, z, sent).unwrap();
+            assert!((snapped - sent).abs() > 3.0, "({x}, {z}) no longer snaps to another level: {snapped}");
+            let (mut goal, mut remain, mut raw) = (Vec3::new(x, sent, z), 0.0, sent);
+            let y = super::super::slide_frame(
+                Vec3::new(x, sent, z),
+                &mut goal,
+                &mut remain,
+                1.0,
+                Some(&g),
+                (sent, &mut raw),
+            )
+            .0
+            .y;
+            assert!((y - sent).abs() <= super::super::LEVEL_GAP, "({x}, {z}) sent {sent}: drawn {y}");
+        }
+    }
+
     /// Garlaige Citadel: LSB's navmesh crosses the rim of a hole at (-299.9, 251) at -0.2, over the floor 20 below; an
     /// actor sent there (standing to fight, so no goal follows) stays at the server's height instead of dropping.
     #[test]
