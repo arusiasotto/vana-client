@@ -115,8 +115,10 @@ whatever the list didn't know, such as a mod's hotbar, in front of the eyes. So 
   far looks half as big, so distance alone is seen as the UI moving away, not only felt as where the eyes focus. The
   UI's image is drawn at the pixels its angle takes in the headset. **VR Lower Spread** is how much further down the
   lower half goes (120 % by default).
-- The top bar, and what is drawn over the world rather than in a window (damage numbers, a Lua mod's HUD drawing),
-  are not shown in VR.
+- A Lua mod's HUD drawing (the Map Overlay, say) is a panel of its own with the menus, or beside the panel it is
+  anchored to. A mod that places its drawing over things in the world (it asks `draw.to_screen`) is not shown: a flat
+  panel cannot follow the world.
+- The top bar and the damage numbers are not shown in VR.
 
 The whole hangs on a frame that follows the body lazily: it holds still while the head looks round it and swings back
 in front once the head has turned more than 70 degrees away (past the layout's edges, so a look at a window there

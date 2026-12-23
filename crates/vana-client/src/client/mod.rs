@@ -15924,8 +15924,11 @@ impl App {
         {
             let names = self.modern.as_ref().filter(|_| self.cfg.modern_ui).map(|m| m.vr_layers.borrow().clone());
             let names = names.unwrap_or_default();
-            self.vr_shapes = vrui::capture(ctx, &names);
+            let hud = self.modern.as_ref().filter(|_| self.cfg.modern_ui).map(|m| m.vr_hud.borrow().clone());
+            let hud = hud.unwrap_or_default();
+            self.vr_shapes = vrui::capture(ctx, &names, &hud);
             let mut seen: Vec<_> = names.values().map(|n| (n.clone(), crate::render::vrui::of(n))).collect();
+            seen.extend(hud.iter().map(|h| (h.3.clone(), h.2)));
             if let Some(lu) = &self.game_ui {
                 seen.extend(lu.vr_names().iter().cloned());
             }

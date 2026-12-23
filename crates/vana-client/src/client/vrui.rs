@@ -12,9 +12,13 @@ const ORDERS: [Order; 5] = [Order::Background, Order::Middle, Order::Foreground,
 pub type Layer = (Piece, Option<String>, Vec<ClippedShape>);
 
 /// This frame's shapes by layer in draw order, each with its piece: a modern panel's by its id (`names`), the
-/// background's (the mods' HUD drawing) hidden, any other layer the piece its middle falls in (a popup over the chat),
-/// else the menus'.
-pub fn capture(ctx: &egui::Context, names: &HashMap<LayerId, String>) -> Vec<Layer> {
+/// background's (the mods' HUD drawing) by the runs `hud` names (shapes from, to, piece, name), any other layer the
+/// piece its middle falls in (a popup over the chat), else the menus'.
+pub fn capture(
+    ctx: &egui::Context,
+    names: &HashMap<LayerId, String>,
+    hud: &[(usize, usize, Piece, String)],
+) -> Vec<Layer> {
     let mut order: Vec<LayerId> = ctx.memory(|m| m.layer_ids().collect());
     if !order.contains(&LayerId::background()) {
         order.insert(0, LayerId::background());
@@ -32,11 +36,16 @@ pub fn capture(ctx: &egui::Context, names: &HashMap<LayerId, String>) -> Vec<Lay
             if let Some(t) = ctx.layer_transform_to_global(l) {
                 shapes.iter_mut().for_each(|s| s.transform(t));
             }
-            let piece = match names.get(&l) {
-                Some(n) => Some(vrui::of(n)),
-                None if l == LayerId::background() => Some(Piece::Hidden),
-                None => None,
-            };
+            if l == LayerId::background() && !names.contains_key(&l) {
+                for (from, to, piece, name) in hud {
+                    let run = shapes.get(*from..(*to).min(shapes.len())).unwrap_or_default();
+                    if !run.is_empty() {
+                        layers.push((Some(*piece), Some(name.clone()), run.to_vec()));
+                    }
+                }
+                continue;
+            }
+            let piece = names.get(&l).map(|n| vrui::of(n));
             layers.push((piece, names.get(&l).cloned(), shapes));
         }
     }

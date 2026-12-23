@@ -187,6 +187,7 @@ pub(super) fn install(lua: &Lua, g: &Table, vm: &super::vm::Vm) -> mlua::Result<
             if super::lobby::in_lobby(lua) {
                 return Err(mlua::Error::runtime("not available in the lobby (before login)"));
             }
+            super::api::state(lua).borrow_mut().over_world = true;
             let info = lua
                 .app_data_ref::<std::rc::Rc<std::cell::RefCell<super::state::FrameInfo>>>()
                 .map(|f| f.clone())

@@ -118,6 +118,8 @@ pub(super) struct ModState {
     pub keys_down: Vec<winit::keyboard::KeyCode>,
     /// The sticks it takes from the game (input.take_sticks: movement, camera), until it unloads.
     pub sticks_taken: [bool; 2],
+    /// It has asked draw.to_screen: its HUD drawing follows the world (hidden in VR).
+    pub over_world: bool,
     pub handlers: Vec<Handler>,
     pub commands: Vec<(String, RegistryKey)>,
     pub timers: Vec<Timer>,

@@ -1000,6 +1000,23 @@ pub(in crate::client) fn elements(host: &super::Host) -> Vec<(String, Elem)> {
     all
 }
 
+/// VR: the name an element's drawing goes by (render/vrui.rs `of`): "world:" for a mod that places things over the
+/// world, which has no place on a panel.
+pub(in crate::client) fn vr_name(host: &super::Host, mod_id: &str, e: &Elem) -> String {
+    let world = host.vms.iter().any(|v| v.manifest.id == mod_id && v.st.borrow().over_world);
+    format!("{}:{mod_id}:{}", if world { "world" } else { "hud" }, e.window)
+}
+
+/// VR: the piece of an element named `name`: beside the panel it is anchored to, else as its name.
+pub(in crate::client) fn vr_piece(name: &str, e: &Elem) -> crate::render::vrui::Piece {
+    use crate::render::vrui::{Piece, of};
+    match (of(name), &e.anchor) {
+        (Piece::Hidden, _) => Piece::Hidden,
+        (_, Some(a)) if of(a) != Piece::Hidden => of(a),
+        (p, _) => p,
+    }
+}
+
 /// An element's place in window pixels. Anchored: signed offsets from a corner of the panel (as last drawn, so where a
 /// hidden panel was; none before a panel ever was). Else negative places count from the window's right or bottom edge.
 pub(in crate::client) fn place(
@@ -1045,7 +1062,7 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
         let Some((px, py)) = place(&e, &panels, win) else { continue };
         // Its HUD window's opacity, over everything it draws.
         let key = format!("hud:{mod_id}:{}", e.window);
-        gu.vr_window(&key);
+        gu.vr_window(&vr_name(host, &mod_id, &e));
         let o = host.window_opacity(&w.window_opacity, &key);
         gu.opacity((o < 1.0).then_some(o));
         let (x, y) = (px * k.0, py * k.1);

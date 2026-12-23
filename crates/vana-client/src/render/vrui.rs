@@ -55,8 +55,8 @@ pub fn of(name: &str) -> Piece {
         "command hint" | "fep list" | "chat settings" => Piece::Chat,
         // Damage numbers float over the world; the top bar has no place in a headset.
         "dmgnum" | "titlewin" | "helpwind" | "netstat" | "netbar" | "netmeter" => Piece::Hidden,
-        // A Lua mod's HUD drawing, often over the world (its windows, "mod:", stay).
-        n if n.starts_with("hud:") => Piece::Hidden,
+        // A Lua mod's HUD drawing placed over the world (draw.to_screen); the rest ("hud:") goes with the menus.
+        n if n.starts_with("world:") => Piece::Hidden,
         _ => Piece::Menu,
     }
 }
@@ -136,7 +136,8 @@ mod tests {
         assert_eq!(of("party"), Piece::Party);
         assert_eq!(of("menu    ptw0    "), Piece::Party);
         assert_eq!(of("menu    logwindo"), Piece::Chat);
-        assert_eq!(of("hud:zone-banner:hud"), Piece::Hidden);
+        assert_eq!(of("hud:map-overlay:hud"), Piece::Menu);
+        assert_eq!(of("world:target-lines:hud"), Piece::Hidden);
         assert_eq!(of("mod:hotbar:bars"), Piece::Menu);
         assert_eq!(of("helpwind"), Piece::Hidden);
         assert_eq!(of("menu    shopbuy"), Piece::Menu);

@@ -123,6 +123,8 @@ pub struct Modern {
     tabs_seen: std::cell::RefCell<HashMap<String, Vec<String>>>,
     /// VR: each panel's layer this frame, by panel id (render/vrui.rs takes the UI apart by them).
     pub vr_layers: std::cell::RefCell<HashMap<egui::LayerId, String>>,
+    /// VR: the mods' HUD drawing on the background layer this frame: (shapes from, to, piece, name), in paint order.
+    pub vr_hud: std::cell::RefCell<Vec<(usize, usize, crate::render::vrui::Piece, String)>>,
     tabs_now: std::cell::RefCell<HashMap<String, Vec<String>>>,
     /// The member each group drew this frame.
     tabs_drawn: std::cell::RefCell<HashMap<String, String>>,
@@ -260,6 +262,7 @@ impl Modern {
             edit: Default::default(),
             tabs_seen: Default::default(),
             vr_layers: Default::default(),
+            vr_hud: Default::default(),
             tabs_now: Default::default(),
             tabs_drawn: Default::default(),
             outlined: Default::default(),
@@ -336,6 +339,7 @@ impl Modern {
         self.tabs_drawn.borrow_mut().clear();
         self.tab_rects.borrow_mut().clear();
         self.vr_layers.borrow_mut().clear();
+        self.vr_hud.borrow_mut().clear();
     }
 
     /// A tab group that drew nothing (its shown member closed, the members that came before it passed over) keeps last

@@ -61,7 +61,17 @@ pub(super) fn draw(
         // Over every window (a drag's ghost): the tooltips' layer, and no hit rect, so the pointer reaches what is under.
         let mut painter = if e.top { top.clone() } else { painter.clone() };
         painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
+        let from = drawn(ctx);
         let Some(r) = element(m, ctx, gu, w, &painter, &e, at, ppp) else { continue };
+        if !e.top {
+            let name = super::super::lua::hud::vr_name(host, &mod_id, &e);
+            let piece = super::super::lua::hud::vr_piece(&name, &e);
+            let mut spans = m.vr_hud.borrow_mut();
+            match spans.last_mut() {
+                Some(s) if s.1 == from && s.2 == piece && s.3 == name => s.1 = drawn(ctx),
+                _ => spans.push((from, drawn(ctx), piece, name)),
+            }
+        }
         groups.entry(key).and_modify(|g| *g = g.union(r)).or_insert(r);
         if e.top {
             continue;
@@ -69,6 +79,11 @@ pub(super) fn draw(
         rects.push((mod_id, e.id.clone(), [r.min.x * ppp, r.min.y * ppp, r.width() * ppp, r.height() * ppp]));
     }
     host.add_hud_rects(rects);
+}
+
+/// The shapes on the background layer so far.
+fn drawn(ctx: &egui::Context) -> usize {
+    ctx.graphics(|g| g.get(egui::LayerId::background()).map_or(0, |l| l.next_idx().0))
 }
 
 /// One element at `at` (points); the rect it takes.
