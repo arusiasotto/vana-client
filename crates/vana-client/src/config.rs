@@ -506,9 +506,12 @@ pub struct Config {
     pub gpu: String,
     /// VR through OpenXR (client/xr); read at start-up. Not retail.
     pub vr: bool,
-    /// VR: the 3D world's size in percent of the size the headset asks for, FSR 1 taking it up when smaller (the UI's
-    /// layers keep theirs). Not retail.
+    /// VR: the 3D world's size in percent of the size the headset asks for, the VR upscaler taking it up when smaller
+    /// (the UI's layers keep theirs). Not retail.
     pub vr_resolution: u32,
+    /// VR: what takes a smaller world up: 0 FSR 1 (spatial), 1 FSR 3.1 (temporal, each eye its own history). Not
+    /// retail.
+    pub vr_upscaler: u32,
     /// VR: the UI's distance from the head (cm), its size (percent; farther also looks smaller), and how much further
     /// down its lower half spreads (percent). Not retail.
     pub vr_ui_distance: u32,
@@ -958,6 +961,7 @@ impl Default for Config {
             gpu: String::new(),
             vr: false,
             vr_resolution: 100,
+            vr_upscaler: 1,
             vr_ui_distance: 140,
             vr_ui_size: 100,
             vr_ui_lower: 120,

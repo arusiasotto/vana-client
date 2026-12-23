@@ -7267,7 +7267,14 @@ fn rig_camera(w: &World) -> Option<Camera> {
     let roll = m.x_axis.z * 60f32.to_radians();
     let focal = m.y_axis.y * 200.0;
     let up = crate::dat::title::up_of(eye, target, roll);
-    Some(Camera { jitter: glam::Vec2::ZERO, eye, target, up, fov_y: crate::dat::title::fov_y(focal) })
+    Some(Camera {
+        jitter: glam::Vec2::ZERO,
+        shift: glam::Vec2::ZERO,
+        eye,
+        target,
+        up,
+        fov_y: crate::dat::title::fov_y(focal),
+    })
 }
 
 fn attach_point(w: &World, places: &HashMap<u32, Place>, id: u32, k: u16) -> Option<Vec3> {
@@ -19732,9 +19739,34 @@ impl App {
             snaps = up.targets.as_ref().map(|t| [t.snap_opaque.clone(), t.snap_blend.clone(), t.snap_pre_fx.clone()]);
             motion = up.motion_target();
         }
+        // VR Upscaler FSR 3.1: each eye's upscaler takes its world (VR Resolution's size) up to the headset's.
+        let vr_out = views.as_ref().map(|v| v.out).filter(|&o| o != bg);
+        let vr_temporal = vr_out.is_some()
+            && self.cfg.vr_upscaler == 1
+            && crate::render::upscale::status(1).is_ok()
+            && self.upscale_ready(gfx)
+            && self.stereo.as_ref().is_none_or(|t| t.up.iter().flatten().all(|u| u.usable(1)));
+        let mut vr_jitter = None;
+        if let (true, Some(out)) = (vr_temporal, vr_out) {
+            let t = self.stereo.get_or_insert_with(|| crate::render::stereo::Targets::new(&gfx.gpu, gfx.config.format));
+            let mut j = [glam::Vec2::ZERO; 2];
+            for (eye, up) in t.up.iter_mut().enumerate() {
+                let up = up.get_or_insert_with(|| crate::render::upscale::Upscale::new(&gfx.gpu));
+                j[eye] = up.begin_at(&gfx.gpu, out, bg, gfx.config.format, true).1;
+            }
+            // The pose upload keeps the previous poses while a motion target is set; each eye sets its own.
+            motion = t.up[1].as_ref().and_then(|u| u.motion_target());
+            vr_jitter = Some(j);
+        } else if let Some(t) = self.stereo.as_mut() {
+            t.up = [None, None];
+        }
         // Below the window's size the textures take finer mips (AMD's FSR 3.1 notes: log2(render / display) - 1).
         let below = upscaling && target_size[0] < size[0];
-        crate::render::set_lod_bias(if below { (target_size[0] as f32 / size[0] as f32).log2() - 1.0 } else { 0.0 });
+        crate::render::set_lod_bias(match vr_out {
+            Some(out) if vr_jitter.is_some() => (bg[0] as f32 / out[0] as f32).log2() - 1.0,
+            _ if below => (target_size[0] as f32 / size[0] as f32).log2() - 1.0,
+            _ => 0.0,
+        });
         let bg = target_size;
         let (scene_view, scene_depth, scene_tex, scene_raw) = if views.is_some() {
             // The left eye's: the world's frame begins on it (the zone change's held frame).
@@ -19786,6 +19818,7 @@ impl App {
             views,
             stereo_drawn: false,
             eye_cams: None,
+            vr_jitter,
         }
     }
 
@@ -20633,6 +20666,8 @@ struct FrameGpu {
     stereo_drawn: bool,
     /// VR: the eyes' cameras the world drew with (the plates and cursors are projected through them).
     eye_cams: Option<[crate::render::stereo::View; 2]>,
+    /// VR Upscaler FSR 3.1: each eye's jitter (None: not this frame).
+    vr_jitter: Option<[glam::Vec2; 2]>,
 }
 
 /// What the world's frame uses of the app besides the world, borrowed beside it: its steps take the world and its
@@ -20734,14 +20769,53 @@ fn world_eyes(
         }
         (g.scene_view, g.scene_depth, g.scene_tex, g.scene_raw) = t.target(&gfx.gpu, eye, size);
         (wf.camera, g.aspect) = c.eyes[eye];
+        // VR Upscaler FSR 3.1: the eye's jitter, snapshots and motion; the poses kept after the second eye.
+        let mut up = g.vr_jitter.and_then(|j| {
+            wf.camera.jitter = j[eye];
+            t.up[eye].take()
+        });
+        if let Some(u) = &mut up {
+            u.zone(w.zone);
+            u.frame_camera = Some(crate::render::upscale::FrameCamera { camera: wf.camera, aspect: g.aspect });
+            r.snaps = u
+                .targets
+                .as_ref()
+                .map(|s| (g.scene_tex.clone(), [s.snap_opaque.clone(), s.snap_blend.clone(), s.snap_pre_fx.clone()]));
+            r.motion_target = u.motion_target().map(|mut m| {
+                m.vp = wf.camera.steady().view_proj(g.aspect);
+                if m.prev_vp.is_nan() {
+                    m.prev_vp = m.vp;
+                }
+                m
+            });
+            r.motion_copy = !first;
+        }
         eye_rects(w, &wf.camera, g.aspect);
         scene_view(cx, gfx, g, w, r, wf, shadow_modes, first);
         draw_effects(cx, gfx, g, w, r, wf, first, first_view);
         world_overlays(cx, gfx, g, w, r);
         first_view.get_or_insert(wf.camera.view());
         let out = g.views.map_or(size, |v| v.out);
+        let upscaled = up.as_mut().and_then(|u| {
+            u.run(&gfx.gpu, &mut g.encoder, &g.scene_raw, &g.scene_depth, 1, cx.cfg.upscale_sharpness, 0, false)
+        });
+        if up.is_some() {
+            g.mark("upscale");
+        }
+        t.up[eye] = up;
         let sharpness = cx.cfg.upscale_sharpness.min(100) as f32 / 100.0;
-        t.finish(&gfx.gpu, &mut g.encoder, eye, g.gamma, cx.cfg.antialias != 0, cx.cfg.grading, out, sharpness);
+        let upscaled = upscaled.as_ref().map(|(v, s)| (v, *s));
+        t.finish(
+            &gfx.gpu,
+            &mut g.encoder,
+            eye,
+            g.gamma,
+            cx.cfg.antialias != 0,
+            cx.cfg.grading,
+            out,
+            sharpness,
+            upscaled,
+        );
         if eye == 1 {
             right_screen_fx(cx);
         }
@@ -20750,6 +20824,7 @@ fn world_eyes(
             gfx.gpu.queue.submit([enc.finish()]);
         }
     }
+    (r.snaps, r.motion_copy, wf.camera.jitter) = (None, true, glam::Vec2::ZERO);
     g.stereo_drawn = true;
     *cx.stereo = Some(t);
     wf.fx_view = first_view;

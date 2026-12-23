@@ -4118,6 +4118,7 @@ pub fn camera(w: &World) -> Option<Camera> {
     };
     Some(Camera {
         jitter: glam::Vec2::ZERO,
+        shift: glam::Vec2::ZERO,
         eye,
         target,
         up: crate::dat::title::up_of(eye, target, k.roll),

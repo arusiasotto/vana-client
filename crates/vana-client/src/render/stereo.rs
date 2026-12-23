@@ -81,13 +81,14 @@ pub fn cameras(v: &Views, game: &Camera, wall: impl Fn(Vec3, Vec3) -> Option<Vec
         let r = basis * Mat3::from_quat(rot);
         let [l, rt, d, u] = tan;
         let (w, h) = ((rt - l).max(1e-3), (u - d).max(1e-3));
-        // An off-axis frustum as the symmetric one plus an NDC offset (the jitter's place in Camera::proj).
+        // An off-axis frustum as the symmetric one plus an NDC offset (Camera::shift).
         let cam = Camera {
             eye: at,
             target: at + r * Vec3::NEG_Z * dist,
             up: r * Vec3::Y,
             fov_y: 2.0 * (h / 2.0).atan(),
-            jitter: Vec2::new(-(rt + l) / w, -(u + d) / h),
+            jitter: Vec2::ZERO,
+            shift: Vec2::new(-(rt + l) / w, -(u + d) / h),
         };
         (cam, w / h)
     };
@@ -120,6 +121,8 @@ pub struct Targets {
     /// Drawn smaller than the headset asks: each eye's finished world before FSR 1 takes it up into `frames`.
     low: [Option<wgpu::Texture>; 2],
     fsr: Option<super::upscale::fsr1::Fsr1>,
+    /// Each eye's temporal upscaler (VR Upscaler FSR 3.1): its jitter, motion and history are the eye's.
+    pub up: [Option<super::upscale::Upscale>; 2],
     ui: Option<wgpu::Texture>,
     /// The UI's pieces for the headset (render/vrui.rs), two windows wide and high.
     atlas: Option<wgpu::Texture>,
@@ -135,6 +138,7 @@ impl Targets {
             frames: [None, None],
             low: [None, None],
             fsr: None,
+            up: [None, None],
             ui: None,
             atlas: None,
             mirror: Blit::new(&gpu.device, format, format, Mode::Opaque),
@@ -171,7 +175,8 @@ impl Targets {
     }
 
     /// Eye `eye`'s drawn scene into its finished frame (`out` big), through the scaling pass (gamma, anti-aliasing,
-    /// grading); drawn smaller, then through FSR 1 (sharpened at `sharpness`, 0 none .. 1 most).
+    /// grading); drawn smaller, then through FSR 1 (sharpened at `sharpness`, 0 none .. 1 most), or the scaling pass
+    /// reads `upscaled` (the eye's FSR 3.1 output) in its place.
     #[allow(clippy::too_many_arguments)]
     pub fn finish(
         &mut self,
@@ -183,16 +188,17 @@ impl Targets {
         grading: u32,
         out: [u32; 2],
         sharpness: f32,
+        upscaled: Option<(&wgpu::TextureView, [u32; 2])>,
     ) {
         let Some(size) = self.scale[eye].size() else { return };
         let fits = |t: &Option<wgpu::Texture>, s: [u32; 2]| t.as_ref().is_some_and(|f| [f.width(), f.height()] == s);
         if !fits(&self.frames[eye], out) {
             self.frames[eye] = Some(Self::texture(gpu, self.format, out, "vr eye"));
         }
-        if size == out {
+        if size == out || upscaled.is_some() {
             self.low[eye] = None;
             let view = self.frames[eye].as_ref().unwrap().create_view(&Default::default());
-            self.scale[eye].blit(gpu, encoder, &view, size, gamma, None, smaa, grading, None);
+            self.scale[eye].blit(gpu, encoder, &view, out, gamma, None, smaa, grading, upscaled);
             return;
         }
         if !fits(&self.low[eye], size) {

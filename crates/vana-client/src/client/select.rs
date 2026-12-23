@@ -447,6 +447,7 @@ impl SelectScene {
         }
         let camera = Camera {
             jitter: glam::Vec2::ZERO,
+            shift: glam::Vec2::ZERO,
             eye: self.eye,
             target: self.target,
             up: Vec3::NEG_Y,

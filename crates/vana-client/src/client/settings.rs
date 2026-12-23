@@ -25,6 +25,7 @@ pub struct Settings {
     pub draw_distance: u32,
     pub vr: bool,
     pub vr_resolution: u32,
+    pub vr_upscaler: u32,
     pub vr_ui_distance: u32,
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
@@ -93,6 +94,7 @@ impl Settings {
             draw_distance: c.draw_distance,
             vr: c.vr,
             vr_resolution: c.vr_resolution,
+            vr_upscaler: c.vr_upscaler,
             vr_ui_distance: c.vr_ui_distance,
             vr_ui_size: c.vr_ui_size,
             vr_ui_lower: c.vr_ui_lower,
@@ -155,6 +157,7 @@ impl Settings {
         c.draw_distance = self.draw_distance;
         c.vr = self.vr;
         c.vr_resolution = self.vr_resolution;
+        c.vr_upscaler = self.vr_upscaler;
         c.vr_ui_distance = self.vr_ui_distance;
         c.vr_ui_size = self.vr_ui_size;
         c.vr_ui_lower = self.vr_ui_lower;
@@ -225,6 +228,8 @@ enum Val {
     DrawDistance,
     Vr,
     VrResolution,
+    /// Config `vr_upscaler`: FSR 1 while FSR 3.1 cannot run here.
+    VrUpscaler,
     VrUiDistance,
     VrUiSize,
     VrUiLower,
@@ -884,9 +889,16 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row(
             "VR Resolution",
-            "How sharp the 3D world is drawn in a VR headset. Native draws it at the size the headset asks for; the others draw it smaller and AMD FidelityFX Super Resolution 1 scales it up, sharpened as Upscaling Sharpness says: Ultra Quality draws at 77% of the size, Quality 67%, Balanced 59%, Performance 50%. Menus and text are drawn apart and stay sharp. Lower is faster (not retail).",
+            "How sharp the 3D world is drawn in a VR headset. Native draws it at the size the headset asks for; the others draw it smaller and VR Upscaler scales it up, sharpened as Upscaling Sharpness says: Ultra Quality draws at 77% of the size, Quality 67%, Balanced 59%, Performance 50%. Menus and text are drawn apart and stay sharp. Lower is faster (not retail).",
             VrResolution,
             &[(100, "Native"), (77, "Ultra Quality"), (67, "Quality"), (59, "Balanced"), (50, "Performance")],
+            Now,
+        ),
+        row(
+            "VR Upscaler",
+            "How a VR Resolution below Native is scaled up to the headset's size. FSR 3.1 (AMD FidelityFX Super Resolution 3.1) moves each frame by a fraction of a pixel and builds the picture up over several frames, so edges hold still as the head moves; FSR 1 scales each frame alone, a little cheaper, but fine edges shimmer and crawl at Balanced and Performance. Native uses neither (not retail).",
+            VrUpscaler,
+            &[(0, "FSR 1"), (1, "FSR 3.1")],
             Now,
         ),
         row(
@@ -1410,6 +1422,8 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance,
             Val::Vr => (self.s.vr || self.s.vr_running) as u32,
             Val::VrResolution => self.s.vr_resolution,
+            Val::VrUpscaler if crate::render::upscale::status(1).is_err() => 0,
+            Val::VrUpscaler => self.s.vr_upscaler.min(1),
             Val::VrUiDistance => self.s.vr_ui_distance,
             Val::VrUiSize => self.s.vr_ui_size,
             Val::VrUiLower => self.s.vr_ui_lower,
@@ -1504,6 +1518,8 @@ impl SettingsUi {
                 }
             }
             Val::VrResolution => self.s.vr_resolution = x,
+            Val::VrUpscaler if x != 0 && crate::render::upscale::status(1).is_err() => {}
+            Val::VrUpscaler => self.s.vr_upscaler = x,
             Val::VrUiDistance => self.s.vr_ui_distance = x,
             Val::VrUiSize => self.s.vr_ui_size = x,
             Val::VrUiLower => self.s.vr_ui_lower = x,
@@ -2179,6 +2195,10 @@ impl SettingsUi {
             Val::MaterialMaps if !crate::material::gpu_supported() => {
                 " Unavailable here: the GPU (or the OpenGL backend) has no BC texture compression.".to_string()
             }
+            Val::VrUpscaler => match crate::render::upscale::status(1) {
+                Err(e) => format!(" FSR 3.1 is unavailable here: {e}."),
+                Ok(()) => String::new(),
+            },
             Val::Upscaler => match (crate::render::upscale::status(1), crate::render::upscale::status(2)) {
                 (Err(e), _) => format!(" Unavailable here: {e}."),
                 (Ok(()), Err(e)) => format!(" {e}."),

@@ -691,6 +691,7 @@ mod tests {
         let instances = buf(bytemuck::cast_slice(&insts), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX);
         let cam = crate::render::Camera {
             jitter: glam::Vec2::ZERO,
+            shift: glam::Vec2::ZERO,
             eye: Vec3::ZERO,
             target: Vec3::Z,
             up: Vec3::NEG_Y,
@@ -749,6 +750,7 @@ mod tests {
     fn cpu_visible_follows_cull_visible() {
         let cam = crate::render::Camera {
             jitter: glam::Vec2::ZERO,
+            shift: glam::Vec2::ZERO,
             eye: Vec3::ZERO,
             target: Vec3::Z,
             up: Vec3::NEG_Y,
@@ -804,6 +806,7 @@ mod tests {
         gpu.queue.put(&src, 0, bytemuck::cast_slice(&insts));
         let cam = crate::render::Camera {
             jitter: glam::Vec2::ZERO,
+            shift: glam::Vec2::ZERO,
             eye: Vec3::ZERO,
             target: Vec3::Z,
             up: Vec3::NEG_Y,

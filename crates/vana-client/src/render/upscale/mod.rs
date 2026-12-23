@@ -372,6 +372,18 @@ impl Upscale {
         temporal: bool,
     ) -> ([u32; 2], Vec2) {
         let render = if temporal { render_size(output, quality) } else { output };
+        self.begin_at(gpu, output, render, scene, temporal)
+    }
+
+    /// `begin` at render size `render` (a VR eye: VR Resolution's).
+    pub fn begin_at(
+        &mut self,
+        gpu: &Gpu,
+        output: [u32; 2],
+        render: [u32; 2],
+        scene: wgpu::TextureFormat,
+        temporal: bool,
+    ) -> ([u32; 2], Vec2) {
         if self.targets.as_ref().is_none_or(|t| t.size != render) || self.output != output {
             self.targets = Some(Targets::new(gpu, render, scene));
             self.reset = true;
@@ -684,6 +696,7 @@ mod tests {
                 up: Vec3::Y,
                 fov_y: fov,
                 jitter: jit,
+                shift: Vec2::ZERO,
             };
             up.frame_camera = Some(FrameCamera { camera: cam, aspect });
             let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -763,6 +776,7 @@ mod tests {
             up: Vec3::Y,
             fov_y: 1.0,
             jitter: Vec2::new(0.01, -0.02),
+            shift: Vec2::new(0.2, 0.0),
         };
         let p = glam::Vec4::new(0.3, 0.2, 0.0, 1.0);
         let a = cam.view_proj(1.5) * p;

@@ -387,6 +387,7 @@ mod queue_shots {
             let eye = centre + glam::Vec3::new(s, 0.0, c) * size * 1.6;
             let camera = Camera {
                 jitter: glam::Vec2::ZERO,
+                shift: glam::Vec2::ZERO,
                 eye,
                 target: centre,
                 up: glam::Vec3::NEG_Y,

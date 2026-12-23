@@ -934,6 +934,7 @@ pub fn view(w: &World) -> Camera {
     let f = if s.first || (w.locked && !w.vr_eyes) || s.out <= 0.0 { 1.0 } else { s.out };
     Camera {
         jitter: glam::Vec2::ZERO,
+        shift: glam::Vec2::ZERO,
         eye: look + (eye - look) * f,
         target: look,
         up: Vec3::NEG_Y,

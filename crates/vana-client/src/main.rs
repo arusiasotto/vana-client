@@ -1547,6 +1547,7 @@ fn main() -> Result<()> {
             let eye = centre + glam::Vec3::new(s, 0.0, c) * size * 1.6;
             let camera = render::Camera {
                 jitter: glam::Vec2::ZERO,
+                shift: glam::Vec2::ZERO,
                 eye,
                 target: centre,
                 up: glam::Vec3::NEG_Y,
@@ -1798,7 +1799,14 @@ fn main() -> Result<()> {
                 (Some(e), Some(t)) => (v3(e), v3(t), Vec3::NEG_Y),
                 _ => (centre + Vec3::new(0.0, -(hi - lo).max_element() * 0.9, 0.01), centre, Vec3::Z),
             };
-            let camera = render::Camera { jitter: glam::Vec2::ZERO, eye, target, up, fov_y: 60f32.to_radians() };
+            let camera = render::Camera {
+                jitter: glam::Vec2::ZERO,
+                shift: glam::Vec2::ZERO,
+                eye,
+                target,
+                up,
+                fov_y: 60f32.to_radians(),
+            };
             let sub_file = sub.map(|id| index.read(dat::zone::file_id(id)).map(|f| (id, f))).transpose()?;
             let sub_scene =
                 sub_file.as_ref().map(|(id, f)| dat::zone::load_scene(&keys, f).map(|s| (*id, s))).transpose()?;
@@ -2787,6 +2795,7 @@ fn npc_shot(
     let eye = centre + glam::Vec3::new(s, 0.0, c) * size * 1.6;
     let camera = render::Camera {
         jitter: glam::Vec2::ZERO,
+        shift: glam::Vec2::ZERO,
         eye,
         target: centre,
         up: glam::Vec3::NEG_Y,
@@ -3048,6 +3057,7 @@ fn flyover_shot(
                     let k = sample(p, t);
                     let cam = render::Camera {
                         jitter: glam::Vec2::ZERO,
+                        shift: glam::Vec2::ZERO,
                         eye: k.eye,
                         target: k.target,
                         up: glam::Vec3::NEG_Y,
@@ -4078,6 +4088,7 @@ fn fx_shot(
     };
     let camera = render::Camera {
         jitter: glam::Vec2::ZERO,
+        shift: glam::Vec2::ZERO,
         eye: v3(eye),
         target: (c + t) / 2.0 + Vec3::new(0.0, -1.2, 0.0),
         up: Vec3::NEG_Y,

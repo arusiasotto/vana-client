@@ -540,6 +540,7 @@ mod tests {
             // y is down: the eye 10 above the floor at y = 0, looking down.
             let cam = crate::render::Camera {
                 jitter: glam::Vec2::ZERO,
+                shift: glam::Vec2::ZERO,
                 eye: Vec3::new(0.0, -10.0, 0.0),
                 target: Vec3::ZERO,
                 up: Vec3::Z,

@@ -590,6 +590,8 @@ pub struct Camera {
     pub fov_y: f32,
     /// Ours: the upscaler's sub-pixel jitter, as an NDC offset (zero when it is off).
     pub jitter: glam::Vec2,
+    /// Ours: an off-axis frustum's NDC offset (a VR eye), kept by steady().
+    pub shift: glam::Vec2,
 }
 
 impl Camera {
@@ -604,8 +606,9 @@ impl Camera {
     pub fn proj(&self, aspect: f32) -> Mat4 {
         let mut m = glam::camera::rh::proj::directx::perspective(self.fov_y, aspect, NEAR, FAR);
         // clip.w = -z view, so the NDC offset goes into the z column negated.
-        m.z_axis.x -= self.jitter.x;
-        m.z_axis.y -= self.jitter.y;
+        let o = self.jitter + self.shift;
+        m.z_axis.x -= o.x;
+        m.z_axis.y -= o.y;
         m
     }
 
@@ -756,6 +759,8 @@ pub struct ZoneRenderer {
     motion_scenery_pipeline: wgpu::RenderPipeline,
     motion_prev: Option<MotionPrev>,
     motion_copied: std::cell::Cell<u64>,
+    /// False for the first of two VR eyes: the poses are kept as the next frame's after the second.
+    pub motion_copy: bool,
     /// The part clock until which a door or lift part moves, and last frame's clock and voyage matrix (the moving
     /// scenery's motion).
     parts_busy: f32,
@@ -3075,6 +3080,7 @@ impl ZoneRenderer {
             parts_busy: f32::MIN,
             motion_last: std::cell::Cell::new((0.0, Mat4::IDENTITY)),
             motion_copied: std::cell::Cell::new(u64::MAX),
+            motion_copy: true,
             shine_pipeline: p.shine_pipeline,
             shine_buf,
             shine_wrap_layout: p.shine_wrap_layout.clone(),
@@ -4243,7 +4249,6 @@ impl ZoneRenderer {
         let (Some((pose, group, _)), Some(m)) = (&self.pose_gpu, &self.motion_prev) else { return };
         let prev_ok = self.motion_copied.get().wrapping_add(1) == self.pose_frame;
         let (last_now, last_voyage) = if prev_ok { self.motion_last.get() } else { (self.now, self.voyage) };
-        self.motion_last.set((self.now, self.voyage));
         let mut u = Vec::with_capacity(52);
         u.extend_from_slice(&t.vp.to_cols_array());
         u.extend_from_slice(&t.prev_vp.to_cols_array());
@@ -4300,8 +4305,11 @@ impl ZoneRenderer {
             }
         }
         drop(pass);
-        encoder.copy_buffer_to_buffer(pose, 0, &m.buffer, 0, m.cap);
-        self.motion_copied.set(self.pose_frame);
+        if self.motion_copy {
+            self.motion_last.set((self.now, self.voyage));
+            encoder.copy_buffer_to_buffer(pose, 0, &m.buffer, 0, m.cap);
+            self.motion_copied.set(self.pose_frame);
+        }
     }
 
     pub fn new_actor(&self, gpu: &Gpu, ch: &crate::dat::character::Character) -> ActorGpu {
@@ -5848,6 +5856,7 @@ mod faded_tests {
         let depth = super::depth_view(&gpu.device, 8, 8);
         let camera = super::Camera {
             jitter: glam::Vec2::ZERO,
+            shift: glam::Vec2::ZERO,
             eye: glam::Vec3::new(0.0, -2.0, 5.0),
             target: glam::Vec3::ZERO,
             up: glam::Vec3::NEG_Y,

@@ -238,7 +238,7 @@ const PAGES: [(&str, &str, &[Item]); 18] = [
         ],
     ),
     ("Input", "Controller", &[Head("Controller"), Ours("Gamepad"), Ours("Stick Dead Zone")]),
-    ("VR", "Headset", &[Head("Headset"), Ours("VR"), Ours("VR Resolution")]),
+    ("VR", "Headset", &[Head("Headset"), Ours("VR"), Ours("VR Resolution"), Ours("VR Upscaler")]),
     (
         "VR",
         "Comfort",

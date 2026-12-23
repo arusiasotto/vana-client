@@ -141,11 +141,22 @@ The mouse still moves over the window's layout: its pointer is drawn on whicheve
 
 Each eye draws the world at the size the headset asks for, or smaller by Settings' **VR Resolution** (VR
 page): Native, or FSR's modes Ultra Quality 77 %, Quality 67 %, Balanced 59 %, Performance 50 %. Drawn smaller, the
-eye's finished world goes up to the headset's size through AMD FidelityFX Super Resolution 1 (`render/upscale/fsr1.rs`):
-EASU, an edge-aware upscale that keeps edges sharp where a plain stretch would blur them, then RCAS sharpening
-(Upscaling Sharpness; off skips it). FSR 1 looks at one frame only, so it never ghosts, which matters more in a
-headset than on a screen. The name plates and marks are drawn after it, at full size. The UI is not part of those
-images (it goes to its own layers, below), so text stays as sharp at 50 % as at Native; only the world gets softer.
+eye's world goes up to the headset's size through **VR Upscaler**:
+
+- FSR 3.1 (the default; AMD FidelityFX Super Resolution 3.1, `render/upscale`, the same upscaler as the monitor's
+  Upscaling): temporal. Each eye has its own upscaler and history. Its camera moves by a fraction of a pixel every
+  frame (a Halton sequence, kept apart from the eye's off-axis frustum in `Camera::shift`), and FSR builds a full-size
+  picture from those frames, using motion vectors (the eye's own previous view, plus the actors' motion pass) to
+  follow what moved. Fine edges hold still as the head turns. The actor motion pass keeps this frame's poses as the
+  next frame's previous poses only after the second eye, so both eyes see the same previous frame.
+- FSR 1 (`render/upscale/fsr1.rs`): spatial. EASU, an edge-aware upscale that keeps edges sharp where a plain stretch
+  would blur them, then RCAS sharpening. It looks at one frame only: it never ghosts and costs less, but with no
+  memory between frames, thin edges shimmer and crawl as the head moves, worst at Balanced and Performance.
+
+Both sharpen as Upscaling Sharpness says. FSR 3.1 is the dearer one: on a 4000 x 4080 eye it takes about 2 ms an eye
+at Balanced (FSR 1: under 0.5). The name plates and marks are drawn after the upscaler, at full size. The UI is not
+part of those images (it goes to its own layers, below), so text stays as sharp at 50 % as at Native; only the world
+gets softer.
 A runtime that needs a big recommended size for its own layers to look sharp (Monado's scale percentage) can keep it,
 with the world drawn smaller.
 
