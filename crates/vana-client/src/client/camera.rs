@@ -539,8 +539,14 @@ fn drawn_out(w: &mut World, ticks: f32) {
             None => k,
         }
     };
+    // VR (ours): eased in too, so a ray that grazes something on some frames cannot bounce the view.
+    let rate: f32 = match () {
+        _ if tgt >= w.camst.out => 0.8,
+        _ if w.vr_eyes => 0.5,
+        _ => 0.0,
+    };
     let st = &mut w.camst;
-    st.out = if st.out <= 0.0 || tgt < st.out { tgt } else { st.out + (tgt - st.out) * (1.0 - 0.8f32.powf(ticks)) };
+    st.out = if st.out <= 0.0 { tgt } else { st.out + (tgt - st.out) * (1.0 - rate.powf(ticks)) };
 }
 
 /// One tick of the free branch: look easing, the axes, the spring (or path mode), chase, height memory, the look ->

@@ -1533,12 +1533,16 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
     let me = super::drawn_pos(w);
     // The player's attach point 13, posed, every frame; the target's height snapshot.
     let p = me + Vec3::new(0.0, point_height(w, w.my_id, 13), 0.0);
-    let q = tpos + Vec3::new(0.0, w.lock_height, 0.0);
+    // VR (ours): the lock turns the view to the target but never tilts it, so a target above or below cannot swing
+    // the eye to the floor or the ceiling: the look stays at our height, the eye on the level way to it.
+    let vr = w.vr_eyes;
+    let q = if vr { Vec3::new(tpos.x, p.y, tpos.z) } else { tpos + Vec3::new(0.0, w.lock_height, 0.0) };
     let l = p.lerp(q, 0.5);
     let k = 1.0 - 0.75f32.powf(ticks);
     c.look += (l - c.look) * k;
     let d = (me - tpos).length();
-    let e = (me - tpos).normalize_or(Vec3::X);
+    let away = if vr { Vec3::new(me.x - tpos.x, 0.0, me.z - tpos.z) } else { me - tpos };
+    let e = away.normalize_or(Vec3::X);
     let mut dv = c.eye - c.look;
     // Manual orbit, scaled by 6 / |D| when locked (_DAT_1032a3e8 / max(|eye - look|, 0.01)).
     if turn != 0.0 {
@@ -1564,6 +1568,8 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
     } else {
         dir
     };
+    // VR: the eye never below the look (Y down), where the floor would stop it every frame.
+    let dir = if vr { Vec3::new(dir.x, dir.y.min(0.0), dir.z).normalize_or(e) } else { dir };
     let goal = len.clamp(near + d / 2.0, far + d / 2.0);
     let len = len + (goal - len) * k;
     let mut eye = c.look + dir * len;
