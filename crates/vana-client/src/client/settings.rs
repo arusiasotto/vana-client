@@ -925,6 +925,8 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             VrKeyboard,
             &[
                 (0, "Off"),
+                (10, "10 Degrees"),
+                (15, "15 Degrees"),
                 (20, "20 Degrees"),
                 (25, "25 Degrees"),
                 (30, "30 Degrees"),
