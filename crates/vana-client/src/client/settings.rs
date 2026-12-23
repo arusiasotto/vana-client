@@ -28,6 +28,8 @@ pub struct Settings {
     pub vr_ui_distance: u32,
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
+    pub vr_keyboard: u32,
+    pub vr_keyboard_game: u32,
     pub vr_shake: u32,
     pub vr_flash: u32,
     pub vr_trails: bool,
@@ -92,6 +94,8 @@ impl Settings {
             vr_ui_distance: c.vr_ui_distance,
             vr_ui_size: c.vr_ui_size,
             vr_ui_lower: c.vr_ui_lower,
+            vr_keyboard: c.vr_keyboard,
+            vr_keyboard_game: c.vr_keyboard_game,
             vr_shake: c.vr_shake,
             vr_flash: c.vr_flash,
             vr_trails: c.vr_trails,
@@ -150,6 +154,8 @@ impl Settings {
         c.vr_ui_distance = self.vr_ui_distance;
         c.vr_ui_size = self.vr_ui_size;
         c.vr_ui_lower = self.vr_ui_lower;
+        c.vr_keyboard = self.vr_keyboard;
+        c.vr_keyboard_game = self.vr_keyboard_game;
         c.vr_shake = self.vr_shake;
         c.vr_flash = self.vr_flash;
         c.vr_trails = self.vr_trails;
@@ -216,6 +222,8 @@ enum Val {
     VrUiDistance,
     VrUiSize,
     VrUiLower,
+    VrKeyboard,
+    VrKeyboardGame,
     VrShake,
     VrFlash,
     VrTrails,
@@ -911,6 +919,27 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             &[(100, "100%"), (110, "110%"), (120, "120%"), (130, "130%"), (140, "140%"), (150, "150%")],
             Now,
         ),
+        row(
+            "VR Keyboard View",
+            "Lets you see your keyboard and desk in a VR headset: below this angle under the horizon the game fades out and the headset's view of your room shows through, so a glance down finds the keys. Needs a headset and runtime that can show the room behind a game (passthrough); otherwise it does nothing (not retail).",
+            VrKeyboard,
+            &[
+                (0, "Off"),
+                (20, "20 Degrees"),
+                (30, "30 Degrees"),
+                (40, "40 Degrees"),
+                (50, "50 Degrees"),
+                (60, "60 Degrees"),
+            ],
+            Now,
+        ),
+        row(
+            "VR Keyboard View Game",
+            "How much of the game is left over your room where VR Keyboard View shows it: 0% shows the room alone (not retail).",
+            VrKeyboardGame,
+            &[(0, "0%"), (25, "25%"), (50, "50%")],
+            Now,
+        ),
     ];
     // Ours: VR comfort (client/comfort.rs), in the headset only.
     const VR_COMFORT: &[SRow] = &[
@@ -1323,6 +1352,8 @@ impl SettingsUi {
             Val::VrUiDistance => self.s.vr_ui_distance,
             Val::VrUiSize => self.s.vr_ui_size,
             Val::VrUiLower => self.s.vr_ui_lower,
+            Val::VrKeyboard => self.s.vr_keyboard,
+            Val::VrKeyboardGame => self.s.vr_keyboard_game,
             Val::VrShake => self.s.vr_shake,
             Val::VrFlash => self.s.vr_flash,
             Val::VrTrails => self.s.vr_trails as u32,
@@ -1413,6 +1444,8 @@ impl SettingsUi {
             Val::VrUiDistance => self.s.vr_ui_distance = x,
             Val::VrUiSize => self.s.vr_ui_size = x,
             Val::VrUiLower => self.s.vr_ui_lower = x,
+            Val::VrKeyboard => self.s.vr_keyboard = x,
+            Val::VrKeyboardGame => self.s.vr_keyboard_game = x,
             Val::VrShake => self.s.vr_shake = x,
             Val::VrFlash => self.s.vr_flash = x,
             Val::VrTrails => self.s.vr_trails = x != 0,

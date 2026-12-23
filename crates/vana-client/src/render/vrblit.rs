@@ -10,6 +10,19 @@ pub enum Mode {
     Over,
     /// The UI layer for a headset layer: premultiplied and linear.
     Layer,
+    /// An opaque frame turned see-through below an angle under the horizon (`Fade`; xr Keyboard View).
+    Fade,
+}
+
+/// `Mode::Fade`'s uniform: a pixel's room direction at uv (0, 0) and its change across u and v, and the band (the
+/// sines of the angles under the horizon where the fade starts and ends, the opacity left past it).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Fade {
+    pub origin: [f32; 4],
+    pub du: [f32; 4],
+    pub dv: [f32; 4],
+    pub band: [f32; 4],
 }
 
 pub struct Blit {
@@ -42,6 +55,16 @@ impl Blit {
         mode: Mode,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("vrblit.wgsl"));
+        let fade = wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vr blit"),
             entries: &[
@@ -61,7 +84,8 @@ impl Blit {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-            ],
+                fade,
+            ][..if mode == Mode::Fade { 3 } else { 2 }],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("vr blit"),
@@ -69,7 +93,7 @@ impl Blit {
             immediate_size: 0,
         });
         let m = match mode {
-            Mode::Opaque => 0.0,
+            Mode::Opaque | Mode::Fade => 0.0,
             Mode::Over => 1.0,
             Mode::Layer => 2.0,
         };
@@ -87,7 +111,7 @@ impl Blit {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs"),
+                entry_point: Some(if mode == Mode::Fade { "fs_fade" } else { "fs" }),
                 compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
                 targets: &[Some(wgpu::ColorTargetState {
                     format: dst_format,
@@ -112,14 +136,28 @@ impl Blit {
 
     /// The source's bind group: through an sRGB view for an opaque frame, as stored for the UI.
     pub fn bind(&self, device: &wgpu::Device, src: &wgpu::Texture) -> wgpu::BindGroup {
-        let view = if self.mode == Mode::Opaque { linear_view(src) } else { raw_view(src) };
+        self.bind_with(device, src, None)
+    }
+
+    /// As `bind`, with `Mode::Fade`'s uniform (a `Fade`).
+    pub fn bind_with(
+        &self,
+        device: &wgpu::Device,
+        src: &wgpu::Texture,
+        fade: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
+        let view = if matches!(self.mode, Mode::Opaque | Mode::Fade) { linear_view(src) } else { raw_view(src) };
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        ];
+        if let Some(b) = fade {
+            entries.push(wgpu::BindGroupEntry { binding: 2, resource: b.as_entire_binding() });
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vr blit"),
             layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
+            entries: &entries,
         })
     }
 
@@ -258,5 +296,36 @@ mod tests {
         assert!(l[0].abs_diff(92) <= 2 && l[3].abs_diff(128) <= 1, "{l:?}");
         // The text: 40 (0.021 linear) added, stored as 40 again.
         assert!(l[4].abs_diff(40) <= 2 && l[7] == 0, "{l:?}");
+    }
+
+    #[test]
+    fn a_faded_frame_is_premultiplied_by_its_direction() {
+        let Ok(gpu) = Gpu::headless() else { return };
+        let f = wgpu::TextureFormat::Rgba8Unorm;
+        let src = texture(&gpu, [1, 2], f, &[255, 255, 255, 255, 255, 255, 255, 255]);
+        let dst = texture(&gpu, [1, 2], wgpu::TextureFormat::Rgba8UnormSrgb, &[]);
+        // The top row looks ahead, the bottom row straight down; past sin 0.5 a quarter is left.
+        let fade = Fade {
+            origin: [0.0, 1.0, -1.0, 0.0],
+            du: [0.0; 4],
+            dv: [0.0, -2.0, 1.0, 0.0],
+            band: [0.0, 0.5, 0.25, 0.0],
+        };
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<Fade>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&buf, 0, bytemuck::bytes_of(&fade));
+        let b = Blit::new(&gpu.device, f, dst.format(), Mode::Fade);
+        let bind = b.bind_with(&gpu.device, &src, Some(&buf));
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        b.draw(&mut enc, &dst.create_view(&Default::default()), &bind, Some(wgpu::Color::TRANSPARENT), None);
+        gpu.queue.submit([enc.finish()]);
+        let px = read(&gpu, &dst);
+        // Above the horizon: white, opaque. Below: 0.25 linear (sRGB 137) at a quarter's coverage.
+        assert!(px[0] == 255 && px[3] == 255, "{px:?}");
+        assert!(px[4].abs_diff(137) <= 2 && px[7].abs_diff(64) <= 1, "{px:?}");
     }
 }

@@ -15,6 +15,7 @@
 //! frame with its layers.
 
 pub mod input;
+pub mod keyboard;
 pub mod laser;
 mod panel;
 
@@ -48,6 +49,10 @@ pub struct Start {
     cylinder: bool,
     /// The PS VR2 Sense controllers' profile is on (XR_MNDX_psvr2_interaction).
     psvr2: bool,
+    /// The runtime shows the room behind an alpha-blended frame, and fades a layer by a colour scale
+    /// (XR_KHR_composition_layer_color_scale_bias): Keyboard View.
+    alpha_blend: bool,
+    scale_bias: bool,
 }
 
 /// The runtime's space-separated extension names, as the 'static strings wgpu-hal's callbacks take (made once).
@@ -67,6 +72,7 @@ impl Start {
         let mut exts = xr::ExtensionSet::default();
         exts.khr_vulkan_enable = true;
         exts.khr_composition_layer_cylinder = available.khr_composition_layer_cylinder;
+        exts.khr_composition_layer_color_scale_bias = available.khr_composition_layer_color_scale_bias;
         let psvr2 = available.other.iter().any(|e| e.as_slice() == input::PSVR2_EXT);
         if psvr2 {
             exts.other.push(input::PSVR2_EXT.to_vec());
@@ -86,6 +92,15 @@ impl Start {
         let system = instance.system(xr::FormFactor::HEAD_MOUNTED_DISPLAY).context("no headset found")?;
         let sys = instance.system_properties(system).context("the headset's properties")?;
         log::info!("VR: headset {:?} (vendor {:#x})", sys.system_name, sys.vendor_id);
+        let modes = instance
+            .enumerate_environment_blend_modes(system, xr::ViewConfigurationType::PRIMARY_STEREO)
+            .unwrap_or_default();
+        let alpha_blend = modes.contains(&xr::EnvironmentBlendMode::ALPHA_BLEND);
+        if std::env::var_os("FFXI_VR_FADE_TEST").is_some() {
+            log::info!("VR: FFXI_VR_FADE_TEST: Keyboard View fades over black");
+        }
+        let scale_bias = available.khr_composition_layer_color_scale_bias;
+        log::info!("VR: blend modes {modes:?}; layer colour scale {}", if scale_bias { "yes" } else { "no" });
         let reqs = instance.graphics_requirements::<xr::Vulkan>(system).context("the runtime's Vulkan requirements")?;
         log::info!(
             "VR: Vulkan {}.{} .. {}.{}",
@@ -97,7 +112,7 @@ impl Start {
         let instance_exts = ext_list(&instance.vulkan_legacy_instance_extensions(system)?);
         let device_exts = ext_list(&instance.vulkan_legacy_device_extensions(system)?);
         log::info!("VR: Vulkan instance extensions {instance_exts:?}, device extensions {device_exts:?}");
-        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2 })
+        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2, alpha_blend, scale_bias })
     }
 
     /// Our Vulkan instance, made by wgpu-hal with the runtime's instance extensions added.
@@ -208,6 +223,11 @@ impl Start {
             dot: None,
             grip: None,
             grips: [None; 2],
+            keyboard: None,
+            alpha_blend: self.alpha_blend,
+            scale_bias: self.scale_bias,
+            room_until: None,
+            fade: None,
         })
     }
 }
@@ -300,6 +320,8 @@ struct Frame {
     shown: Shown,
     pieces: Vec<Part>,
     atlas: [u32; 2],
+    /// Keyboard View: the eyes' images fade below the horizon, the room behind them.
+    see_through: bool,
 }
 
 /// A running VR session. Fields drop in order: what was made from the session (the swapchains, the spaces) before
@@ -355,6 +377,13 @@ pub struct Xr {
     /// The part a held click pressed on (the drag follows the ray on it), and the parts each ray met this frame.
     grip: Option<panel::Grip>,
     grips: [Option<panel::Grip>; 2],
+    /// Keyboard View as Settings have it, whether the runtime can show it, until when the room stays on, and the
+    /// eyes' fading blit with their uniforms.
+    keyboard: Option<keyboard::Keyboard>,
+    alpha_blend: bool,
+    scale_bias: bool,
+    room_until: Option<std::time::Instant>,
+    fade: Option<(Blit, [wgpu::Buffer; 2])>,
 }
 
 /// The laser's beam and dot images in one colour, and the blit that copies them into their layers.
@@ -407,6 +436,42 @@ impl Xr {
     /// Settings' VR page: the UI's distance (cm), size and lower half's spread (percent).
     pub fn set_ui_shape(&mut self, distance: u32, size: u32, lower: u32) {
         self.layout.shape = panel::Shape::of(distance, size, lower);
+    }
+
+    /// Settings' Keyboard View: where the fade starts (degrees under the horizon, 0 off) and the game left past it
+    /// (percent).
+    pub fn set_keyboard_view(&mut self, start: u32, keep: u32) {
+        self.keyboard = keyboard::Keyboard::of(start, keep);
+    }
+
+    /// Keyboard View this frame: each eye's fade while the room is to show (the view reached the band within HOLD).
+    fn fades(&mut self) -> Option<[crate::render::vrblit::Fade; 2]> {
+        // FFXI_VR_FADE_TEST: faded over black on a runtime without the room (the virtual headset).
+        let test = || std::env::var_os("FFXI_VR_FADE_TEST").is_some();
+        let k = self.keyboard.filter(|_| self.alpha_blend || test())?;
+        let views = &self.frame.as_ref()?.views;
+        let eye = |v: &xr::View| {
+            let (q, f) = (v.pose.orientation, v.fov);
+            let tan = [f.angle_left.tan(), f.angle_right.tan(), f.angle_down.tan(), f.angle_up.tan()];
+            (glam::Quat::from_xyzw(q.x, q.y, q.z, q.w), tan)
+        };
+        let eyes = [eye(views.first()?), eye(views.get(1)?)];
+        let now = std::time::Instant::now();
+        if eyes.iter().any(|&(r, t)| k.reaches(r, t)) {
+            if self.room_until.is_none() {
+                log::info!("VR: the room shows below the game (Keyboard View)");
+            }
+            self.room_until = Some(now + std::time::Duration::from_secs_f32(keyboard::HOLD));
+        }
+        match self.room_until {
+            Some(t) if t > now => Some(eyes.map(|(r, t)| k.fade(r, t))),
+            Some(_) => {
+                log::info!("VR: the room is hidden again");
+                self.room_until = None;
+                None
+            }
+            None => None,
+        }
     }
 
     /// The laser: where each hand's aim meets what this frame shows (the UI's parts, or the floating screen).
@@ -571,7 +636,14 @@ impl Xr {
         self.stream.begin()?;
         let time = state.predicted_display_time;
         self.count_frame(time, state.predicted_display_period);
-        self.frame = Some(Frame { state, views: Vec::new(), shown: Shown::Nothing, pieces: Vec::new(), atlas: [1, 1] });
+        self.frame = Some(Frame {
+            state,
+            views: Vec::new(),
+            shown: Shown::Nothing,
+            pieces: Vec::new(),
+            atlas: [1, 1],
+            see_through: false,
+        });
         if self.screen_pose.is_none() {
             self.screen_pose = self.place_screen(time);
         }
@@ -745,7 +817,23 @@ impl Xr {
         ui: Option<&wgpu::Texture>,
     ) -> Result<bool> {
         let size = [frames[0].width(), frames[0].height()];
-        self.opaque(gpu, frames[0].format());
+        let fmt = frames[0].format();
+        self.opaque(gpu, fmt);
+        let fades = self.fades();
+        if fades.is_some() && self.fade.as_ref().is_none_or(|(b, _)| b.src_format != fmt) {
+            let buf = || {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("vr fade"),
+                    size: std::mem::size_of::<crate::render::vrblit::Fade>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            self.fade = Some((Blit::new(&gpu.device, fmt, self.format, Mode::Fade), [buf(), buf()]));
+        }
+        if let Some(f) = self.frame.as_mut() {
+            f.see_through = fades.is_some();
+        }
         if self.eyes.as_ref().is_none_or(|e| e[0].size != size) {
             self.eyes = None;
             let a = make_chain(&self.session, gpu, self.format, size, "vr eye")?;
@@ -754,10 +842,19 @@ impl Xr {
             self.eyes = Some([a, b]);
         }
         let (eyes, blit) = (self.eyes.as_mut().unwrap(), self.opaque.as_ref().unwrap());
-        for (chain, frame) in eyes.iter_mut().zip(frames) {
+        for (e, (chain, frame)) in eyes.iter_mut().zip(frames).enumerate() {
             let i = chain.acquire()?;
-            let bind = blit.bind(&gpu.device, frame);
-            blit.draw(enc, &chain.views[i], &bind, Some(wgpu::Color::BLACK), None);
+            match (fades, self.fade.as_ref()) {
+                (Some(f), Some((fade, bufs))) => {
+                    gpu.queue.write_buffer(&bufs[e], 0, bytemuck::bytes_of(&f[e]));
+                    let bind = fade.bind_with(&gpu.device, frame, Some(&bufs[e]));
+                    fade.draw(enc, &chain.views[i], &bind, Some(wgpu::Color::TRANSPARENT), None);
+                }
+                _ => {
+                    let bind = blit.bind(&gpu.device, frame);
+                    blit.draw(enc, &chain.views[i], &bind, Some(wgpu::Color::BLACK), None);
+                }
+            }
         }
         let Some(ui) = ui else { return Ok(false) };
         if self.layer.as_ref().is_none_or(|b| b.src_format != ui.format()) {
@@ -819,7 +916,18 @@ impl Xr {
             ),
             _ => (None, None),
         };
-        let blend = xr::EnvironmentBlendMode::OPAQUE;
+        // Keyboard View: the room behind the frame, and the UI's parts faded as the game is where they float.
+        let see = frame.see_through && self.alpha_blend;
+        let blend = if see { xr::EnvironmentBlendMode::ALPHA_BLEND } else { xr::EnvironmentBlendMode::OPAQUE };
+        let faded = |at: glam::Vec3| {
+            let k = self.keyboard.filter(|_| frame.see_through && self.scale_bias)?.opacity(at - head?.0);
+            (k < 0.999).then(|| xr::sys::CompositionLayerColorScaleBiasKHR {
+                ty: xr::sys::CompositionLayerColorScaleBiasKHR::TYPE,
+                next: std::ptr::null(),
+                color_scale: xr::Color4f { r: k, g: k, b: k, a: k },
+                color_bias: xr::Color4f { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+            })
+        };
         match (frame.shown, self.screen.as_ref(), self.eyes.as_ref(), self.ui.as_ref()) {
             (Shown::Screen, Some(s), _, _) => {
                 let screen = quad(&self.space, &s.chain, pose, SCREEN_WIDTH);
@@ -837,11 +945,19 @@ impl Xr {
                         xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov).sub_image(c.sub_image())
                     })
                     .collect();
-                let proj = xr::CompositionLayerProjection::new().space(&self.space).views(&views);
+                let mut proj = xr::CompositionLayerProjection::new().space(&self.space).views(&views);
+                if see {
+                    proj = proj.layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA);
+                }
                 let ui = u.filter(|_| pieces != 0);
                 let places = ui.map_or(Vec::new(), |u| ui_places(&self.layout, &frame.pieces, frame.atlas, u.size));
+                // Made before the layers point at them.
+                let scales: Vec<_> = places.iter().map(|(_, p)| faded(p.centre())).collect();
                 let (mut quads, mut cylinders) = (Vec::new(), Vec::new());
-                for (u, (r, p)) in ui.into_iter().flat_map(|u| places.iter().map(move |rp| (u, rp))) {
+                for (u, ((r, p), scale)) in
+                    ui.into_iter().flat_map(|u| places.iter().zip(&scales).map(move |rp| (u, rp)))
+                {
+                    let next = scale.as_ref().map_or(std::ptr::null(), |s| s as *const _ as *const c_void);
                     let sub = u.sub_rect(*r);
                     let pose = |at: glam::Vec3| xr::Posef {
                         orientation: {
@@ -852,27 +968,31 @@ impl Xr {
                     };
                     let flags = xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA;
                     if self.cylinder {
-                        cylinders.push(
-                            xr::CompositionLayerCylinderKHR::new()
-                                .space(&self.space)
-                                .eye_visibility(xr::EyeVisibility::BOTH)
-                                .layer_flags(flags)
-                                .sub_image(sub)
-                                .pose(pose(p.axis))
-                                .radius(p.radius)
-                                .central_angle(p.angle)
-                                .aspect_ratio(p.radius * p.angle / p.height.max(1e-6)),
-                        );
+                        let c = xr::CompositionLayerCylinderKHR::new()
+                            .space(&self.space)
+                            .eye_visibility(xr::EyeVisibility::BOTH)
+                            .layer_flags(flags)
+                            .sub_image(sub)
+                            .pose(pose(p.axis))
+                            .radius(p.radius)
+                            .central_angle(p.angle)
+                            .aspect_ratio(p.radius * p.angle / p.height.max(1e-6));
+                        let mut raw = c.into_raw();
+                        raw.next = next;
+                        // Safety: `next` is null or one of `scales`, alive until the frame has ended.
+                        cylinders.push(unsafe { xr::CompositionLayerCylinderKHR::from_raw(raw) });
                     } else {
-                        quads.push(
-                            xr::CompositionLayerQuad::new()
-                                .space(&self.space)
-                                .eye_visibility(xr::EyeVisibility::BOTH)
-                                .layer_flags(flags)
-                                .sub_image(sub)
-                                .pose(pose(p.centre()))
-                                .size(xr::Extent2Df { width: p.flat_width(), height: p.height }),
-                        );
+                        let q = xr::CompositionLayerQuad::new()
+                            .space(&self.space)
+                            .eye_visibility(xr::EyeVisibility::BOTH)
+                            .layer_flags(flags)
+                            .sub_image(sub)
+                            .pose(pose(p.centre()))
+                            .size(xr::Extent2Df { width: p.flat_width(), height: p.height });
+                        let mut raw = q.into_raw();
+                        raw.next = next;
+                        // Safety: as above.
+                        quads.push(unsafe { xr::CompositionLayerQuad::from_raw(raw) });
                     }
                 }
                 let mut layers: Vec<&xr::CompositionLayerBase<'_, xr::Vulkan>> = vec![&*proj];
@@ -919,8 +1039,6 @@ fn world_size(size: [u32; 2], percent: u32) -> [u32; 2] {
     size.map(|v| ((v as f32 * k).round() as u32).max(1))
 }
 
-/// A rect of the atlas (`atlas` pixels) in the UI chain's image (`size`, the atlas drawn smaller or as big), kept
-/// inside it (rounding up must not reach past its edge: the runtime refuses such a rect).
 fn v3(p: xr::Vector3f) -> glam::Vec3 {
     glam::Vec3::new(p.x, p.y, p.z)
 }
@@ -1008,6 +1126,8 @@ fn on_window(p: &Part, atlas: [u32; 2]) -> [f32; 4] {
     [(r[0] - o[0]) as f32, (r[1] - o[1]) as f32, r[2] as f32, r[3] as f32]
 }
 
+/// A rect of the atlas (`atlas` pixels) in the UI chain's image (`size`, the atlas drawn smaller or as big), kept
+/// inside it (rounding up must not reach past its edge: the runtime refuses such a rect).
 fn chain_rect(r: [u32; 4], atlas: [u32; 2], size: [u32; 2]) -> [u32; 4] {
     let k = [size[0] as f32 / atlas[0].max(1) as f32, size[1] as f32 / atlas[1].max(1) as f32];
     let x = ((r[0] as f32 * k[0]).floor() as u32).min(size[0].saturating_sub(1));

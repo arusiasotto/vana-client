@@ -3,6 +3,7 @@
 //         (ENCODE) here.
 // MODE 1: the UI layer over the window: premultiplied, in gamma space, as it was drawn.
 // MODE 2: the UI layer for a headset layer: premultiplied gamma to premultiplied linear.
+// fs_fade: an opaque frame as MODE 0, see-through below an angle under the horizon (Keyboard View), premultiplied.
 
 override MODE: u32 = 0u;
 override ENCODE: bool = false;
@@ -37,9 +38,19 @@ fn to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
-@fragment
-fn fs(i: Out) -> @location(0) vec4<f32> {
-    // The output pixel's footprint in the source, and a box of bilinear taps across it (up to 6 x 6).
+// A pixel's direction in the room: at uv (0, 0), and its change across u and v; band: the sines of the angles under
+// the horizon where the fade starts and ends, and the opacity left past it.
+struct Fade {
+    origin: vec4<f32>,
+    du: vec4<f32>,
+    dv: vec4<f32>,
+    band: vec4<f32>,
+}
+
+@group(0) @binding(2) var<uniform> fade: Fade;
+
+// The output pixel's footprint in the source, and a box of bilinear taps across it (up to 6 x 6).
+fn shrunk(i: Out) -> vec4<f32> {
     let dx = dpdx(i.uv);
     let dy = dpdy(i.uv);
     let texels = vec2<f32>(textureDimensions(src));
@@ -51,7 +62,12 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             sum += textureSampleLevel(src, smp, i.uv + dx * f.x + dy * f.y, 0.0);
         }
     }
-    let avg = sum / f32(n.x * n.y);
+    return sum / f32(n.x * n.y);
+}
+
+@fragment
+fn fs(i: Out) -> @location(0) vec4<f32> {
+    let avg = shrunk(i);
     if MODE == 1u {
         return avg;
     }
@@ -71,4 +87,15 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         return vec4<f32>(to_srgb(avg.rgb), 1.0);
     }
     return vec4<f32>(avg.rgb, 1.0);
+}
+
+@fragment
+fn fs_fade(i: Out) -> @location(0) vec4<f32> {
+    let d = fade.origin.xyz + fade.du.xyz * i.uv.x + fade.dv.xyz * i.uv.y;
+    let a = mix(1.0, fade.band.z, smoothstep(fade.band.x, fade.band.y, -d.y / length(d)));
+    let c = shrunk(i).rgb * a;
+    if ENCODE {
+        return vec4<f32>(to_srgb(c), a);
+    }
+    return vec4<f32>(c, a);
 }

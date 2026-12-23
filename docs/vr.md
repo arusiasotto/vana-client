@@ -198,6 +198,31 @@ the game does to the view on its own, in the headset only (the defaults are reta
   or turned 25 degrees from it, then jumps there behind a 0.12 s fade to black and back, at most every 0.5 s. The
   view never slides or turns on its own; the darkness goes over the scene as the fades' multiply does.
 
+### Keyboard View
+
+For playing with a keyboard in a headset: **VR Keyboard View** (VR page; VR > Keyboard View in the modern UI;
+`xr/keyboard.rs`) turns the game see-through below an angle under the horizon, and the headset's view of your room
+shows there, so a glance down finds the keys.
+
+It is OpenXR's alpha-blended frame: a frame ended with `ALPHA_BLEND` in place of `OPAQUE` has the runtime's picture
+of the room behind its layers, wherever they are not fully opaque. Not every runtime offers it (the log has `VR:
+blend modes`); where it doesn't, the setting does nothing. On Monado the headset's driver must have its camera
+passthrough on.
+
+- **Where it fades.** Each eye's image goes to the headset through a blit that knows each pixel's direction in the
+  room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from the set angle under the horizon to 15
+  degrees further down, the game fades to **VR Keyboard View Game**'s share (0% by default), its pixels
+  premultiplied by that alpha. The edge is level and fixed in the room, so looking down uncovers the desk the way
+  the real world would, with nothing popping in.
+- **When.** The frame is alpha-blended only while some of the view reaches the band, and for 3 s after
+  (`keyboard::HOLD`), so the runtime's cameras are not stopped and started with every glance. Otherwise it is opaque,
+  as before. Note that a level view already reaches the band when the headset sees further down than the angle set.
+- **The UI.** A window floating where the game fades fades with it, as a whole, by its centre's direction: its layer
+  gets a colour scale (`XR_KHR_composition_layer_color_scale_bias`, when the runtime has it). The laser stays solid.
+
+`FFXI_VR_FADE_TEST=1` draws the fade on a runtime without the room (the virtual headset), the frame still opaque: the
+room's place shows black.
+
 ### Marks over actors
 
 The name plates, the target cursors and layout mode's cursor are 2D pictures placed where a world point lands on
@@ -311,7 +336,8 @@ running for the real headset.
 The remote driver's controllers (Index-type) are driven by `scripts/vr/controllers.py` while such a run is up, over
 the driver's socket: `scripts/vr/controllers.py left.a=1 wait:0.3 left.a=0 left.stick=0,-1 wait:1 left.stick=0,0`;
 `right.aim=-43,41 right.trigger=1 wait:0.2 right.trigger=0` aims (yaw left positive, pitch up, degrees) and clicks;
-`right.pos=0.3,-0.45,-0.3` moves the hand (metres from the head).
+`right.pos=0.3,-0.45,-0.3` moves the hand (metres from the head); `head=0,0,-1` moves the head and `look=0,-40`
+turns it (degrees), the hands staying put.
 
 ## What comes next
 

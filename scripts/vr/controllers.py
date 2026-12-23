@@ -7,7 +7,8 @@ it, and sends both controllers 50 times a second while the steps run:
 
 Steps: HAND.FIELD=VALUE (hand left / right; fields a, b, trigger, squeeze, click, system: 0 / 1 or a value; stick:
 X,Y; aim: yaw,pitch in degrees, where the controller points; pos: X,Y,Z metres from the head's centre),
-head=X,Y,Z (the head moved that far from where it started, metres; the hands stay put), wait:SECONDS.
+head=X,Y,Z (the head moved that far from where it started, metres; the hands stay put), look=YAW,PITCH (the head
+turned, degrees), wait:SECONDS.
 Both controllers are on, held at chest height in front, pointing ahead.
 """
 
@@ -98,9 +99,12 @@ def main(steps):
                 time.sleep(float(step[5:]))
                 continue
             key, value = step.split("=", 1)
-            if key == "head":
+            if key in ("head", "look"):
                 with lock:
-                    fields[29:32] = [c + float(v) for c, v in zip(centre, value.split(","))]
+                    if key == "head":
+                        fields[29:32] = [c + float(v) for c, v in zip(centre, value.split(","))]
+                    else:
+                        fields[25:29] = quat(*(math.radians(float(v)) for v in value.split(",")))
                     head = struct.pack(HEAD, *fields)
                 print(f"{time.strftime('%H:%M:%S')} {step}", flush=True)
                 continue

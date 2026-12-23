@@ -514,6 +514,10 @@ pub struct Config {
     pub vr_ui_distance: u32,
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
+    /// VR Keyboard View: the degrees under the horizon where the game starts to turn see-through over the room (0
+    /// off), and how much of the game is left past the fade (percent). Not retail.
+    pub vr_keyboard: u32,
+    pub vr_keyboard_game: u32,
     /// VR comfort: the view's shake and the screen flashes (percent), op 0x0e's trails, and the cutscene camera (0
     /// moving as retail, 1 held still between blinks). Not retail.
     pub vr_shake: u32,
@@ -954,6 +958,8 @@ impl Default for Config {
             vr_ui_distance: 140,
             vr_ui_size: 100,
             vr_ui_lower: 120,
+            vr_keyboard: 0,
+            vr_keyboard_game: 0,
             vr_shake: 100,
             vr_flash: 100,
             vr_trails: true,
