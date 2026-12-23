@@ -515,10 +515,12 @@ pub struct Config {
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
     /// VR Keyboard View: the head's tilt under the horizon that shows the room (degrees, 0 off), how much of the game
-    /// is left over it (percent), and how far above that angle the room reaches (degrees). Not retail.
+    /// is left over it (percent), how far above that angle the room reaches, and how far left or right of straight
+    /// ahead the head may be turned (degrees; 180 anywhere). Not retail.
     pub vr_keyboard: u32,
     pub vr_keyboard_game: u32,
     pub vr_keyboard_area: u32,
+    pub vr_keyboard_width: u32,
     /// VR comfort: the view's shake and the screen flashes (percent), op 0x0e's trails, and the cutscene camera (0
     /// moving as retail, 1 held still between blinks). Not retail.
     pub vr_shake: u32,
@@ -962,6 +964,7 @@ impl Default for Config {
             vr_keyboard: 0,
             vr_keyboard_game: 0,
             vr_keyboard_area: 10,
+            vr_keyboard_width: 25,
             vr_shake: 100,
             vr_flash: 100,
             vr_trails: true,

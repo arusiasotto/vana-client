@@ -31,6 +31,7 @@ pub struct Settings {
     pub vr_keyboard: u32,
     pub vr_keyboard_game: u32,
     pub vr_keyboard_area: u32,
+    pub vr_keyboard_width: u32,
     pub vr_shake: u32,
     pub vr_flash: u32,
     pub vr_trails: bool,
@@ -98,6 +99,7 @@ impl Settings {
             vr_keyboard: c.vr_keyboard,
             vr_keyboard_game: c.vr_keyboard_game,
             vr_keyboard_area: c.vr_keyboard_area,
+            vr_keyboard_width: c.vr_keyboard_width,
             vr_shake: c.vr_shake,
             vr_flash: c.vr_flash,
             vr_trails: c.vr_trails,
@@ -159,6 +161,7 @@ impl Settings {
         c.vr_keyboard = self.vr_keyboard;
         c.vr_keyboard_game = self.vr_keyboard_game;
         c.vr_keyboard_area = self.vr_keyboard_area;
+        c.vr_keyboard_width = self.vr_keyboard_width;
         c.vr_shake = self.vr_shake;
         c.vr_flash = self.vr_flash;
         c.vr_trails = self.vr_trails;
@@ -228,6 +231,7 @@ enum Val {
     VrKeyboard,
     VrKeyboardGame,
     VrKeyboardArea,
+    VrKeyboardWidth,
     VrShake,
     VrFlash,
     VrTrails,
@@ -969,6 +973,23 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             ],
             Now,
         ),
+        row(
+            "VR Keyboard View Width",
+            "How far left or right of straight ahead your head may be turned for VR Keyboard View to show your room, so a look down at a corner of the view keeps the game. Straight ahead is the way you faced when VR began, or when the headset was last re-centred (not retail).",
+            VrKeyboardWidth,
+            &[
+                (10, "10 Degrees"),
+                (15, "15 Degrees"),
+                (20, "20 Degrees"),
+                (25, "25 Degrees"),
+                (30, "30 Degrees"),
+                (40, "40 Degrees"),
+                (50, "50 Degrees"),
+                (60, "60 Degrees"),
+                (180, "Anywhere"),
+            ],
+            Now,
+        ),
     ];
     // Ours: VR comfort (client/comfort.rs), in the headset only.
     const VR_COMFORT: &[SRow] = &[
@@ -1395,6 +1416,7 @@ impl SettingsUi {
             Val::VrKeyboard => self.s.vr_keyboard,
             Val::VrKeyboardGame => self.s.vr_keyboard_game,
             Val::VrKeyboardArea => self.s.vr_keyboard_area,
+            Val::VrKeyboardWidth => self.s.vr_keyboard_width,
             Val::VrShake => self.s.vr_shake,
             Val::VrFlash => self.s.vr_flash,
             Val::VrTrails => self.s.vr_trails as u32,
@@ -1488,6 +1510,7 @@ impl SettingsUi {
             Val::VrKeyboard => self.s.vr_keyboard = x,
             Val::VrKeyboardGame => self.s.vr_keyboard_game = x,
             Val::VrKeyboardArea => self.s.vr_keyboard_area = x,
+            Val::VrKeyboardWidth => self.s.vr_keyboard_width = x,
             Val::VrShake => self.s.vr_shake = x,
             Val::VrFlash => self.s.vr_flash = x,
             Val::VrTrails => self.s.vr_trails = x != 0,

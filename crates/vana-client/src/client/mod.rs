@@ -20394,7 +20394,12 @@ impl App {
         if let Some(xr) = self.xr.as_mut() {
             xr.set_world_percent(self.cfg.vr_resolution);
             xr.set_ui_shape(self.cfg.vr_ui_distance, self.cfg.vr_ui_size, self.cfg.vr_ui_lower);
-            xr.set_keyboard_view(self.cfg.vr_keyboard, self.cfg.vr_keyboard_game, self.cfg.vr_keyboard_area);
+            xr.set_keyboard_view(
+                self.cfg.vr_keyboard,
+                self.cfg.vr_keyboard_game,
+                self.cfg.vr_keyboard_area,
+                self.cfg.vr_keyboard_width,
+            );
             // The laser in the theme's accent (the root theme's before the modern UI has loaded one).
             static ROOT: std::sync::OnceLock<egui::Color32> = std::sync::OnceLock::new();
             let accent = match &self.modern {

@@ -253,6 +253,7 @@ const PAGES: [(&str, &str, &[Item]); 18] = [
             Ours("VR Keyboard View"),
             Ours("VR Keyboard View Game"),
             Ours("VR Keyboard View Area"),
+            Ours("VR Keyboard View Width"),
         ],
     ),
     (

@@ -444,9 +444,10 @@ impl Xr {
     }
 
     /// Settings' Keyboard View: the head's tilt that shows the room (degrees under the horizon, 0 off), the game left
-    /// over it (percent) and how far above the tilt the room reaches (degrees).
-    pub fn set_keyboard_view(&mut self, start: u32, keep: u32, area: u32) {
-        self.keyboard = keyboard::Keyboard::of(start, keep, area);
+    /// over it (percent), how far above the tilt the room reaches and how far left or right the head may turn
+    /// (degrees).
+    pub fn set_keyboard_view(&mut self, start: u32, keep: u32, area: u32, width: u32) {
+        self.keyboard = keyboard::Keyboard::of(start, keep, area, width);
     }
 
     /// Keyboard View this frame: each eye's fade while the frame is alpha-blended (the room shown, or within HOLD).
@@ -464,12 +465,15 @@ impl Xr {
         let now = std::time::Instant::now();
         let dt = self.kb_last.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
         self.kb_last = Some(now);
-        let tilt = keyboard::tilt(eyes[0].0.slerp(eyes[1].0, 0.5));
+        let head = eyes[0].0.slerp(eyes[1].0, 0.5);
+        let tilt = keyboard::tilt(head);
+        // Straight ahead: the heading VR began (or was re-centred) with.
+        let turn = keyboard::turn(keyboard::heading(head), self.origin.map_or(0.0, |o| o.1));
         let was = self.kb_level;
-        self.kb_level = k.step(was, tilt, dt);
+        self.kb_level = k.step(was, tilt, turn, dt);
         match (was > 0.0, self.kb_level > 0.0) {
-            (false, true) => log::info!("VR: Keyboard View on (the head {tilt:.0} degrees down)"),
-            (true, false) => log::info!("VR: Keyboard View off (the head {tilt:.0} degrees down)"),
+            (false, true) => log::info!("VR: Keyboard View on (the head {tilt:.0} degrees down, {turn:.0} turned)"),
+            (true, false) => log::info!("VR: Keyboard View off (the head {tilt:.0} degrees down, {turn:.0} turned)"),
             _ => {}
         }
         if self.kb_level > 0.0 {

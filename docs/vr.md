@@ -211,8 +211,11 @@ of the room behind its layers, wherever they are not fully opaque. Not every run
 blend modes`); where it doesn't, the setting does nothing. On Monado the headset's driver must have its camera
 passthrough on when the service starts.
 
-- **When.** The head's tilt (between the eyes, under the horizon) switches it: on past the angle, off once the head
-  is back up 5 degrees above it, so it does not flicker at the edge. It fades in and out over 0.25 s. The log says
+- **When.** The head's tilt (between the eyes, under the horizon) switches it: on past the angle, with the head
+  turned no further left or right of straight ahead than **VR Keyboard View Width** (25 degrees by default), so a
+  look down at a window in a lower corner keeps the game; off once the head is back 5 degrees past either, so it
+  does not flicker at the edge. Straight ahead is the heading VR began with (or was re-centred to); the heading is
+  taken from the head's front and top together, so it holds when looking straight down. It fades in and out over 0.25 s. The log says
   `VR: Keyboard View on` / `off`.
 - **Where it fades.** Each eye's image goes to the headset through a blit that knows each pixel's direction in the
   room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from that angle under the horizon to 15
