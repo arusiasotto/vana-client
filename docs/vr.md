@@ -201,22 +201,24 @@ the game does to the view on its own, in the headset only (the defaults are reta
 ### Keyboard View
 
 For playing with a keyboard in a headset: **VR Keyboard View** (VR page; VR > Keyboard View in the modern UI;
-`xr/keyboard.rs`) turns the game see-through below an angle under the horizon, and the headset's view of your room
-shows there, so a glance down finds the keys.
+`xr/keyboard.rs`) is an angle. Tilt your head down past it and the game turns see-through below that angle under the
+horizon, and the headset's view of your room shows there; raise your head and the game comes back. Looking ahead,
+nothing changes, however far down the headset sees.
 
 It is OpenXR's alpha-blended frame: a frame ended with `ALPHA_BLEND` in place of `OPAQUE` has the runtime's picture
 of the room behind its layers, wherever they are not fully opaque. Not every runtime offers it (the log has `VR:
 blend modes`); where it doesn't, the setting does nothing. On Monado the headset's driver must have its camera
-passthrough on.
+passthrough on when the service starts.
 
+- **When.** The head's tilt (between the eyes, under the horizon) switches it: on past the angle, off once the head
+  is back up 5 degrees above it, so it does not flicker at the edge. It fades in and out over 0.25 s. The log says
+  `VR: Keyboard View on` / `off`.
 - **Where it fades.** Each eye's image goes to the headset through a blit that knows each pixel's direction in the
-  room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from the set angle under the horizon to 15
+  room (from the eye's pose and field of view; `vrblit.wgsl`'s `fs_fade`): from the angle under the horizon to 15
   degrees further down, the game fades to **VR Keyboard View Game**'s share (0% by default), its pixels
-  premultiplied by that alpha. The edge is level and fixed in the room, so looking down uncovers the desk the way
-  the real world would, with nothing popping in.
-- **When.** The frame is alpha-blended only while some of the view reaches the band, and for 3 s after
-  (`keyboard::HOLD`), so the runtime's cameras are not stopped and started with every glance. Otherwise it is opaque,
-  as before. Note that a level view already reaches the band when the headset sees further down than the angle set.
+  premultiplied by that alpha. The edge is level and fixed in the room, so tilting further uncovers more of the desk.
+- **The cameras.** The frame stays alpha-blended (all opaque) for 3 s after the room has gone (`keyboard::HOLD`), so
+  the runtime's cameras are not stopped and started with every glance; otherwise it is opaque, as before.
 - **The UI.** A window floating where the game fades fades with it, as a whole, by its centre's direction: its layer
   gets a colour scale (`XR_KHR_composition_layer_color_scale_bias`, when the runtime has it). The laser stays solid.
 

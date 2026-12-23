@@ -227,6 +227,8 @@ impl Start {
             alpha_blend: self.alpha_blend,
             scale_bias: self.scale_bias,
             room_until: None,
+            kb_level: 0.0,
+            kb_last: None,
             fade: None,
         })
     }
@@ -383,6 +385,9 @@ pub struct Xr {
     alpha_blend: bool,
     scale_bias: bool,
     room_until: Option<std::time::Instant>,
+    /// How far the room is faded in (0..1), as of the last frame.
+    kb_level: f32,
+    kb_last: Option<std::time::Instant>,
     fade: Option<(Blit, [wgpu::Buffer; 2])>,
 }
 
@@ -444,7 +449,7 @@ impl Xr {
         self.keyboard = keyboard::Keyboard::of(start, keep);
     }
 
-    /// Keyboard View this frame: each eye's fade while the room is to show (the view reached the band within HOLD).
+    /// Keyboard View this frame: each eye's fade while the frame is alpha-blended (the room shown, or within HOLD).
     fn fades(&mut self) -> Option<[crate::render::vrblit::Fade; 2]> {
         // FFXI_VR_FADE_TEST: faded over black on a runtime without the room (the virtual headset).
         let test = || std::env::var_os("FFXI_VR_FADE_TEST").is_some();
@@ -457,21 +462,23 @@ impl Xr {
         };
         let eyes = [eye(views.first()?), eye(views.get(1)?)];
         let now = std::time::Instant::now();
-        if eyes.iter().any(|&(r, t)| k.reaches(r, t)) {
-            if self.room_until.is_none() {
-                log::info!("VR: the room shows below the game (Keyboard View)");
-            }
+        let dt = self.kb_last.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
+        self.kb_last = Some(now);
+        let tilt = keyboard::tilt(eyes[0].0.slerp(eyes[1].0, 0.5));
+        let was = self.kb_level;
+        self.kb_level = k.step(was, tilt, dt);
+        match (was > 0.0, self.kb_level > 0.0) {
+            (false, true) => log::info!("VR: Keyboard View on (the head {tilt:.0} degrees down)"),
+            (true, false) => log::info!("VR: Keyboard View off (the head {tilt:.0} degrees down)"),
+            _ => {}
+        }
+        if self.kb_level > 0.0 {
             self.room_until = Some(now + std::time::Duration::from_secs_f32(keyboard::HOLD));
         }
-        match self.room_until {
-            Some(t) if t > now => Some(eyes.map(|(r, t)| k.fade(r, t))),
-            Some(_) => {
-                log::info!("VR: the room is hidden again");
-                self.room_until = None;
-                None
-            }
-            None => None,
-        }
+        // The frame stays alpha-blended (all opaque) for HOLD after the room has gone.
+        let level = self.kb_level;
+        self.room_until = self.room_until.filter(|t| *t > now);
+        self.room_until.map(|_| eyes.map(|(r, t)| k.fade(r, t, level)))
     }
 
     /// The laser: where each hand's aim meets what this frame shows (the UI's parts, or the floating screen).
@@ -920,7 +927,8 @@ impl Xr {
         let see = frame.see_through && self.alpha_blend;
         let blend = if see { xr::EnvironmentBlendMode::ALPHA_BLEND } else { xr::EnvironmentBlendMode::OPAQUE };
         let faded = |at: glam::Vec3| {
-            let k = self.keyboard.filter(|_| frame.see_through && self.scale_bias)?.opacity(at - head?.0);
+            let k =
+                self.keyboard.filter(|_| frame.see_through && self.scale_bias)?.opacity(at - head?.0, self.kb_level);
             (k < 0.999).then(|| xr::sys::CompositionLayerColorScaleBiasKHR {
                 ty: xr::sys::CompositionLayerColorScaleBiasKHR::TYPE,
                 next: std::ptr::null(),
