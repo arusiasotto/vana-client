@@ -20734,6 +20734,7 @@ fn world_eyes(
         }
         (g.scene_view, g.scene_depth, g.scene_tex, g.scene_raw) = t.target(&gfx.gpu, eye, size);
         (wf.camera, g.aspect) = c.eyes[eye];
+        eye_rects(w, &wf.camera, g.aspect);
         scene_view(cx, gfx, g, w, r, wf, shadow_modes, first);
         draw_effects(cx, gfx, g, w, r, wf, first, first_view);
         world_overlays(cx, gfx, g, w, r);
@@ -20752,6 +20753,17 @@ fn world_eyes(
     g.stereo_drawn = true;
     *cx.stereo = Some(t);
     wf.fx_view = first_view;
+}
+
+/// VR: each actor's screen rect (the faded passes' scissor) from this eye: the head's is off for near actors, and
+/// cut our see-through model away.
+fn eye_rects(w: &mut World, camera: &crate::render::Camera, aspect: f32) {
+    let (view, proj) = (camera.view(), camera.proj(aspect));
+    for g in w.actors.values_mut().filter_map(|a| a.gpu.as_mut()) {
+        if let Some(b) = &g.screen_box {
+            g.screen = box_on_screen(view, proj, glam::Mat4::IDENTITY, b).map(|(rect, _)| rect);
+        }
+    }
 }
 
 /// VR: the right eye's screen effects (crossfade picture, held frame, blur history) swapped with the left's.
@@ -21869,6 +21881,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         let screen = fade_screen(cview, cproj, model, corners.as_ref(), uncullable || untested);
         let g = a.gpu.as_mut().unwrap();
         g.screen = screen;
+        g.screen_box = corners.filter(|_| !(uncullable || untested)).map(|cs| cs.map(|c| model.transform_point3(c)));
         // FUN_100cbde0: k = model alpha x the near-camera fade, drawn as 1 from 0.8 up, else 1.25 k; then
         // the first-person fade.
         let k = (a.alpha / actmotion::OPAQUE).max(0.0) * cam_fade;
@@ -23878,6 +23891,41 @@ mod tests {
         assert_eq!(at(-0.1), 0.0);
         assert!((at(0.2) - 0.5).abs() < 1e-4);
         assert_eq!(at(0.5), 1.0);
+    }
+
+    /// An actor 3 ahead through a canted headset's eyes (61.5 degrees out, 43.5 in): the head's rect misses where
+    /// each eye sees it, the eye's own rect holds it.
+    #[test]
+    fn faded_rect_per_eye() {
+        use crate::render::stereo::{Eye, Views, cameras};
+        let (out, inn) = (61.5f32.to_radians().tan(), 43.5f32.to_radians().tan());
+        let up = 53f32.to_radians().tan();
+        let eye = |x: f32, tan| Eye { pos: Vec3::new(x, 1.6, 0.0), rot: glam::Quat::IDENTITY, tan };
+        let v = Views {
+            eyes: [eye(-0.032, [-out, inn, -up, up]), eye(0.032, [-inn, out, -up, up])],
+            origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
+            size: [8, 8],
+            out: [8, 8],
+        };
+        let game = crate::render::Camera {
+            eye: Vec3::ZERO,
+            target: Vec3::new(0.0, 0.0, 10.0),
+            up: Vec3::NEG_Y,
+            ..Default::default()
+        };
+        let c = cameras(&v, &game, |_, _| None);
+        let cs = box_corners([-0.3, 0.3, 0.0, -0.3, 0.3, -1.6]);
+        let model = glam::Mat4::from_translation(Vec3::new(0.0, 0.8, 3.0));
+        let rect = |(cam, aspect): crate::render::stereo::View| {
+            box_on_screen(cam.view(), cam.proj(aspect), model, &cs).map(|(r, _)| r).unwrap()
+        };
+        let head = rect(c.head);
+        for (k, e) in c.eyes.into_iter().enumerate() {
+            let r = rect(e);
+            let grown = (head[2] - head[0]) * 0.25;
+            let side = if k == 0 { r[0] > head[2] + grown } else { r[2] < head[0] - grown };
+            assert!(side, "eye {k}: {r:?} against the head's {head:?}");
+        }
     }
 
     /// s2c 0x017 lines and modes (LAB_100e37a0): GM tag, yell zone, system header, dropped kinds.

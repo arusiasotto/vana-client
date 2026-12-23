@@ -1183,6 +1183,8 @@ pub struct ActorGpu {
     /// Its box's screen rect this frame (NDC x0, y0, x1, y1; FUN_100c63d0's), so a faded actor's passes cover only
     /// it; none: the whole screen.
     pub screen: Option<[f32; 4]>,
+    /// That box's corners in the world, for each VR eye's rect (none: the whole screen).
+    pub screen_box: Option<[Vec3; 8]>,
     /// Casts lamp shadows this frame (ours: only our character does; render/lampshadow.rs).
     pub lamp_caster: bool,
     /// A lamp map takes this actor in this frame (render/lampshadow.rs): the sun's map leaves it out while one of
@@ -4029,6 +4031,7 @@ impl ZoneRenderer {
                 mips: 0,
                 origin: Vec3::ZERO,
                 screen: None,
+                screen_box: None,
                 lamp_caster: false,
                 lamp_lit: false,
             };
@@ -4342,6 +4345,7 @@ impl ZoneRenderer {
             mips,
             origin: Vec3::ZERO,
             screen: None,
+            screen_box: None,
             lamp_caster: false,
             lamp_lit: false,
         }
