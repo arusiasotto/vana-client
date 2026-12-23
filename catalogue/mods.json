@@ -816,6 +816,46 @@
     },
     {
       "authors": [],
+      "description": "In Dynamis, a guide line on the floor to the nearest time extension still to get (then to the nearest notorious monster), and what staggers your target.",
+      "files": [
+        {
+          "path": "init.lua",
+          "sha256": "578c0e6272eca0e00362ecf07580708bd171024577edbef92ef33bb6545da37c",
+          "size": 9890,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/init.lua"
+        },
+        {
+          "path": "mod.toml",
+          "sha256": "e774d412c2c5b8734f7ebd83342f9738f9f6f25dd8712b7763d08d3b98ec7a1b",
+          "size": 1337,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/mod.toml"
+        },
+        {
+          "path": "src/data.lua",
+          "sha256": "afedd32a830461f4e991c199f944f3d228b7294ef653feeead7855af788c122d",
+          "size": 78597,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/data.lua"
+        },
+        {
+          "path": "src/route.lua",
+          "sha256": "08499fe32f04413de1ac7bd6b1062135126ef8afd120b80341509d95ac680bc6",
+          "size": 5357,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/route.lua"
+        },
+        {
+          "path": "src/stagger.lua",
+          "sha256": "700b6a67cf9105bed6c9e83e85ae8011dd20d031b9b956f2d3025887a4e4a3d4",
+          "size": 2824,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/stagger.lua"
+        }
+      ],
+      "id": "dynamis-gps",
+      "kind": "lua",
+      "name": "Dynamis GPS",
+      "version": "1.0.0"
+    },
+    {
+      "authors": [],
       "commands": {
         "cancel": {
           "args": "<effect>[, <effect>...]",
