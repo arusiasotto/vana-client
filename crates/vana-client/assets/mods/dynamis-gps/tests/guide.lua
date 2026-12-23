@@ -49,6 +49,11 @@ settle()
 assert(goal_at() and near(goal_at(), first), "the nearest extension is not the goal")
 assert(texts.label.text:find("Time Extension"), texts.label.text)
 assert(count(quads) > 0, "no guide line")
+-- One strip: each piece starts on the edge the one before ended on.
+for k = 1, count(quads) - 1 do
+  local a, b = quads["r" .. k], quads["r" .. (k + 1)]
+  assert(a and b and near(a.corners[2], b.corners[1]) and near(a.corners[3], b.corners[4]), "the line has a gap at " .. k)
+end
 
 -- Its key item held: another extension.
 kis = { tes[1].key_item }
@@ -65,6 +70,10 @@ for _, n in ipairs(DATA[186].nms) do
   if near(nm, n.at) then found = true end
 end
 assert(found, "the goal is not a notorious monster's spot")
+-- Only those that drop 100-piece currency, none a ??? spawns (Bastok's effigies and the named ones by its ???s).
+for _, n in ipairs(DATA[186].nms) do
+  assert(not n.name:find("Effigy") and n.name ~= "BuBho Truesteel" and n.name ~= "ZoPha Forgesoul", n.name)
+end
 
 -- Out of Dynamis: nothing drawn.
 H.zone_change(230)

@@ -1,6 +1,7 @@
 -- Dynamis GPS: a guide on the floor to the nearest time extension not yet got (its granule key item not held, its
--- monster not seen defeated), else to the nearest notorious monster not yet defeated, at their spawn spots; and what
--- staggers the target. Zones without spawn data guide to the nearest leader in sight.
+-- monster not seen defeated), else to the nearest notorious monster that drops 100-piece currency (none a ??? spawns)
+-- not yet defeated, at their spawn spots; and what staggers the target. Zones without spawn data guide to the nearest
+-- leader in sight.
 
 local DATA = require("src.data")
 local route = require("src.route")
@@ -9,8 +10,10 @@ local stagger = require("src.stagger")
 local DEFEATED = { [6] = true, [20] = true, [97] = true }
 local LIFT = 0.06 -- the ribbon over the floor (y down)
 local WIDTH = 0.35
-local SAMPLE = 1.5 -- the most yalms between the ribbon's floor samples
-local OFF = 6 -- yalms off the route (across) before it is planned again
+local SAMPLE = 0.75 -- the most yalms between the ribbon's floor samples
+local ROUND = 3 -- the ribbon's corner radius
+local EDGE = 0.35 -- each sample takes the highest floor this far before and after it
+local OFF = 3 -- yalms off the route (across) before it is planned again
 local SWITCH = 0.8 -- another goal is taken once this much nearer than the current one
 local SLICE = 0.001 -- seconds of route search a frame
 local LEADER = { "leader$", "commander$", "general$" }
@@ -20,6 +23,7 @@ local TYPE_COLOUR = { ja = { 120, 230, 120, 255 }, ws = { 255, 160, 80, 255 }, m
 local zone, info
 local done, killed = {}, {} -- extension index -> true; monster id -> true (this run)
 local goal, search, path, planned_at, last_plan = nil, nil, nil, nil, -1
+local lost = false -- no route point in a straight walk from us: plan again
 local drawn, last_draw, last_pick, badge, clock = {}, -1, -1, nil, 0
 
 local function colour()
@@ -103,10 +107,12 @@ local function pick(me)
   return best
 end
 
+local ENV = { floor = game.floor, ray = game.raycast }
+
 local function plan(me, now)
   if planned_at ~= goal.key then path = nil end
-  search = route.new(me, goal.at, { floor = game.floor, ray = game.raycast })
-  planned_at, last_plan = goal.key, now
+  search = route.new(me, goal.at, ENV)
+  planned_at, last_plan, lost = goal.key, now, false
 end
 
 -- Whether the route no longer serves: another goal, or we strayed off it, or a partial one we came to the end of.
@@ -114,60 +120,112 @@ local function stale(me, now)
   if not path or planned_at ~= goal.key then return true end
   if now - last_plan < 1 then return false end
   if across(goal.at, search.to) > 5 then return true end
+  if lost then return true end
   local i, d = route.nearest(path, me)
   if d > OFF or math.abs(path[i].y - me.y) > 3 then return true end
   return not search.reached and i >= #path - 2 and now - last_plan > 3
 end
 
-local function ribbon(me, col)
-  local now = {}
-  local len = settings.get("length") or 80
-  -- The points ahead: ours, then the route from the point nearest us.
+-- The first route point to draw to: the farthest of the next few we walk to straight (none: we are lost).
+local function ahead(me)
   local i = route.nearest(path, me)
-  local pts = { { x = me.x, y = me.y, z = me.z } }
-  if i < #path and across(path[i], path[i + 1]) > 0 then
-    -- Past the nearest point already when it is behind us.
-    local a, b = path[i], path[i + 1]
-    local t = ((me.x - a.x) * (b.x - a.x) + (me.z - a.z) * (b.z - a.z)) / ((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
-    if t > 0 then i = i + 1 end
+  local from = { x = me.x, y = game.floor(me.x, me.z, me.y) or me.y, z = me.z }
+  for k = math.min(#path, i + 3), i, -1 do
+    if route.clear(ENV, from, path[k], true) then return k, from end
   end
-  for k = i, #path do pts[#pts + 1] = path[k] end
-  -- Samples along it at most SAMPLE apart, each on the floor under it.
-  local s, total, y = { pts[1] }, 0, me.y
+end
+
+local function lerp(a, b, t)
+  return { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t }
+end
+
+-- The corners rounded: a curve from ROUND (at most under half of either leg) before each to as far after it.
+local function rounded(pts)
+  local out = { pts[1] }
+  for k = 2, #pts - 1 do
+    local a, b, c = pts[k - 1], pts[k], pts[k + 1]
+    local l1, l2 = across(a, b), across(b, c)
+    local r = math.min(ROUND, l1 * 0.45, l2 * 0.45)
+    if r < 0.05 then
+      out[#out + 1] = b
+    else
+      local p, q = lerp(b, a, r / l1), lerp(b, c, r / l2)
+      for j = 0, 6 do
+        local t = j / 6
+        local u, v, w = (1 - t) ^ 2, 2 * (1 - t) * t, t * t
+        out[#out + 1] = { x = u * p.x + v * b.x + w * q.x, y = u * p.y + v * b.y + w * q.y,
+          z = u * p.z + v * b.z + w * q.z }
+      end
+    end
+  end
+  if #pts > 1 then out[#out + 1] = pts[#pts] end
+  return out
+end
+
+-- Floor samples along the points at most SAMPLE apart, up to the guide's length, each with its distance along.
+local function samples(pts, len)
+  local s = { { x = pts[1].x, y = pts[1].y, z = pts[1].z, d = 0 } }
+  local total = 0
   for k = 2, #pts do
     local a, b = pts[k - 1], pts[k]
     local l = across(a, b)
     local n = math.max(1, math.ceil(l / SAMPLE))
+    local ux, uz = (b.x - a.x) / math.max(l, 1e-3) * EDGE, (b.z - a.z) / math.max(l, 1e-3) * EDGE
     for j = 1, n do
-      local t = j / n
-      local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
-      local want = a.y + (b.y - a.y) * t
-      local f = game.floor(x, z, want)
-      y = (f and math.abs(f - want) < 1.5) and f or want
+      local p = lerp(a, b, j / n)
+      -- The highest floor about the point (y down): over a stair's edges, not through its risers.
+      local top
+      for _, o in ipairs({ -1, 0, 1 }) do
+        local f = game.floor(p.x + ux * o, p.z + uz * o, p.y)
+        if f and math.abs(f - p.y) < 1.5 and (not top or f < top) then top = f end
+      end
+      p.y = top or p.y
       total = total + l / n
-      s[#s + 1] = { x = x, y = y, z = z, d = total }
-      if total >= len then break end
+      p.d = total
+      s[#s + 1] = p
+      if total >= len then return s end
     end
-    if total >= len then break end
   end
-  s[1].d = 0
+  return s
+end
+
+local function ribbon(me, col)
+  local now = {}
+  local len = settings.get("length") or 80
+  local i, from = ahead(me)
+  if not i then
+    lost = true
+    return now
+  end
+  local pts = { from }
+  for k = i, #path do pts[#pts + 1] = path[k] end
+  local s = samples(rounded(pts), len)
   local function alpha(d)
     local fin = math.min(1, d / 1.5) -- clear under our feet
     local fout = math.min(1, math.max(0, (len - d) / 15))
     return math.floor(col[4] * fin * fout + 0.5)
   end
-  for k = 1, #s - 1 do
-    local a, b = s[k], s[k + 1]
+  -- Each sample's two edge points, across the way it runs there: the quads between them share their edges.
+  local edges = {}
+  for k = 1, #s do
+    local a, b = s[math.max(1, k - 1)], s[math.min(#s, k + 1)]
     local dx, dz = b.x - a.x, b.z - a.z
     local l = math.sqrt(dx * dx + dz * dz)
-    if l > 0.01 then
+    if l > 1e-3 then
       local px, pz = -dz / l * WIDTH / 2, dx / l * WIDTH / 2
-      local ca, cb = { col[1], col[2], col[3], alpha(a.d) }, { col[1], col[2], col[3], alpha(b.d) }
+      local p = s[k]
+      edges[k] = { { x = p.x + px, y = p.y - LIFT, z = p.z + pz }, { x = p.x - px, y = p.y - LIFT, z = p.z - pz } }
+    else
+      edges[k] = edges[k - 1]
+    end
+  end
+  for k = 1, #s - 1 do
+    local ea, eb = edges[k], edges[k + 1]
+    if ea and eb and across(s[k], s[k + 1]) > 0.01 then
+      local ca = { col[1], col[2], col[3], alpha(s[k].d) }
+      local cb = { col[1], col[2], col[3], alpha(s[k + 1].d) }
       local id = "r" .. k
-      draw.quad(id, { corners = {
-        { x = a.x + px, y = a.y - LIFT, z = a.z + pz }, { x = b.x + px, y = b.y - LIFT, z = b.z + pz },
-        { x = b.x - px, y = b.y - LIFT, z = b.z - pz }, { x = a.x - px, y = a.y - LIFT, z = a.z - pz },
-      }, colours = { ca, cb, cb, ca } })
+      draw.quad(id, { corners = { ea[1], eb[1], eb[2], ea[2] }, colours = { ca, cb, cb, ca } })
       now[id] = true
     end
   end

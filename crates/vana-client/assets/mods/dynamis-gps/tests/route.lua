@@ -68,6 +68,18 @@ assert(not s.reached, "a route up a sheer wall")
 last = s.path[#s.path]
 assert(last.x <= 20 and last.x >= 16, "the partial route does not end at the wall's foot: " .. last.x)
 
+-- Open ground: one straight leg, not the grid's zig-zag.
+route.LIMIT = 30000
+local open = { floor = function() return 0 end, ray = function() return nil end }
+s = run(route.new({ x = 0.3, y = 0, z = 0.2 }, { x = 31, y = 0, z = 11 }, open))
+assert(s.reached and #s.path == 2, "a zig-zag over open ground: " .. #s.path .. " points")
+
+-- No leg of the route through the gap crosses the wall.
+s = run(route.new({ x = 0, y = 0, z = 0 }, { x = 10, y = 0, z = 0 }, flat))
+for k = 2, #s.path do
+  assert(route.clear(flat, s.path[k - 1], s.path[k], true), "a leg through the wall at " .. k)
+end
+
 -- route.nearest: the index of the point nearest across, and how far.
 local i, d = route.nearest({ { x = 0, y = 0, z = 0 }, { x = 10, y = 0, z = 0 } }, { x = 9, y = 0, z = 3 })
 assert(i == 2 and math.abs(d - math.sqrt(10)) < 1e-6)

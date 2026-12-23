@@ -816,30 +816,30 @@
     },
     {
       "authors": [],
-      "description": "In Dynamis, a guide line on the floor to the nearest time extension still to get (then to the nearest notorious monster), and what staggers your target.",
+      "description": "In Dynamis, a guide line on the floor to the nearest time extension still to get (then to the nearest notorious monster that drops 100-piece currency), and what staggers your target.",
       "files": [
         {
           "path": "init.lua",
-          "sha256": "578c0e6272eca0e00362ecf07580708bd171024577edbef92ef33bb6545da37c",
-          "size": 9890,
+          "sha256": "7e91f41ea92b20cb2c768307a97158ac7470887b747a7a25a8848ed975257922",
+          "size": 11792,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/init.lua"
         },
         {
           "path": "mod.toml",
-          "sha256": "e774d412c2c5b8734f7ebd83342f9738f9f6f25dd8712b7763d08d3b98ec7a1b",
-          "size": 1337,
+          "sha256": "7e89e753e849657434c25bd5063475b45eda08063bf269a957a746eef5a2943c",
+          "size": 1420,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/mod.toml"
         },
         {
           "path": "src/data.lua",
-          "sha256": "afedd32a830461f4e991c199f944f3d228b7294ef653feeead7855af788c122d",
-          "size": 78597,
+          "sha256": "bcd863303d78fceee7d108e77ba3ff1baf4fabe23b569e761519b699ed6e3414",
+          "size": 50791,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/data.lua"
         },
         {
           "path": "src/route.lua",
-          "sha256": "08499fe32f04413de1ac7bd6b1062135126ef8afd120b80341509d95ac680bc6",
-          "size": 5357,
+          "sha256": "3493f184ab5a08987438afb5d946b1be0c7cd370ffd6e74de05129136151a2d8",
+          "size": 12844,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/route.lua"
         },
         {
@@ -852,7 +852,7 @@
       "id": "dynamis-gps",
       "kind": "lua",
       "name": "Dynamis GPS",
-      "version": "1.0.0"
+      "version": "1.1.0"
     },
     {
       "authors": [],

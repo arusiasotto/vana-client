@@ -1,14 +1,25 @@
 -- A walking route over the ground: A* on a grid of CELL yalm squares, each node on a floor (a square can hold several
--- levels), a step no steeper than CLIMB a cell and no wall a yalm above the feet. It runs in slices (step's budget of
--- nodes), so a long search never holds a frame. y is down, as entity positions.
+-- levels), a step no steeper than CLIMB a cell, floor under its middle, no wall a yalm above the feet and no corner cut,
+-- points beside a wall dearer; then resampled every yalm, each point moved to the middle between the walls beside it
+-- (which pins the line there), and the route pulled straight wherever it walks clear of walls and pins. It runs in slices (step's budget), so a long search never holds a frame.
+-- y is down, as entity positions.
 
 local M = {}
 
 M.CELL = 2
 M.CLIMB = 1.6 -- the most a CELL step may rise or fall (stairs and slopes, not a drop off a ledge)
 M.HEAD = 1.0 -- the wall test runs this far above the feet
+M.SIDE = 0.5 -- a straightened leg keeps this clear of walls to either side
+M.ROOM = 0.8 -- a grid point with a wall this near costs WALL more to step on, so routes keep off walls
+M.WALL = 4
+M.REACH = 4 -- how far to either side the centring looks for walls
+M.KEEP = 1.5 -- with a wall on one side only, the route keeps this far from it
+M.LEDGE = 0.6 -- a rise or drop over half a yalm across that bounds the way like a wall
 M.NEAR = 2.5 -- a node this close to the goal (across and up or down) reaches it
 M.LIMIT = 30000 -- nodes searched before giving up with the nearest one reached
+M.SPAN = 40 -- the most route points (a yalm apart) one straightened leg may skip
+M.PIN = 0.35 -- a straightened leg passes this near a point centred between two walls
+M.OFFWALL = 1.0 -- and this near one moved off a wall on one side
 
 local DIRS = {
   { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
@@ -57,24 +68,173 @@ local function pop(s)
   return top
 end
 
+local function head(p, dx, dz)
+  return { x = p.x + (dx or 0), y = p.y - M.HEAD, z = p.z + (dz or 0) }
+end
+
+--- Whether a body walks straight from a to b (both on floors): floor under every yalm of it, each found from the one
+--- before and rising no steeper than a step, and no wall at head height over that floor or (unless `narrow`) half a body
+--- to either side.
+function M.clear(env, a, b, narrow)
+  local dx, dz = b.x - a.x, b.z - a.z
+  local l = math.sqrt(dx * dx + dz * dz)
+  if l < 1e-3 then return true end
+  local n = math.max(1, math.ceil(l))
+  local rise = M.CLIMB * (l / n) / M.CELL + 0.3
+  local pts = { a }
+  for k = 1, n - 1 do
+    local t = k / n
+    local f = env.floor(a.x + dx * t, a.z + dz * t, pts[k].y)
+    if not f or math.abs(f - pts[k].y) > rise then return false end
+    pts[k + 1] = { x = a.x + dx * t, y = f, z = a.z + dz * t }
+  end
+  if math.abs(b.y - pts[#pts].y) > rise then return false end
+  pts[#pts + 1] = b
+  local sx, sz = -dz / l * M.SIDE, dx / l * M.SIDE
+  for k = 2, #pts do
+    local p, q = pts[k - 1], pts[k]
+    if env.ray(head(p), head(q)) then return false end
+    if not narrow and (env.ray(head(p, sx, sz), head(q, sx, sz)) or env.ray(head(p, -sx, -sz), head(q, -sx, -sz))) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Whether a wall stands within ROOM of a point, at head height.
+local function by_wall(env, p)
+  local h = head(p)
+  for _, d in ipairs({ { M.ROOM, 0 }, { -M.ROOM, 0 }, { 0, M.ROOM }, { 0, -M.ROOM } }) do
+    if env.ray(h, head(p, d[1], d[2])) then return true end
+  end
+  return false
+end
+
+-- Drops the points a straight leg runs through (same heading, same slope).
+local function merged(path)
+  local out = { path[1] }
+  for i = 2, #path - 1 do
+    local a, b, c = out[#out], path[i], path[i + 1]
+    local l1 = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+    local l2 = math.sqrt((c.x - b.x) ^ 2 + (c.z - b.z) ^ 2)
+    local cross = (b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x)
+    local bend = l1 < 1e-3 or l2 < 1e-3 or math.abs(cross) > 0.05 * l1 * l2
+    if bend or math.abs((b.y - a.y) / l1 - (c.y - b.y) / l2) > 0.15 then out[#out + 1] = b end
+  end
+  if #path > 1 then out[#out + 1] = path[#path] end
+  return out
+end
+
+-- How far the side of the way is from p along (ux, uz) within REACH (nil: none): a wall at head height, or a ledge
+-- (the floor gone or a step up or down of more than LEDGE).
+local function wall_at(env, p, ux, uz)
+  local h = env.ray(head(p), head(p, ux * M.REACH, uz * M.REACH))
+  local reach = h and h.distance or M.REACH
+  local y = p.y
+  for d = 0.5, reach, 0.5 do
+    local f = env.floor(p.x + ux * d, p.z + uz * d, y)
+    if not f or math.abs(f - y) > M.LEDGE then return d - 0.25 end
+    y = f
+  end
+  return h and h.distance
+end
+
+-- The grid route resampled at most a yalm apart, each point on the floor found from the one before.
+local function dense(env, path)
+  local out = { path[1] }
+  for k = 2, #path do
+    local a, b = path[k - 1], path[k]
+    local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+    for j = 1, n do
+      local t = j / n
+      local q = { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t }
+      if j < n then
+        local f = env.floor(q.x, q.z, out[#out].y)
+        if f and math.abs(f - q.y) <= M.CLIMB then q.y = f end
+      else
+        q.y = b.y
+      end
+      out[#out + 1] = q
+    end
+  end
+  return out
+end
+
+-- Each inner point moved across the route to the middle between the walls beside it (stairs, streets, doors), or out
+-- to KEEP from a wall on one side only; kept where it is when there is no floor near the new place. Also how near a
+-- straightened leg must pass each point.
+local function centred(env, path)
+  local out, tol = { path[1] }, { math.huge }
+  for i = 2, #path - 1 do
+    local p, a, b = path[i], path[math.max(1, i - 3)], path[math.min(#path, i + 3)]
+    local dx, dz = b.x - a.x, b.z - a.z
+    local l = math.sqrt(dx * dx + dz * dz)
+    local q, t = p, math.huge
+    if l > 1e-3 then
+      local ux, uz = -dz / l, dx / l
+      local dl, dr = wall_at(env, p, ux, uz), wall_at(env, p, -ux, -uz)
+      local shift, pin = 0, math.huge
+      if dl and dr then
+        shift, pin = (dl - dr) / 2, M.PIN
+      elseif dl and dl < M.KEEP then
+        shift, pin = dl - M.KEEP, M.OFFWALL
+      elseif dr and dr < M.KEEP then
+        shift, pin = M.KEEP - dr, M.OFFWALL
+      end
+      local x, z = p.x + ux * shift, p.z + uz * shift
+      local y = p.y
+      if math.abs(shift) > 0.05 then y = env.floor(x, z, p.y) end
+      if y and math.abs(y - p.y) <= 1 then q, t = { x = x, y = y, z = z }, pin end
+    end
+    out[#out + 1], tol[#tol + 1] = q, t
+  end
+  if #path > 1 then out[#out + 1], tol[#tol + 1] = path[#path], math.huge end
+  return out, tol
+end
+
+-- Whether the leg from raw[i] to raw[j] passes near enough every pinned point between them.
+local function pinned(raw, tol, i, j)
+  local a, b = raw[i], raw[j]
+  local dx, dz = b.x - a.x, b.z - a.z
+  local l2 = dx * dx + dz * dz
+  for k = i + 1, j - 1 do
+    if tol[k] < math.huge then
+      local p = raw[k]
+      local t = l2 > 1e-6 and math.max(0, math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) or 0
+      if (p.x - a.x - dx * t) ^ 2 + (p.z - a.z - dz * t) ^ 2 > tol[k] * tol[k] then return false end
+    end
+  end
+  return true
+end
+
 local function finish(s, last, reached)
   local path, n = {}, last
   while n do
     table.insert(path, 1, { x = n.x, y = n.y, z = n.z })
     n = n.parent
   end
-  -- Points where the way bends only.
-  local out = { path[1] }
-  for i = 2, #path - 1 do
-    local a, b, c = out[#out], path[i], path[i + 1]
-    local d1x, d1z = b.x - a.x, b.z - a.z
-    local d2x, d2z = c.x - b.x, c.z - b.z
-    local cross = d1x * d2z - d1z * d2x
-    if math.abs(cross) > 1e-3 or math.abs(c.y - b.y - (b.y - a.y)) > 0.3 then out[#out + 1] = b end
+  if reached then path[#path + 1] = { x = s.to.x, y = s.to.y, z = s.to.z } end
+  s.raw, s.tol = centred(s.env, dense(s.env, path))
+  s.reached = reached
+  s.path, s.anchor, s.ahead = { path[1] }, 1, 2
+end
+
+-- One test of the straightening: extend the leg from the anchor while it walks clear, else end it at the last point
+-- that did.
+local function pull(s)
+  local raw = s.raw
+  if s.ahead > #raw then
+    if s.anchor < #raw then s.path[#s.path + 1] = raw[#raw] end
+    s.path, s.done = merged(s.path), true
+    return
   end
-  if #path > 1 then out[#out + 1] = path[#path] end
-  if reached then out[#out + 1] = { x = s.to.x, y = s.to.y, z = s.to.z } end
-  s.path, s.reached, s.done = out, reached, true
+  local i, j = s.anchor, s.ahead
+  if j - i <= 1 or (j - i <= M.SPAN and pinned(raw, s.tol, i, j) and M.clear(s.env, raw[i], raw[j])) then
+    s.ahead = s.ahead + 1
+  else
+    s.anchor = s.ahead - 1
+    s.path[#s.path + 1] = raw[s.anchor]
+  end
 end
 
 --- A search from `from` to `to` ({x, y, z}) over `env`: floor(x, z, y) -> the floor a character at that height
@@ -97,53 +257,82 @@ local function near(n, to)
   return dx * dx + dz * dz <= M.NEAR * M.NEAR and math.abs(n.y - to.y) <= M.NEAR
 end
 
---- Searches up to `budget` nodes; true once done (s.path: the points from the start, ending at the goal when
---- s.reached, else at the node nearest it).
+-- The floor of grid square (ix, iz) a step from `cur`, or nil when there is none within a step.
+local function step_floor(env, cur, ix, iz)
+  local nx, nz = ix * M.CELL, iz * M.CELL
+  local across = math.sqrt((nx - cur.x) ^ 2 + (nz - cur.z) ^ 2)
+  local fy = env.floor(nx, nz, cur.y)
+  if not fy or math.abs(fy - cur.y) > M.CLIMB * math.max(1, across / M.CELL) then return nil end
+  -- Floor under the step's middle too (not a gap or a ledge between two floors).
+  local my = env.floor((cur.x + nx) / 2, (cur.z + nz) / 2, (cur.y + fy) / 2)
+  if not my or math.abs(my - (cur.y + fy) / 2) > M.CLIMB / 2 + 0.3 then return nil end
+  return fy, across
+end
+
+local function open_step(env, cur, ix, iz)
+  local fy, across = step_floor(env, cur, ix, iz)
+  if not fy then return nil end
+  if env.ray(head(cur), { x = ix * M.CELL, y = fy - M.HEAD, z = iz * M.CELL }) then return nil end
+  return fy, across
+end
+
+local function expand(s, cur)
+  local env, to = s.env, s.to
+  for _, d in ipairs(DIRS) do
+    local ix, iz = cur.ix + d[1], cur.iz + d[2]
+    local fy, across = open_step(env, cur, ix, iz)
+    -- A diagonal cuts no corner: both squares beside it are open too.
+    if fy and d[1] ~= 0 and d[2] ~= 0 then
+      if not (open_step(env, cur, cur.ix + d[1], cur.iz) and open_step(env, cur, cur.ix, cur.iz + d[2])) then
+        fy = nil
+      end
+    end
+    if fy then
+      local k = key(ix, iz, fy)
+      local n = s.nodes[k]
+      if not (n and n.closed) then
+        if not n then
+          n = { ix = ix, iz = iz, x = ix * M.CELL, y = fy, z = iz * M.CELL }
+          n.h = dist(n, to)
+          n.cost = by_wall(env, n) and M.WALL or 0
+          s.nodes[k] = n
+        end
+        local g = cur.g + math.sqrt(across * across + (fy - cur.y) ^ 2) + (n.cost or 0)
+        if not n.g or g < n.g then
+          n.g, n.parent, n.f = g, cur, g + n.h
+          push(s, n)
+        end
+      end
+    end
+  end
+end
+
+--- Works up to `budget` nodes (or straightening tests); true once done (s.path: the points from the start, ending at
+--- the goal when s.reached, else at the node nearest it).
 function M.step(s, budget)
   if s.done then return true end
-  local env, to = s.env, s.to
+  local to = s.to
   while budget > 0 do
-    if #s.heap == 0 then
-      finish(s, s.best, false)
-      return true
-    end
-    local cur = pop(s)
-    if not cur.closed then
-      cur.closed = true
+    if s.raw then
+      pull(s)
       budget = budget - 1
-      s.count = s.count + 1
-      if near(cur, to) then
-        finish(s, cur, true)
-        return true
-      end
-      if cur.h < s.best.h then s.best = cur end
-      if s.count >= M.LIMIT then
-        finish(s, s.best, false)
-        return true
-      end
-      for _, d in ipairs(DIRS) do
-        local ix, iz = cur.ix + d[1], cur.iz + d[2]
-        local nx, nz = ix * M.CELL, iz * M.CELL
-        local across = math.sqrt((nx - cur.x) ^ 2 + (nz - cur.z) ^ 2)
-        local fy = env.floor(nx, nz, cur.y)
-        if fy and math.abs(fy - cur.y) <= M.CLIMB * math.max(1, across / M.CELL) then
-          local k = key(ix, iz, fy)
-          local n = s.nodes[k]
-          if not (n and n.closed) then
-            local a = { x = cur.x, y = cur.y - M.HEAD, z = cur.z }
-            local b = { x = nx, y = fy - M.HEAD, z = nz }
-            if not env.ray(a, b) then
-              local g = cur.g + math.sqrt(across * across + (fy - cur.y) ^ 2)
-              if not n then
-                n = { ix = ix, iz = iz, x = nx, y = fy, z = nz }
-                n.h = dist(n, to)
-                s.nodes[k] = n
-              end
-              if not n.g or g < n.g then
-                n.g, n.parent, n.f = g, cur, g + n.h
-                push(s, n)
-              end
-            end
+      if s.done then return true end
+    elseif #s.heap == 0 then
+      finish(s, s.best, false)
+    else
+      local cur = pop(s)
+      if not cur.closed then
+        cur.closed = true
+        budget = budget - 1
+        s.count = s.count + 1
+        if near(cur, to) then
+          finish(s, cur, true)
+        else
+          if cur.h < s.best.h then s.best = cur end
+          if s.count >= M.LIMIT then
+            finish(s, s.best, false)
+          else
+            expand(s, cur)
           end
         end
       end

@@ -1,6 +1,6 @@
 name = "Dynamis GPS"
-version = "1.0.0"
-description = "In Dynamis, a guide line on the floor to the nearest time extension still to get (then to the nearest notorious monster), and what staggers your target."
+version = "1.1.0"
+description = "In Dynamis, a guide line on the floor to the nearest time extension still to get (then to the nearest notorious monster that drops 100-piece currency), and what staggers your target."
 permissions = []
 
 [settings.on]
@@ -13,7 +13,7 @@ help = "In Dynamis, guides you along the floor and shows what staggers your targ
 type = "bool"
 default = true
 label = "Guide Line"
-help = "A line on the floor, around walls and up stairs, to the nearest time extension you have not got yet; when none is left, to the nearest notorious monster not yet defeated. It leads to where they appear."
+help = "A line on the floor, around walls and up stairs, to the nearest time extension you have not got yet; when none is left, to the nearest notorious monster that drops 100-piece currency (not one a ??? spawns) not yet defeated. It leads to where they appear."
 
 [settings.length]
 type = "number"
