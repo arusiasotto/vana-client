@@ -295,6 +295,8 @@ pub struct ElemCpu {
     /// +0x17a: its actor's model is hidden; it updates but is not drawn (FUN_10046070).
     pub hidden: bool,
     pub back: Option<emit::Parent>,
+    /// A haze whose fan drew nowhere the last time it was tested (render/effects.rs dist_vis; ours).
+    pub dist_hidden: bool,
     /// Generator instance linked to this element (+0x164).
     pub child: Option<usize>,
     /// Flag 0x800000: the emitter frame at spawn, in its matrix slot.
@@ -2071,14 +2073,17 @@ impl Effects {
         self.free.push(e);
     }
 
-    /// Readback records from the GPU (a frame or two late): sort keys, expire requests, positions.
-    pub fn take_back(&mut self, words: &[u32]) {
+    /// Readback records from the GPU (a frame or two late): sort keys, expire requests, positions; and the haze hints.
+    pub fn take_back(&mut self, words: &[u32], hints: &[u32]) {
         use elem::{BACK_WORDS, back};
         self.flash = [0; 3];
         for (i, r) in words.as_chunks::<BACK_WORDS>().0.iter().enumerate() {
             let Some(Some(c)) = self.elems.get_mut(i) else { continue };
             if r[back::SERIAL] != c.serial {
                 continue;
+            }
+            if let Some(&h) = hints.get(i) {
+                c.dist_hidden = h == c.serial;
             }
             // FUN_10014f90: each element's flash adds, saturating at 255.
             for (k, v) in r[back::FLASH].to_le_bytes()[..3].iter().enumerate() {

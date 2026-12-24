@@ -2253,11 +2253,14 @@ fn dist_px_keep(p: vec3<i32>) {
 // (All loaded at once, then one picked: one memory wait, not two.)
 fn dist_px_color(p: vec2<i32>) -> u32 {
     let i = u32(p.y * i32(d.clip.z) + p.x);
+    let b = pack4x8unorm(textureLoad(dsrc, p, 0));
+    if (dist_scene_only) { return b; }
     let run = dstamp[i] == dmeta[0];
     let a = dscene[i];
-    let b = pack4x8unorm(textureLoad(dsrc, p, 0));
     return select(b, a, run);
 }
+// dist_lead: no pixel of the run is stamped but by its keeps, which store the scene as it is.
+var<private> dist_scene_only: bool = false;
 
 fn dist_px_depth(p: vec2<i32>) -> f32 {
     let i = u32(p.y * i32(d.clip.z) + p.x);
@@ -2471,8 +2474,9 @@ fn dist_batch_sample(e: u32, s: DistSample) -> vec3<f32> {
 
 var<workgroup> wseen: atomic<u32>;
 
-// Before a batch, a workgroup an element: its region, and whether its fan passes the depth test anywhere (16.y). One
-// that does not never will in the batch (the fans before it only bring the depth nearer): it draws nothing.
+// Before a batch, a workgroup an element: its region, and whether its fan passes the depth test anywhere (16.y, and
+// the next frame's hint). One that does not never will in the batch (the fans before it only bring the depth nearer):
+// it draws nothing.
 @compute @workgroup_size(256)
 fn dist_vis(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let e = dmeta[DIST_LIST + (dbatch.off + wg.x) * 2u];
@@ -2490,7 +2494,12 @@ fn dist_vis(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_inde
         if (dist_fan_at(e, dist_region_px(e, vec2<u32>(i % rw, i / rw)).xy).on) { atomicStore(&wseen, 1u); }
     }
     workgroupBarrier();
-    if (li == 0u) { dgeo[e * DIST_GEO + 16u].y = f32(atomicLoad(&wseen)); }
+    if (li == 0u) {
+        let seen = atomicLoad(&wseen);
+        dgeo[e * DIST_GEO + 16u].y = f32(seen);
+        let serial = dels[e * E_WORDS + E_SERIAL];
+        dmeta[DIST_HINTS + e] = select(serial, ~serial, seen != 0u || rn == 0u);
+    }
 }
 
 // Elements b0..b1 of the batch, none drawing: only their copies count, each texel from the last of them covering it
@@ -2528,6 +2537,116 @@ fn dist_batch_hidden(li: u32, b0: u32, b1: u32) {
     storageBarrier();
 }
 
+// A batch's leading elements that draw nothing (dist_vis), when nothing comes before it in its run (pad0 1): their
+// copies and keeps as dist_batch_hidden does them, over DIST_LEAD_GROUPS workgroups instead of one. The scene is read
+// from the texture: no pixel is stamped yet but by these keeps, and they store what the texture holds. Pad0 2: the
+// copies of hazes put off as hidden (render/effects.rs), all of them, without keeps (none is written back).
+const DIST_LEAD_GROUPS: u32 = 256u;
+var<workgroup> wlead: atomic<u32>;
+var<workgroup> wbox: array<atomic<i32>, 4>;
+var<workgroup> wboxu: vec4<i32>;
+// dist_lead's elements (up to DIST_LEAD_MAX): element, region pixels, and whether it can reach the tile.
+const DIST_LEAD_MAX: u32 = 1024u;
+var<workgroup> wle: array<u32, DIST_LEAD_MAX>;
+var<workgroup> wlz: array<u32, DIST_LEAD_MAX>;
+var<workgroup> wlf: array<u32, DIST_LEAD_MAX>;
+// Whether some point of the box lo..hi is on the inner side of edge a-b (the edge function is linear: its largest
+// value is at a corner).
+fn dist_box_side(a: vec2<f32>, b: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> bool {
+    let m = max(max(dist_edge(a, b, lo), dist_edge(a, b, hi)), max(dist_edge(a, b, vec2<f32>(lo.x, hi.y)), dist_edge(a, b, vec2<f32>(hi.x, lo.y))));
+    return m >= 0.0;
+}
+// Whether dist_cover can take some point of the box (never false where it does).
+fn dist_tri_may(a: vec2<f32>, b0: vec2<f32>, c0: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> bool {
+    let area = dist_edge(a, b0, c0);
+    if (area == 0.0) { return false; }
+    let b = select(b0, c0, area < 0.0);
+    let c = select(c0, b0, area < 0.0);
+    return dist_box_side(b, c, lo, hi) && dist_box_side(c, a, lo, hi) && dist_box_side(a, b, lo, hi);
+}
+@compute @workgroup_size(256)
+fn dist_lead(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    if (dbatch.pad0 == 0u) { return; }
+    dist_scene_only = true;
+    if (li == 0u) {
+        atomicStore(&wlead, dbatch.count);
+        atomicStore(&wbox[0], 256);
+        atomicStore(&wbox[1], 256);
+        atomicStore(&wbox[2], 0);
+        atomicStore(&wbox[3], 0);
+    }
+    workgroupBarrier();
+    for (var j = li; j < dbatch.count; j = j + 256u) {
+        let e = dmeta[DIST_LIST + (dbatch.off + j) * 2u];
+        let r = dist_region_at(e);
+        let rn = select(0u, u32((r.z - r.x) * (r.w - r.y)), r.z > r.x && r.w > r.y);
+        wle[j] = e;
+        wlz[j] = rn;
+        if (rn > 0u && dgeo_at(e, 16u).y > 0.5 && dbatch.pad0 == 1u) { atomicMin(&wlead, j); }
+    }
+    workgroupBarrier();
+    let lead = atomicLoad(&wlead);
+    for (var j = li; j < lead; j = j + 256u) {
+        if (wlz[j] == 0u) { continue; }
+        let rect = dgeo_at(wle[j], 1u);
+        atomicMin(&wbox[0], i32(rect.x));
+        atomicMin(&wbox[1], i32(rect.y));
+        atomicMax(&wbox[2], i32(rect.z));
+        atomicMax(&wbox[3], i32(rect.w));
+    }
+    workgroupBarrier();
+    if (li == 0u) {
+        wboxu = vec4<i32>(atomicLoad(&wbox[0]), atomicLoad(&wbox[1]), atomicLoad(&wbox[2]), atomicLoad(&wbox[3]));
+    }
+    let bx = workgroupUniformLoad(&wboxu);
+    let lo = bx.xy;
+    let hi = bx.zw;
+    let gi = wg.x * 256u + li;
+    let gs = DIST_LEAD_GROUPS * 256u;
+    // The union in 16x16 tiles, one a workgroup; each texel looks only at the elements that can reach its tile.
+    let tw = (u32(max(hi.x - lo.x, 0)) + 15u) / 16u;
+    let tiles = tw * ((u32(max(hi.y - lo.y, 0)) + 15u) / 16u);
+    for (var t = wg.x; t < tiles; t = t + DIST_LEAD_GROUPS) {
+        let o = lo + vec2<i32>(i32((t % tw) * 16u), i32((t / tw) * 16u));
+        // Texel centres lie in o + 0.5 .. o + 15.5: half a texel to spare each side.
+        let blo = vec2<f32>(o);
+        let bhi = blo + 16.0;
+        workgroupBarrier();
+        for (var j = li; j < lead; j = j + 256u) {
+            var may = false;
+            if (wlz[j] > 0u) {
+                let rect = dgeo_at(wle[j], 1u);
+                let ta = dgeo_at(wle[j], 2u);
+                let tb = dgeo_at(wle[j], 3u);
+                may = rect.x < bhi.x && rect.y < bhi.y && rect.z > blo.x && rect.w > blo.y
+                    && (dist_tri_may(ta.xy, ta.zw, tb.xy, blo, bhi) || dist_tri_may(ta.zw, tb.xy, tb.zw, blo, bhi));
+            }
+            wlf[j] = select(0u, 1u, may);
+        }
+        workgroupBarrier();
+        let tx = o + vec2<i32>(i32(li % 16u), i32(li / 16u));
+        if (tx.x < hi.x && tx.y < hi.y) {
+            for (var b = lead; b > 0u; b = b - 1u) {
+                if (wlf[b - 1u] == 0u) { continue; }
+                let e = wle[b - 1u];
+                let rect = dgeo_at(e, 1u);
+                let inside = tx.x >= i32(rect.x) && tx.y >= i32(rect.y) && tx.x < i32(rect.z) && tx.y < i32(rect.w);
+                if (inside && dist_tips_cover(e, tx)) {
+                    dcopy[u32(tx.y * 256 + tx.x)] = dist_copy_value(e, tx);
+                    break;
+                }
+            }
+        }
+    }
+    for (var b = 0u; b < select(0u, lead, dbatch.pad0 == 1u); b = b + 1u) {
+        let e = wle[b];
+        let n = wlz[b];
+        if (n == 0u || (dels[e * E_WORDS + E_FLAGS] & 0x1000u) == 0u) { continue; }
+        let rw = u32(dist_region_at(e).z - dist_region_at(e).x);
+        for (var i = gi; i < n; i = i + gs) { dist_px_keep(dist_region_px(e, vec2<u32>(i % rw, i / rw))); }
+    }
+}
+
 // Small elements of a run, one after another in one workgroup, the region way. A repeat reads everything first (its
 // copy made on the fly where the fan samples it), then writes: one storage barrier a repeat. A stretch of elements
 // that draw nothing (dist_vis) is done at once.
@@ -2543,6 +2662,8 @@ fn dist_batch(@builtin(local_invocation_index) li: u32) {
     workgroupBarrier();
     var hidden = 0u;
     var first = 0u;
+    // The leading stretch drawing nothing, done by dist_lead.
+    var leading = dbatch.pad0 != 0u;
     for (var b = 0u; b < dbatch.count; b = b + 1u) {
         let job = workgroupUniformLoad(&wjobs[b]);
         if (job.z == 0u) { continue; }
@@ -2551,10 +2672,9 @@ fn dist_batch(@builtin(local_invocation_index) li: u32) {
             hidden = 1u;
             continue;
         }
-        if (hidden != 0u) {
-            dist_batch_hidden(li, first, b);
-            hidden = 0u;
-        }
+        if (hidden != 0u && !leading) { dist_batch_hidden(li, first, b); }
+        hidden = 0u;
+        leading = false;
         let e = job.x;
         let r = dist_region_at(e);
         let rw = u32(r.z - r.x);
@@ -2613,7 +2733,7 @@ fn dist_batch(@builtin(local_invocation_index) li: u32) {
             storageBarrier();
         }
     }
-    if (hidden != 0u) { dist_batch_hidden(li, first, dbatch.count); }
+    if (hidden != 0u && !leading) { dist_batch_hidden(li, first, dbatch.count); }
 }
 
 // The tap way, after every DIST_SLOTS repeats and after the last: their fans over the region, from the kept copies.
@@ -2633,6 +2753,11 @@ fn dist_fold(@builtin(global_invocation_id) g: vec3<u32>) {
 }
 
 // The region back under the fan (blend off, colour only), with the fan's depth test and write.
+@fragment
+fn fs_dist_depth(i: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
 @fragment
 fn fs_dist_put(i: VOut) -> @location(0) vec4<f32> {
     let p = vec2<i32>(i.clip.xy);

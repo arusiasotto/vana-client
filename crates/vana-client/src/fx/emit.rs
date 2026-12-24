@@ -974,6 +974,7 @@ fn emit_ops(
         drawn: false,
         hidden: false,
         back: None,
+        dist_hidden: false,
         child: None,
         snapshot,
         snap_scale,

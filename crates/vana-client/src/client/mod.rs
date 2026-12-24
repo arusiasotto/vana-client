@@ -20494,14 +20494,19 @@ impl App {
                         let gpu_over = self.gpu_time.as_ref().is_some_and(|t| t.total > budget);
                         if cpu > budget || gpu_over {
                             let lines = self.perf.lines();
-                            let r = self.effects_gpu.as_ref().map_or([0; 3], |e| e.reads);
+                            let r = self.effects_gpu.as_ref().map_or([0; 7], |e| e.reads);
                             log::info!(
-                                "VR: slow: {}; {}; {}; distortions {} ({} repeats), other scene reads {}",
+                                "VR: slow: {}; {}; {}; distortions {} ({} repeats) in {} runs, {} batches, {} alone, {} put off; \
+                                 other scene reads {}",
                                 self.gpu_time.as_ref().map_or(String::new(), |t| t.line()),
                                 lines.get(2).map_or("", |l| l.as_str()),
                                 lines.get(4).map_or("", |l| l.as_str()),
                                 r[0],
                                 r[1],
+                                r[3],
+                                r[4],
+                                r[5],
+                                r[6],
                                 r[2]
                             );
                         }
