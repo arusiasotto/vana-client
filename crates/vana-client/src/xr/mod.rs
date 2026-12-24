@@ -57,6 +57,8 @@ pub struct Start {
     scale_bias: bool,
     /// The runtime offers each eye an inset over its middle (quad views: OpenXR 1.1, XR_VARJO_quad_views).
     quad: bool,
+    /// The headset tracks the eyes (XR_EXT_eye_gaze_interaction).
+    gaze: bool,
 }
 
 /// The runtime's space-separated extension names, as the 'static strings wgpu-hal's callbacks take (made once).
@@ -78,6 +80,7 @@ impl Start {
         exts.khr_composition_layer_cylinder = available.khr_composition_layer_cylinder;
         exts.khr_composition_layer_color_scale_bias = available.khr_composition_layer_color_scale_bias;
         exts.varjo_quad_views = available.varjo_quad_views;
+        exts.ext_eye_gaze_interaction = available.ext_eye_gaze_interaction;
         let psvr2 = available.other.iter().any(|e| e.as_slice() == input::PSVR2_EXT);
         if psvr2 {
             exts.other.push(input::PSVR2_EXT.to_vec());
@@ -109,6 +112,8 @@ impl Start {
         let configs = instance.enumerate_view_configurations(system).unwrap_or_default();
         let quad = configs.contains(&QUAD);
         log::info!("VR: view configurations {configs:?}");
+        let gaze = available.ext_eye_gaze_interaction && supports_eye_gaze(&instance, system);
+        log::info!("VR: eye tracking {}", if gaze { "yes" } else { "no" });
         let reqs = instance.graphics_requirements::<xr::Vulkan>(system).context("the runtime's Vulkan requirements")?;
         log::info!(
             "VR: Vulkan {}.{} .. {}.{}",
@@ -120,7 +125,7 @@ impl Start {
         let instance_exts = ext_list(&instance.vulkan_legacy_instance_extensions(system)?);
         let device_exts = ext_list(&instance.vulkan_legacy_device_extensions(system)?);
         log::info!("VR: Vulkan instance extensions {instance_exts:?}, device extensions {device_exts:?}");
-        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2, alpha_blend, scale_bias, quad })
+        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2, alpha_blend, scale_bias, quad, gaze })
     }
 
     /// Our Vulkan instance, made by wgpu-hal with the runtime's instance extensions added.
@@ -192,7 +197,7 @@ impl Start {
             log::info!("VR: foveated rendering {}", if self.quad { "on" } else { "unavailable: no quad views" });
         }
         // No controllers is no reason to stop: the keyboard, mouse and pads still play.
-        let controllers = match input::Controllers::new(&self.instance, &session, self.psvr2) {
+        let controllers = match input::Controllers::new(&self.instance, &session, self.psvr2, self.gaze) {
             Ok(c) => Some(c),
             Err(e) => {
                 log::warn!("VR: no controllers: {e:#}");
@@ -204,6 +209,9 @@ impl Start {
             system: self.system,
             view_config,
             foveated: 0,
+            follow: false,
+            inset_at: None,
+            gaze_seen: None,
             density: None,
             rate: (std::time::Instant::now(), 0, 0, None),
             hz: 0.0,
@@ -362,6 +370,10 @@ pub struct Xr {
     /// insets (Settings' VR Foveated Rendering, percent).
     view_config: xr::ViewConfigurationType,
     foveated: u32,
+    /// The insets follow the eyes (Settings' VR Foveation Follows Eyes), and each one's tangents last frame.
+    follow: bool,
+    inset_at: Option<[[f32; 4]; 2]>,
+    gaze_seen: Option<std::time::Instant>,
     /// The headset's pixels per unit of view tangent (`density`) and each eye's recommended size, read once.
     density: Option<f32>,
     eye_size: Option<[u32; 2]>,
@@ -459,8 +471,8 @@ impl Xr {
 
     /// Settings' VR Foveated Rendering: the eyes drawn at `percent` of the density the headset asks for, their
     /// insets at all of it (with quad views).
-    pub fn set_foveated(&mut self, percent: u32) {
-        self.foveated = percent;
+    pub fn set_foveated(&mut self, percent: u32, follow: bool) {
+        (self.foveated, self.follow) = (percent, follow);
     }
 
     /// Settings' VR page: the UI's distance (cm), size and lower half's spread (percent).
@@ -690,10 +702,11 @@ impl Xr {
         if let Some(c) = self.controllers.as_mut() {
             self.hands = c.sync(&self.session, &self.space, time);
         }
+        let gaze = self.controllers.as_ref().and_then(|c| c.gaze(&self.session, &self.space, time));
         if !state.should_render {
             return Ok(None);
         }
-        let (flags, views) = self.session.locate_views(self.view_config, time, &self.space)?;
+        let (flags, mut views) = self.session.locate_views(self.view_config, time, &self.space)?;
         let tracked = xr::ViewStateFlags::POSITION_VALID | xr::ViewStateFlags::ORIENTATION_VALID;
         let quad = self.view_config == QUAD;
         let count = if quad { 4 } else { 2 };
@@ -710,7 +723,35 @@ impl Xr {
         };
         let eyes = [eye(&views[0]), eye(&views[1])];
         let insets = quad.then(|| {
-            let inner = [eye(&views[2]), eye(&views[3])];
+            let mut inner = [eye(&views[2]), eye(&views[3])];
+            // Each inset moved to where its eye looks, the same size; the runtime lays it where its field says. A
+            // blink keeps it where it was for GAZE_HOLD.
+            let look = match gaze_test() {
+                Some(d) => Some(eyes[0].rot.slerp(eyes[1].rot, 0.5) * d),
+                None => gaze.map(|p| quat(p.orientation) * glam::Vec3::NEG_Z),
+            };
+            let now = std::time::Instant::now();
+            if look.is_some() {
+                self.gaze_seen = Some(now);
+            }
+            let held = self.gaze_seen.is_some_and(|t| now.duration_since(t).as_secs_f32() < GAZE_HOLD);
+            let at = match (look, self.inset_at) {
+                (Some(d), last) => {
+                    let last = last.unwrap_or([inner[0].tan, inner[1].tan]);
+                    Some([0, 1].map(|k| {
+                        let want = steer(&eyes[k], inner[k].tan, d);
+                        let moved = want.iter().zip(&last[k]).any(|(a, b)| (a - b).abs() > STEER_STEP);
+                        if moved { want } else { last[k] }
+                    }))
+                }
+                (None, last) => last.filter(|_| held),
+            };
+            self.inset_at = at.filter(|_| self.follow);
+            for (k, tan) in self.inset_at.into_iter().flat_map(|a| a.into_iter().enumerate()) {
+                inner[k].tan = tan;
+                let [l, r, dn, u] = tan.map(f32::atan);
+                views[2 + k].fov = xr::Fovf { angle_left: l, angle_right: r, angle_down: dn, angle_up: u };
+            }
             let out = inset_size(size, eyes[0].tan, inner[0].tan);
             stereo::Insets { eyes: inner, size: world_size(out, self.world_percent), out }
         });
@@ -1085,6 +1126,53 @@ fn ui_places(
     out
 }
 
+/// How far (view tangent) the gaze moves before an inset follows it: still eyes keep a steady inset.
+const STEER_STEP: f32 = 0.01;
+/// How long (s) an inset stays where the eyes last looked while they are not tracked (a blink).
+const GAZE_HOLD: f32 = 0.5;
+
+/// An inset (tangents `inset`) moved, the same size, to centre where `eye` sees direction `look` (room space), kept
+/// inside the eye's field; unmoved when the eye looks away behind.
+fn steer(eye: &stereo::Eye, inset: [f32; 4], look: glam::Vec3) -> [f32; 4] {
+    let d = eye.rot.inverse() * look;
+    if d.z > -0.1 {
+        return inset;
+    }
+    let at = [d.x / -d.z, d.y / -d.z];
+    let fit = |lo: f32, hi: f32, min: f32, max: f32, c: f32| {
+        let half = (hi - lo) / 2.0;
+        let c = c.clamp(min + half, (max - half).max(min + half));
+        [c - half, c + half]
+    };
+    let [l, r] = fit(inset[0], inset[1], eye.tan[0], eye.tan[1], at[0]);
+    let [dn, u] = fit(inset[2], inset[3], eye.tan[2], eye.tan[3], at[1]);
+    [l, r, dn, u]
+}
+
+/// FFXI_VR_GAZE_TEST: a made-up gaze, wandering round the middle (head space), for a headset without eye tracking.
+fn gaze_test() -> Option<glam::Vec3> {
+    static START: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    let t = START.get_or_init(|| std::env::var_os("FFXI_VR_GAZE_TEST").map(|_| std::time::Instant::now())).as_ref()?;
+    let s = t.elapsed().as_secs_f32();
+    let (yaw, pitch) = ((20.0f32 * (s * 0.7).sin()).to_radians(), (12.0f32 * (s * 1.1).sin()).to_radians());
+    Some(glam::Quat::from_rotation_y(-yaw) * glam::Quat::from_rotation_x(pitch) * glam::Vec3::NEG_Z)
+}
+
+/// Whether the headset tracks the eyes (XR_EXT_eye_gaze_interaction enabled).
+fn supports_eye_gaze(instance: &xr::Instance, system: xr::SystemId) -> bool {
+    // Safety: a properties chain the spec defines for this extension, read once filled.
+    unsafe {
+        let mut gaze = xr::sys::SystemEyeGazeInteractionPropertiesEXT::out(std::ptr::null_mut());
+        let mut p = xr::sys::SystemProperties::out(&mut gaze as *mut _ as _);
+        let r = (instance.fp().get_system_properties)(instance.as_raw(), system, p.as_mut_ptr());
+        r == xr::sys::Result::SUCCESS && gaze.assume_init().supports_eye_gaze_interaction.into()
+    }
+}
+
+fn quat(q: xr::Quaternionf) -> glam::Quat {
+    glam::Quat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
 /// An inset's size at its eye's density: the eye's `size` over its tangents `eye`, the inset's `inset`.
 fn inset_size(size: [u32; 2], eye: [f32; 4], inset: [f32; 4]) -> [u32; 2] {
     let k = |a: usize, b: usize| ((inset[b] - inset[a]) / (eye[b] - eye[a]).max(1e-3)).clamp(0.05, 1.0);
@@ -1380,6 +1468,27 @@ mod tests {
         assert_eq!(inset_size([4000, 4080], eye, [-0.6, 0.4, -1.0 / 3.0, 1.0 / 3.0]), [2000, 1360]);
         // Never wider than the eye.
         assert_eq!(inset_size([100, 100], eye, [-2.0, 2.0, -2.0, 2.0]), [100, 100]);
+    }
+
+    #[test]
+    fn an_inset_follows_the_gaze_inside_its_eye() {
+        let eye = stereo::Eye { pos: glam::Vec3::ZERO, rot: glam::Quat::IDENTITY, tan: [-1.2, 0.8, -1.0, 1.0] };
+        let inset = [-0.5, 0.3, -0.4, 0.4];
+        let close = |a: [f32; 4], b: [f32; 4]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-5);
+        // Straight ahead: centred on the view axis, the same size.
+        assert!(close(steer(&eye, inset, glam::Vec3::NEG_Z), [-0.4, 0.4, -0.4, 0.4]));
+        // Up and to the right (tangents 0.2, 0.1).
+        let look = glam::Vec3::new(0.2, 0.1, -1.0);
+        assert!(close(steer(&eye, inset, look), [-0.2, 0.6, -0.3, 0.5]));
+        // Far to the right: stopped at the eye's edge.
+        assert!(close(steer(&eye, inset, glam::Vec3::new(3.0, 0.0, -1.0)), [0.0, 0.8, -0.4, 0.4]));
+        // Behind: unmoved.
+        assert!(close(steer(&eye, inset, glam::Vec3::Z), inset));
+        // A turned eye sees the same direction elsewhere in its field.
+        let turned = stereo::Eye { rot: glam::Quat::from_rotation_y(-0.2f32.atan()), ..eye };
+        let t = steer(&turned, inset, look);
+        let y = 0.1 / 1.04f32.sqrt();
+        assert!(close(t, [-0.4, 0.4, y - 0.4, y + 0.4]), "{t:?}");
     }
 
     #[test]

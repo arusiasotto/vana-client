@@ -173,6 +173,18 @@ screen effects), so the frame's fixed costs come twice per eye: on a 4000 x 4080
 the GPU went from 9.7 ms to about 9.5 at Medium and 6.5 at Strongest, and the CPU from 4.7 ms to about 7. The
 scenery's cost is mostly its draws, not its pixels, which is why Medium gains little.
 
+**VR Foveation Follows Eyes** (on by default; it matters only with foveated rendering and a headset that tracks the
+eyes) moves each inset to where its eye looks. The gaze comes through `XR_EXT_eye_gaze_interaction` (an action on
+the controllers' action set, bound to `/user/eyes_ext/input/gaze_ext/pose`, located in the room space at the frame's
+display time, so the runtime's prediction covers the frame's latency). For each eye the gaze direction is turned into
+the eye's view tangents and the inset, the same size the runtime gave it, is centred there and kept inside the eye's
+field (`xr::steer`). The compositor lays an inset where its submitted field of view says, so moving it needs nothing
+but that field: the inset is drawn with it and submitted with it. It holds still until the gaze moves more than 0.01
+of a tangent (about half a degree), so the eye tracker's jitter does not shake it, and stays where it was for half a
+second while the eyes are not tracked (a blink). The swapchains keep their size, and each inset's temporal upscaler
+follows the move as it follows a turning head. `FFXI_VR_GAZE_TEST=1` makes up a gaze wandering round the middle,
+for the virtual headset, which tracks no eyes.
+
 In VR a scripted `shot:` saves the left eye's whole picture rather than the window's (for checking sharpness). The name plates and marks are drawn after the upscaler, at full size. The UI is not
 part of those images (it goes to its own layers, below), so text stays as sharp at 50 % as at Native; only the world
 gets softer.

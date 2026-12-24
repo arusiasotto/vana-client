@@ -515,6 +515,8 @@ pub struct Config {
     /// VR foveated rendering (quad views, where the runtime has them): the eyes drawn at this percent of the headset's
     /// density, an inset over each eye's middle at all of it; 0 off. Read at start-up. Not retail.
     pub vr_foveated: u32,
+    /// VR: the insets follow the eyes where the headset tracks them. Not retail.
+    pub vr_gaze: bool,
     /// VR: the UI's distance from the head (cm), its size (percent; farther also looks smaller), and how much further
     /// down its lower half spreads (percent). Not retail.
     pub vr_ui_distance: u32,
@@ -966,6 +968,7 @@ impl Default for Config {
             vr_resolution: 100,
             vr_upscaler: 2,
             vr_foveated: 0,
+            vr_gaze: true,
             vr_ui_distance: 140,
             vr_ui_size: 100,
             vr_ui_lower: 120,

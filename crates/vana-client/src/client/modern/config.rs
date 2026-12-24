@@ -241,7 +241,14 @@ const PAGES: [(&str, &str, &[Item]); 18] = [
     (
         "VR",
         "Headset",
-        &[Head("Headset"), Ours("VR"), Ours("VR Resolution"), Ours("VR Upscaler"), Ours("VR Foveated Rendering")],
+        &[
+            Head("Headset"),
+            Ours("VR"),
+            Ours("VR Resolution"),
+            Ours("VR Upscaler"),
+            Ours("VR Foveated Rendering"),
+            Ours("VR Foveation Follows Eyes"),
+        ],
     ),
     (
         "VR",

@@ -27,6 +27,7 @@ pub struct Settings {
     pub vr_resolution: u32,
     pub vr_upscaler: u32,
     pub vr_foveated: u32,
+    pub vr_gaze: bool,
     pub vr_ui_distance: u32,
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
@@ -97,6 +98,7 @@ impl Settings {
             vr_resolution: c.vr_resolution,
             vr_upscaler: c.vr_upscaler,
             vr_foveated: c.vr_foveated,
+            vr_gaze: c.vr_gaze,
             vr_ui_distance: c.vr_ui_distance,
             vr_ui_size: c.vr_ui_size,
             vr_ui_lower: c.vr_ui_lower,
@@ -161,6 +163,7 @@ impl Settings {
         c.vr_resolution = self.vr_resolution;
         c.vr_upscaler = self.vr_upscaler;
         c.vr_foveated = self.vr_foveated;
+        c.vr_gaze = self.vr_gaze;
         c.vr_ui_distance = self.vr_ui_distance;
         c.vr_ui_size = self.vr_ui_size;
         c.vr_ui_lower = self.vr_ui_lower;
@@ -234,6 +237,7 @@ enum Val {
     /// Config `vr_upscaler`: FSR 1 while FSR 3.1 cannot run here.
     VrUpscaler,
     VrFoveated,
+    VrGaze,
     VrUiDistance,
     VrUiSize,
     VrUiLower,
@@ -501,7 +505,7 @@ const fn row(
     SRow { label, help, val, choices, when }
 }
 
-const TABS: [&str; 15] = [
+const TABS: [&str; 16] = [
     "General",
     "Screen",
     "Textures",
@@ -513,14 +517,15 @@ const TABS: [&str; 15] = [
     "Graphics",
     "Upscaling",
     "VR",
+    "VR Menus",
     "VR Comfort",
     "VR Keyboard",
     "DAT Packs",
     "Mods",
 ];
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
-const PACKS: usize = 13;
-const MODS: usize = 14;
+const PACKS: usize = 14;
+const MODS: usize = 15;
 const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
 
 /// Rows only the modern UI's Config page shows (it groups rows by name; no classic page holds them).
@@ -913,6 +918,16 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             Restart,
         ),
         row(
+            "VR Foveation Follows Eyes",
+            "With VR Foveated Rendering on and a headset that tracks your eyes, the sharp middle moves to wherever you look instead of staying in the centre of each eye, so the less detailed rest is only ever seen from the corner of the eye. Off, or with no eye tracking, the middle stays put (not retail).",
+            VrGaze,
+            OFF_ON,
+            Now,
+        ),
+    ];
+    // Ours: the VR UI's layers (xr/panel.rs).
+    const VR_MENUS: &[SRow] = &[
+        row(
             "VR Menu Distance",
             "How far away menus and windows float in a VR headset. Like a real screen, farther away also looks smaller; VR Menu Size makes them bigger again (not retail).",
             VrUiDistance,
@@ -1120,9 +1135,10 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             GRAPHICS,
             UPSCALING,
             VR,
+            VR_MENUS,
             VR_COMFORT,
             VR_KEYBOARD,
-        ][tab.min(12)],
+        ][tab.min(13)],
     }
 }
 
@@ -1436,6 +1452,7 @@ impl SettingsUi {
             Val::VrUpscaler if self.s.vr_upscaler == 1 && crate::render::upscale::status(1).is_err() => 2,
             Val::VrUpscaler => self.s.vr_upscaler.min(2),
             Val::VrFoveated => self.s.vr_foveated,
+            Val::VrGaze => self.s.vr_gaze as u32,
             Val::VrUiDistance => self.s.vr_ui_distance,
             Val::VrUiSize => self.s.vr_ui_size,
             Val::VrUiLower => self.s.vr_ui_lower,
@@ -1533,6 +1550,7 @@ impl SettingsUi {
             Val::VrUpscaler if x == 1 && crate::render::upscale::status(1).is_err() => {}
             Val::VrUpscaler => self.s.vr_upscaler = x,
             Val::VrFoveated => self.s.vr_foveated = x,
+            Val::VrGaze => self.s.vr_gaze = x != 0,
             Val::VrUiDistance => self.s.vr_ui_distance = x,
             Val::VrUiSize => self.s.vr_ui_size = x,
             Val::VrUiLower => self.s.vr_ui_lower = x,

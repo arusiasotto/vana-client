@@ -42,6 +42,18 @@ pub struct Controllers {
     profiles: [Option<String>; 2],
     /// When the aims were last logged (every few seconds, to check tracking from a player's log).
     logged: Option<std::time::Instant>,
+    /// Where the eyes look (XR_EXT_eye_gaze_interaction), when the headset tracks them.
+    gaze: Option<(xr::Action<xr::Posef>, xr::Space)>,
+}
+
+/// The eye gaze action, bound to the eye gaze profile.
+fn eye_gaze(instance: &xr::Instance, set: &xr::ActionSet) -> Result<xr::Action<xr::Posef>> {
+    let action = set.create_action("gaze", "Eye gaze", &[])?;
+    let path = instance.string_to_path("/user/eyes_ext/input/gaze_ext/pose")?;
+    let profile = instance.string_to_path("/interaction_profiles/ext/eye_gaze_interaction")?;
+    instance.suggest_interaction_profile_bindings(profile, &[xr::Binding::new(&action, path)])?;
+    log::info!("VR: eye gaze bound");
+    Ok(action)
 }
 
 /// The PS VR2 Sense controllers' profile needs this extension (Monado's driver).
@@ -94,8 +106,14 @@ const PROFILES: &[(&str, &[(&str, &[&str])])] = &[
 ];
 
 impl Controllers {
-    /// The actions, their suggested bindings (`psvr2`: the Sense profile's extension is on), attached to `session`.
-    pub fn new<G: xr::Graphics>(instance: &xr::Instance, session: &xr::Session<G>, psvr2: bool) -> Result<Self> {
+    /// The actions, their suggested bindings (`psvr2`: the Sense profile's extension is on; `gaze`: the eye gaze
+    /// one's), attached to `session`.
+    pub fn new<G: xr::Graphics>(
+        instance: &xr::Instance,
+        session: &xr::Session<G>,
+        psvr2: bool,
+        gaze: bool,
+    ) -> Result<Self> {
         let set = instance.create_action_set("game", "Game", 0).context("creating the action set")?;
         let hands = [instance.string_to_path("/user/hand/left")?, instance.string_to_path("/user/hand/right")?];
         let stick = set.create_action("stick", "Stick", &hands)?;
@@ -140,7 +158,23 @@ impl Controllers {
                 Err(e) => log::info!("VR: no bindings for {profile}: {e}"),
             }
         }
+        let gaze = match gaze.then(|| eye_gaze(instance, &set)) {
+            Some(Ok(a)) => Some(a),
+            Some(Err(e)) => {
+                log::info!("VR: no eye gaze: {e}");
+                None
+            }
+            None => None,
+        };
         session.attach_action_sets(&[&set]).context("attaching the actions")?;
+        let gaze = match gaze.map(|a| a.create_space(session, xr::Path::NULL, xr::Posef::IDENTITY).map(|s| (a, s))) {
+            Some(Ok(g)) => Some(g),
+            Some(Err(e)) => {
+                log::info!("VR: no eye gaze space: {e}");
+                None
+            }
+            None => None,
+        };
         let aims = [
             aim.create_space(session, hands[0], xr::Posef::IDENTITY)?,
             aim.create_space(session, hands[1], xr::Posef::IDENTITY)?,
@@ -159,7 +193,23 @@ impl Controllers {
             hands,
             profiles: [None, None],
             logged: None,
+            gaze,
         })
+    }
+
+    /// Where the eyes look at `time` in `space` (the pose's -Z), after `sync`; None while they are not tracked.
+    pub fn gaze<G: xr::Graphics>(
+        &self,
+        session: &xr::Session<G>,
+        space: &xr::Space,
+        time: xr::Time,
+    ) -> Option<xr::Posef> {
+        let (action, at) = self.gaze.as_ref()?;
+        if !action.is_active(session, xr::Path::NULL).unwrap_or(false) {
+            return None;
+        }
+        let l = at.locate(space, time).ok()?;
+        l.location_flags.contains(xr::SpaceLocationFlags::ORIENTATION_TRACKED).then_some(l.pose)
     }
 
     /// Both hands now; the aims located in `space` at `time`. Nothing while the session has no focus.
