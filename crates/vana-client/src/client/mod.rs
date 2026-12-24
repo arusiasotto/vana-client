@@ -19739,13 +19739,17 @@ impl App {
             snaps = up.targets.as_ref().map(|t| [t.snap_opaque.clone(), t.snap_blend.clone(), t.snap_pre_fx.clone()]);
             motion = up.motion_target();
         }
-        // VR Upscaler FSR 3.1: each eye's upscaler takes its world (VR Resolution's size) up to the headset's.
+        // VR Upscaler (temporal): each eye's upscaler takes its world (VR Resolution's size) up to the headset's.
         let vr_out = views.as_ref().map(|v| v.out).filter(|&o| o != bg);
+        let vr_kind = match self.cfg.vr_upscaler {
+            1 if crate::render::upscale::status(1).is_ok() => 1,
+            2 => 3,
+            _ => 0,
+        };
         let vr_temporal = vr_out.is_some()
-            && self.cfg.vr_upscaler == 1
-            && crate::render::upscale::status(1).is_ok()
+            && vr_kind != 0
             && self.upscale_ready(gfx)
-            && self.stereo.as_ref().is_none_or(|t| t.up.iter().flatten().all(|u| u.usable(1)));
+            && self.stereo.as_ref().is_none_or(|t| t.up.iter().flatten().all(|u| u.usable(vr_kind)));
         let mut vr_jitter = None;
         if let (true, Some(out)) = (vr_temporal, vr_out) {
             let t = self.stereo.get_or_insert_with(|| crate::render::stereo::Targets::new(&gfx.gpu, gfx.config.format));
@@ -19756,7 +19760,7 @@ impl App {
             }
             // The pose upload keeps the previous poses while a motion target is set; each eye sets its own.
             motion = t.up[1].as_ref().and_then(|u| u.motion_target());
-            vr_jitter = Some(j);
+            vr_jitter = Some((j, vr_kind));
         } else if let Some(t) = self.stereo.as_mut() {
             t.up = [None, None];
         }
@@ -20333,28 +20337,36 @@ impl App {
         let (shoot, script_shot, game_shot) = shots;
         let [t0, m_update, m_ui] = times;
         let FrameGpu { frame, mut encoder, mut gpu_time, m_acquire, m_actors, counts, stereo_drawn, .. } = g;
+        // VR: a script's shot is the left eye's whole picture, not the window's.
+        let eye =
+            self.stereo.as_ref().filter(|_| stereo_drawn && !game_shot).and_then(|t| t.frames()).map(|f| f[0].clone());
+        let (src, size) = match &eye {
+            Some(t) => (t, [t.width(), t.height()]),
+            None => (&frame.texture, size),
+        };
         let row = (size[0] * 4).div_ceil(256) * 256;
-        let capture = (shoot && gfx.config.usage.contains(wgpu::TextureUsages::COPY_SRC)).then(|| {
-            let buf = gfx.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("screenshot"),
-                size: (row * size[1]) as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            encoder.copy_texture_to_buffer(
-                frame.texture.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &buf,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(row),
-                        rows_per_image: Some(size[1]),
+        let capture =
+            (shoot && (eye.is_some() || gfx.config.usage.contains(wgpu::TextureUsages::COPY_SRC))).then(|| {
+                let buf = gfx.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("screenshot"),
+                    size: (row * size[1]) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    src.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row),
+                            rows_per_image: Some(size[1]),
+                        },
                     },
-                },
-                wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-            );
-            buf
-        });
+                    wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                );
+                buf
+            });
         if let Some(t) = gpu_time.as_mut() {
             t.finish(&mut encoder);
         }
@@ -20666,8 +20678,8 @@ struct FrameGpu {
     stereo_drawn: bool,
     /// VR: the eyes' cameras the world drew with (the plates and cursors are projected through them).
     eye_cams: Option<[crate::render::stereo::View; 2]>,
-    /// VR Upscaler FSR 3.1: each eye's jitter (None: not this frame).
-    vr_jitter: Option<[glam::Vec2; 2]>,
+    /// VR Upscaler (temporal): each eye's jitter and the upscaler's kind (None: not this frame).
+    vr_jitter: Option<([glam::Vec2; 2], u32)>,
 }
 
 /// What the world's frame uses of the app besides the world, borrowed beside it: its steps take the world and its
@@ -20769,11 +20781,12 @@ fn world_eyes(
         }
         (g.scene_view, g.scene_depth, g.scene_tex, g.scene_raw) = t.target(&gfx.gpu, eye, size);
         (wf.camera, g.aspect) = c.eyes[eye];
-        // VR Upscaler FSR 3.1: the eye's jitter, snapshots and motion; the poses kept after the second eye.
-        let mut up = g.vr_jitter.and_then(|j| {
+        // VR Upscaler (temporal): the eye's jitter, snapshots and motion; the poses kept after the second eye.
+        let mut up = g.vr_jitter.and_then(|(j, _)| {
             wf.camera.jitter = j[eye];
             t.up[eye].take()
         });
+        let kind = g.vr_jitter.map_or(0, |(_, k)| k);
         if let Some(u) = &mut up {
             u.zone(w.zone);
             u.frame_camera = Some(crate::render::upscale::FrameCamera { camera: wf.camera, aspect: g.aspect });
@@ -20797,7 +20810,7 @@ fn world_eyes(
         first_view.get_or_insert(wf.camera.view());
         let out = g.views.map_or(size, |v| v.out);
         let upscaled = up.as_mut().and_then(|u| {
-            u.run(&gfx.gpu, &mut g.encoder, &g.scene_raw, &g.scene_depth, 1, cx.cfg.upscale_sharpness, 0, false)
+            u.run(&gfx.gpu, &mut g.encoder, &g.scene_raw, &g.scene_depth, kind, cx.cfg.upscale_sharpness, 0, false)
         });
         if up.is_some() {
             g.mark("upscale");

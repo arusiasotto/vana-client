@@ -143,7 +143,14 @@ Each eye draws the world at the size the headset asks for, or smaller by Setting
 page): Native, or FSR's modes Ultra Quality 77 %, Quality 67 %, Balanced 59 %, Performance 50 %. Drawn smaller, the
 eye's world goes up to the headset's size through **VR Upscaler**:
 
-- FSR 3.1 (the default; AMD FidelityFX Super Resolution 3.1, `render/upscale`, the same upscaler as the monitor's
+- Temporal (the default; ours, `render/upscale/taau.rs`): the same idea as FSR 3.1 below, in one pass per eye
+  instead of FSR's ten, because the headset's eyes are huge (Monado asks 4000 x 4080 an eye for a PS VR2). For each
+  output pixel it filters this frame's samples that landed near it (a Gaussian sized in output pixels, so a sample
+  counts fully only on the pixel it falls on), fetches last frame's result along the motion vector (Catmull-Rom),
+  pulls that history into the colour range of the samples around it (so what moved or appeared does not leave a
+  ghost) and blends the two, the history holding up to 24 frames still and 6 while the view moves. RCAS sharpening
+  follows, as Upscaling Sharpness says. About 0.7 ms an eye at 4000 x 4080, against FSR 3.1's 2 to 3.
+- FSR 3.1 (AMD FidelityFX Super Resolution 3.1, `render/upscale`, the same upscaler as the monitor's
   Upscaling): temporal. Each eye has its own upscaler and history. Its camera moves by a fraction of a pixel every
   frame (a Halton sequence, kept apart from the eye's off-axis frustum in `Camera::shift`), and FSR builds a full-size
   picture from those frames, using motion vectors (the eye's own previous view, plus the actors' motion pass) to
@@ -153,8 +160,10 @@ eye's world goes up to the headset's size through **VR Upscaler**:
   would blur them, then RCAS sharpening. It looks at one frame only: it never ghosts and costs less, but with no
   memory between frames, thin edges shimmer and crawl as the head moves, worst at Balanced and Performance.
 
-Both sharpen as Upscaling Sharpness says. FSR 3.1 is the dearer one: on a 4000 x 4080 eye it takes about 2 ms an eye
-at Balanced (FSR 1: under 0.5). The name plates and marks are drawn after the upscaler, at full size. The UI is not
+All three sharpen as Upscaling Sharpness says. FSR 3.1 is the dearest: on a 4000 x 4080 eye it takes about 2 ms an
+eye at Balanced (Temporal 0.7, FSR 1 under 0.5).
+
+In VR a scripted `shot:` saves the left eye's whole picture rather than the window's (for checking sharpness). The name plates and marks are drawn after the upscaler, at full size. The UI is not
 part of those images (it goes to its own layers, below), so text stays as sharp at 50 % as at Native; only the world
 gets softer.
 A runtime that needs a big recommended size for its own layers to look sharp (Monado's scale percentage) can keep it,

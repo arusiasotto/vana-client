@@ -896,9 +896,9 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row(
             "VR Upscaler",
-            "How a VR Resolution below Native is scaled up to the headset's size. FSR 3.1 (AMD FidelityFX Super Resolution 3.1) moves each frame by a fraction of a pixel and builds the picture up over several frames, so edges hold still as the head moves; FSR 1 scales each frame alone, a little cheaper, but fine edges shimmer and crawl at Balanced and Performance. Native uses neither (not retail).",
+            "How a VR Resolution below Native is scaled up to the headset's size. Temporal and FSR 3.1 (AMD FidelityFX Super Resolution 3.1) move each frame by a fraction of a pixel and build the picture up over several frames, so edges hold still as the head moves; Temporal is ours, made for a headset's large eyes and several times cheaper than FSR 3.1. FSR 1 scales each frame alone, but fine edges shimmer and crawl at Balanced and Performance. Native uses none of them (not retail).",
             VrUpscaler,
-            &[(0, "FSR 1"), (1, "FSR 3.1")],
+            &[(2, "Temporal"), (1, "FSR 3.1"), (0, "FSR 1")],
             Now,
         ),
         row(
@@ -1422,8 +1422,8 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance,
             Val::Vr => (self.s.vr || self.s.vr_running) as u32,
             Val::VrResolution => self.s.vr_resolution,
-            Val::VrUpscaler if crate::render::upscale::status(1).is_err() => 0,
-            Val::VrUpscaler => self.s.vr_upscaler.min(1),
+            Val::VrUpscaler if self.s.vr_upscaler == 1 && crate::render::upscale::status(1).is_err() => 2,
+            Val::VrUpscaler => self.s.vr_upscaler.min(2),
             Val::VrUiDistance => self.s.vr_ui_distance,
             Val::VrUiSize => self.s.vr_ui_size,
             Val::VrUiLower => self.s.vr_ui_lower,
@@ -1518,7 +1518,7 @@ impl SettingsUi {
                 }
             }
             Val::VrResolution => self.s.vr_resolution = x,
-            Val::VrUpscaler if x != 0 && crate::render::upscale::status(1).is_err() => {}
+            Val::VrUpscaler if x == 1 && crate::render::upscale::status(1).is_err() => {}
             Val::VrUpscaler => self.s.vr_upscaler = x,
             Val::VrUiDistance => self.s.vr_ui_distance = x,
             Val::VrUiSize => self.s.vr_ui_size = x,

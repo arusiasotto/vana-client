@@ -121,7 +121,7 @@ pub struct Targets {
     /// Drawn smaller than the headset asks: each eye's finished world before FSR 1 takes it up into `frames`.
     low: [Option<wgpu::Texture>; 2],
     fsr: Option<super::upscale::fsr1::Fsr1>,
-    /// Each eye's temporal upscaler (VR Upscaler FSR 3.1): its jitter, motion and history are the eye's.
+    /// Each eye's temporal upscaler (VR Upscaler): its jitter, motion and history are the eye's.
     pub up: [Option<super::upscale::Upscale>; 2],
     ui: Option<wgpu::Texture>,
     /// The UI's pieces for the headset (render/vrui.rs), two windows wide and high.

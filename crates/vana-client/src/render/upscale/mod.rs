@@ -11,6 +11,7 @@ pub mod capture;
 pub mod external;
 pub mod fsr;
 pub mod fsr1;
+pub mod taau;
 #[cfg(any(target_os = "linux", windows))]
 pub mod vkdevice;
 
@@ -432,7 +433,7 @@ impl Upscale {
         lib.as_ref().ok().cloned()
     }
 
-    /// The upscaler for config `kind` (1 FSR, 2 external), made when it changes.
+    /// The upscaler for config `kind` (1 FSR, 2 external, 3 ours), made when it changes.
     fn engine(&mut self, gpu: &Gpu, kind: u32) -> Option<&mut Box<dyn Upscaler>> {
         if self.kind != kind {
             self.failed = None;
@@ -447,6 +448,7 @@ impl Upscale {
                     Some(lib) => external::External::new(lib).map(|e| Box::new(e) as Box<dyn Upscaler>),
                     None => Err("no engine library".into()),
                 },
+                3 => Ok(Box::new(taau::Taau::new(gpu)) as Box<dyn Upscaler>),
                 _ => Err("off".into()),
             }
             .inspect(|e| log::info!("upscaler: {}", e.name()))
