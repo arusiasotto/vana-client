@@ -28,5 +28,6 @@
 - Timed (fx-shot at 4000x2040, about two VR eyes; effect pass GPU time on the 85 frames):
   - inside the impact: 29.9 ms before, 15.6 now;
   - from the side: 2.9 ms before, 3.0 now.
-- Open: the reported VR spikes were not reproduced live. The VR slow-frame log line now counts this frame's distortion
-  draws, their repeats and the other scene-reading draws (rings, models, morphs), all views together.
+- The VR slow-frame log line now counts this frame's distortion draws, their repeats and the other scene-reading draws
+  (rings, models, morphs), all views together. The reported VR spikes had another cause: MODLOG "CMoDist / CMoVuDist
+  runs and batches".

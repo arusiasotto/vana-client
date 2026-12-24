@@ -148,6 +148,9 @@ fn wanted_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
         max_storage_buffers_per_shader_stage: adapter.max_storage_buffers_per_shader_stage.min(16),
         // FSR's shading change pyramid binds 6 storage textures (default 4).
         max_storage_textures_per_shader_stage: adapter.max_storage_textures_per_shader_stage.min(16),
+        // The effects' distortion batches run 1024 lanes where they can (default 256).
+        max_compute_invocations_per_workgroup: adapter.max_compute_invocations_per_workgroup.min(1024),
+        max_compute_workgroup_size_x: adapter.max_compute_workgroup_size_x.min(1024),
         ..Default::default()
     }
     .or_worse_values_from(adapter)
