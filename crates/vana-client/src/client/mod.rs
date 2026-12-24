@@ -20489,6 +20489,18 @@ impl App {
                             "VR: {fps:.1} frames/s, the headset {hz:.0} Hz, {missed} missed; cpu {cpu:.1} ms (update \
                              {update:.1}, ui {ui:.1}, actors {actors:.1}, draw {encode:.1}), gpu {gpu} ms"
                         );
+                        // Over the headset's frame time: the GPU by stage, and what was drawn.
+                        let budget = 1000.0 / hz.max(90.0);
+                        let gpu_over = self.gpu_time.as_ref().is_some_and(|t| t.total > budget);
+                        if cpu > budget || gpu_over {
+                            let lines = self.perf.lines();
+                            log::info!(
+                                "VR: slow: {}; {}; {}",
+                                self.gpu_time.as_ref().map_or(String::new(), |t| t.line()),
+                                lines.get(2).map_or("", |l| l.as_str()),
+                                lines.get(4).map_or("", |l| l.as_str())
+                            );
+                        }
                     }
                     self.set_vr_paced(paced);
                     return v;
@@ -20721,7 +20733,10 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     // VR: what is decided once a frame (culling, posing, the shadow casters) from the head, then each eye drawn.
     let game_camera = wf.camera;
     let wall = |a, b| w.ground.as_ref().and_then(|g| g.cam_ray(a, b));
-    let stereo = g.views.map(|v| crate::render::stereo::cameras(&v, &game_camera, wall));
+    // The follow camera's look is out of walls (its eye need not be, camera::drawn_out); an event's camera, its eye.
+    let follow = !w.camst.first && comfort::forced(w).is_none();
+    let clear = if follow { game_camera.target } else { game_camera.eye };
+    let stereo = g.views.map(|v| crate::render::stereo::cameras(&v, &game_camera, clear, wall));
     if let Some(c) = &stereo {
         (wf.camera, g.aspect) = c.head;
     }
@@ -21291,7 +21306,7 @@ fn cross_capture(cx: &mut WorldDraw, gfx: &Gfx, fg: &FrameGpu, w: &mut World, r:
             // the effects were last placed in to its own.
             let shots: Vec<(crate::render::Camera, f32, usize, Option<glam::Mat4>)> = match fg.views {
                 Some(v) => {
-                    let c = crate::render::stereo::cameras(&v, &cam, |a, b| {
+                    let c = crate::render::stereo::cameras(&v, &cam, cam.eye, |a, b| {
                         w.ground.as_ref().and_then(|g| g.cam_ray(a, b))
                     });
                     c.eyes.iter().enumerate().map(|(i, e)| (e.0, e.1, i, wf.fx_view)).collect()
@@ -24030,7 +24045,7 @@ mod tests {
             up: Vec3::NEG_Y,
             ..Default::default()
         };
-        let c = cameras(&v, &game, |_, _| None);
+        let c = cameras(&v, &game, game.eye, |_, _| None);
         let cs = box_corners([-0.3, 0.3, 0.0, -0.3, 0.3, -1.6]);
         let model = glam::Mat4::from_translation(Vec3::new(0.0, 0.8, 3.0));
         let rect = |(cam, aspect): crate::render::stereo::View| {

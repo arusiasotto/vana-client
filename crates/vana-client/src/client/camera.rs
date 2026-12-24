@@ -16,6 +16,8 @@ const REST_NEAR: f32 = 3.0;
 const REST_FAR: f32 = 6.0;
 /// (A)'s gap: the eye 0.5 in front of what the look -> eye ray hits.
 const WALL_GAP: f32 = 0.5;
+/// VR (ours): the nearest the drawn eye comes to the look when a wall is close (world units).
+const VR_ARM_MIN: f32 = 0.35;
 /// Ticks of manual hold after camera input (DAT_1044445c).
 const MANUAL_HOLD: i32 = 10;
 /// Home: ticks of easing (8 retail frames of 2 ticks) toward 3 behind the player.
@@ -399,8 +401,8 @@ pub fn ride(w: &mut World, dy: f32) {
 /// 22841..22915 before 23490..23561), so both eyes the view is drawn between get (A) (the hold is up) and the tail now,
 /// never one drawn inside a wall or under the floor.
 fn collide_direct(w: &mut World, before: [Vec3; 2]) {
-    // The locked branch collides its eye every frame.
-    if w.locked {
+    // The locked branch collides its eye every frame; in VR only the drawn eye meets walls (drawn_out).
+    if w.locked || w.vr_eyes {
         return;
     }
     let unlocked = w.unlock_ticks <= 0.0;
@@ -534,10 +536,9 @@ fn drawn_out(w: &mut World, ticks: f32) {
     } else {
         let (eye, look) = (w.cam.eye, w.cam.look);
         let d = (eye - look).length().max(1e-3);
-        match w.ground.as_ref().filter(|g| !g.is_empty()).and_then(|g| g.cam_ray(look, look + (eye - look) * k)) {
-            Some(h) => (((h - look).length() - 0.5) / d).clamp(k.min(1.0), k),
-            None => k,
-        }
+        // VR: the game's eye meets no walls, so the drawn one slides in along its line as far as it must.
+        let lo = if w.vr_eyes { (VR_ARM_MIN / d).min(k) } else { k.min(1.0) };
+        arm_out(w.ground.as_ref().filter(|g| !g.is_empty()), look, eye, k, lo)
     };
     // VR (ours): eased in too, so a ray that grazes something on some frames cannot bounce the view.
     let rate: f32 = match () {
@@ -549,13 +550,25 @@ fn drawn_out(w: &mut World, ticks: f32) {
     st.out = if st.out <= 0.0 { tgt } else { st.out + (tgt - st.out) * (1.0 - rate.powf(ticks)) };
 }
 
+/// The drawn eye's factor along look -> `eye`: `k`, held 0.5 short of what that ray hits, `lo` at the least.
+fn arm_out(g: Option<&Ground>, look: Vec3, eye: Vec3, k: f32, lo: f32) -> f32 {
+    let d = (eye - look).length().max(1e-3);
+    match g.and_then(|g| g.cam_ray(look, look + (eye - look) * k)) {
+        Some(h) => (((h - look).length() - 0.5) / d).clamp(lo, k),
+        None => k,
+    }
+}
+
 /// One tick of the free branch: look easing, the axes, the spring (or path mode), chase, height memory, the look ->
 /// eye ray (A), Home and the shared collision tail. `frame_start`: the eye before this frame's direct turns (first tick).
 fn tick(w: &mut World, target: Vec3, player: Vec3, facing: Vec3, chase: bool, inp: &Inputs, frame_start: Option<Vec3>) {
     // _DAT_10456d7c: (A) and the final ray wait for the unlock hold (20 after the lock, 8 after first person).
     let unlocked = w.unlock_ticks <= 0.0;
     let mouse_look = w.mouse_look;
-    let ground = w.ground.as_ref().filter(|g| !g.is_empty());
+    // VR (ours): walls never push the game's eye, which keeps its distance and turns freely; the drawn eye slides
+    // along walls (drawn_out). Retail's pushes stopped a turn against a wall, and with a wall nearer than (A)'s gap
+    // put the eye past the look, so the view flipped every tick.
+    let ground = w.ground.as_ref().filter(|g| !g.is_empty() && !w.vr_eyes);
     let st = &mut w.camst;
     // Retail's distances: the wheel scales only the drawn eye (drawn_out).
     let k = 1.0;
@@ -1058,6 +1071,30 @@ mod tests {
         assert_eq!(run(24.0, 4), [2.0, 3.0, 2.0, 3.0]);
         assert_eq!(run(5.0, 2), [8.0; 2]);
         assert_eq!(run(144.0, 12).len(), 2);
+    }
+
+    /// VR: the game's eye turns a full circle at its distance in corridors 2 and 0.8 wide; the drawn eye stays
+    /// between the walls, on the eye's side of the look and along its line, so the view turns with it, never stops or
+    /// flips. Retail's pushes put the eye past the look in the narrow one, and the view spun back and forth.
+    #[test]
+    fn vr_drawn_eye_slides_along_walls() {
+        let q = |x: f32, n: Vec3| {
+            let c = [(-50.0, -10.0), (50.0, -10.0), (50.0, 10.0), (-50.0, 10.0)];
+            (c.map(|(z, y)| Vec3::new(x, y, z)), n)
+        };
+        for half in [1.0f32, 0.4] {
+            let g = super::super::ground::tests::ground(&[q(-half, Vec3::X), q(half, Vec3::NEG_X)]);
+            let mut c = LockCam { eye: Vec3::new(0.0, -1.5, -3.0), look: Vec3::new(0.0, -1.5, 0.0) };
+            for t in 0..240 {
+                orbit(&mut c, 0.028);
+                let d = (c.eye - c.look).length();
+                assert!((d - 3.0).abs() < 1e-3);
+                let f = arm_out(Some(&g), c.look, c.eye, 1.0, VR_ARM_MIN / d);
+                let drawn = c.look + (c.eye - c.look) * f;
+                assert!(drawn.x.abs() < half, "{half} tick {t}: {drawn}");
+                assert!(f > 0.0 && (drawn - c.look).length() >= VR_ARM_MIN - 1e-4, "{half} tick {t}: {f}");
+            }
+        }
     }
 
     #[test]

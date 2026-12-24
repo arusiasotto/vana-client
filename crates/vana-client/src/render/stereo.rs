@@ -95,8 +95,9 @@ pub fn yaw(rot: Quat) -> f32 {
 }
 
 /// The frame's cameras for `v`, the game's camera giving the place and heading; `wall` finds the first wall on a
-/// segment (the game camera's collision), so no eye is ever placed in one.
-pub fn cameras(v: &Views, game: &Camera, wall: impl Fn(Vec3, Vec3) -> Option<Vec3>) -> Cameras {
+/// segment (the game camera's collision), so no eye is ever placed in one. `clear`: a point known to be out of walls
+/// (the game's look, or its eye), from which the head is held short of them.
+pub fn cameras(v: &Views, game: &Camera, clear: Vec3, wall: impl Fn(Vec3, Vec3) -> Option<Vec3>) -> Cameras {
     // Room axes into the world: room +X to the camera's right, +Y to the world's up (-Y), -Z to its level heading;
     // the head's heading at the origin turned to that heading.
     let up = Vec3::NEG_Y;
@@ -122,10 +123,10 @@ pub fn cameras(v: &Views, game: &Camera, wall: impl Fn(Vec3, Vec3) -> Option<Vec
     };
     let [a, b] = v.eyes;
     let union = [a.tan[0].min(b.tan[0]), a.tan[1].max(b.tan[1]), a.tan[2].min(b.tan[2]), a.tan[3].max(b.tan[3])];
-    // The head stops short of a wall between it and the game's camera, the eyes (moved with it) short of one between
-    // them and the head.
+    // The head stops short of a wall between it and `clear`, the eyes (moved with it) short of one between them and
+    // the head.
     let head = place((a.pos + b.pos) / 2.0);
-    let held = short_of(game.eye, head, &wall);
+    let held = short_of(clear, head, &wall);
     let eye = |e: &Eye| camera(short_of(held, place(e.pos) + held - head, &wall), e.rot, e.tan);
     let eyes = (0..v.count()).map(|i| eye(&v.view(i).0)).collect();
     Cameras { head: camera(held, a.rot.slerp(b.rot, 0.5), union), eyes }
@@ -365,7 +366,7 @@ mod tests {
             out: [8, 8],
             insets: None,
         };
-        let c = cameras(&v, &game, |_, _| None);
+        let c = cameras(&v, &game, game.eye, |_, _| None);
         let [l, r] = &c.eyes[..] else { panic!() };
         // The left eye is to the left: the camera's right is +X (ahead +Z cross up -Y).
         assert!((l.0.eye - Vec3::new(-0.032, 0.0, 0.0)).length() < 1e-5, "{}", l.0.eye);
@@ -407,7 +408,7 @@ mod tests {
             out: [8, 8],
             insets: None,
         };
-        let c = cameras(&v, &game, wall);
+        let c = cameras(&v, &game, game.eye, wall);
         for cam in [&c.head, &c.eyes[0], &c.eyes[1]] {
             assert!((cam.0.eye.z - (10.4 - WALL_GAP)).abs() < 1e-4, "{}", cam.0.eye);
         }
@@ -421,7 +422,37 @@ mod tests {
             }),
             ..v
         };
-        assert!((cameras(&v, &game, wall).head.0.eye.z - 10.05).abs() < 1e-4);
+        assert!((cameras(&v, &game, game.eye, wall).head.0.eye.z - 10.05).abs() < 1e-4);
+    }
+
+    /// The game's eye behind a wall (VR: only the drawn eye meets walls, and it eases in): held from the look, the
+    /// head stays in front of the wall all the same.
+    #[test]
+    fn the_head_is_held_from_a_clear_look() {
+        let tan = [-1.0, 1.0, -1.0, 1.0];
+        // A wall across z = 10.4, the look in front of it at z = 12, the game's eye behind it at z = 9.
+        let wall = |a: Vec3, b: Vec3| {
+            let t = (10.4 - a.z) / (b.z - a.z);
+            ((0.0..=1.0).contains(&t) && b.z != a.z).then(|| a + (b - a) * t)
+        };
+        let game = Camera {
+            eye: Vec3::new(10.0, 0.0, 9.0),
+            target: Vec3::new(10.0, 0.0, 12.0),
+            up: Vec3::NEG_Y,
+            ..Default::default()
+        };
+        let e = |x: f32| Eye { pos: Vec3::new(x, 1.6, 0.0), rot: Quat::IDENTITY, tan };
+        let v = Views {
+            eyes: [e(-0.032), e(0.032)],
+            origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
+            size: [8, 8],
+            out: [8, 8],
+            insets: None,
+        };
+        let c = cameras(&v, &game, game.target, wall);
+        for cam in [&c.head, &c.eyes[0], &c.eyes[1]] {
+            assert!((cam.0.eye.z - (10.4 + WALL_GAP)).abs() < 1e-4, "{}", cam.0.eye);
+        }
     }
 
     #[test]
@@ -438,14 +469,14 @@ mod tests {
         assert_eq!(v.count(), 4);
         assert_eq!(v.view(1).1, [60, 60]);
         assert_eq!((v.view(3).0.tan, v.view(3).2), (narrow, [40, 40]));
-        let c = cameras(&v, &game, |_, _| None);
+        let c = cameras(&v, &game, game.eye, |_, _| None);
         assert_eq!(c.eyes.len(), 4);
         // Each inset sits where its eye does, seeing less of the world.
         for k in 0..2 {
             assert!((c.eyes[k + 2].0.eye - c.eyes[k].0.eye).length() < 1e-6);
             assert!(c.eyes[k + 2].0.fov_y < c.eyes[k].0.fov_y);
         }
-        assert_eq!(cameras(&Views { insets: None, ..v }, &game, |_, _| None).eyes.len(), 2);
+        assert_eq!(cameras(&Views { insets: None, ..v }, &game, game.eye, |_, _| None).eyes.len(), 2);
     }
 
     #[test]
@@ -478,7 +509,7 @@ mod tests {
             out: [8, 8],
             insets: None,
         };
-        let c = cameras(&v, &game, |_, _| None);
+        let c = cameras(&v, &game, game.eye, |_, _| None);
         // A step the way the head faced at the start is a step along the game camera's heading (+Z).
         assert!((c.eyes[0].0.eye - Vec3::new(10.0, 0.0, 0.5)).length() < 1e-5, "{}", c.eyes[0].0.eye);
         let ahead = (c.eyes[0].0.target - c.eyes[0].0.eye).normalize();
