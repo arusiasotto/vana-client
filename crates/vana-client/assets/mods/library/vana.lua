@@ -732,6 +732,11 @@ function audio.play_ui(id) end
 ---@param spec table 
 function draw.line(id, spec) end
 
+--- Creates or replaces a filled world triangle with points a, b, c in entity coordinates and RGBA colour.
+---@param id string Shape id
+---@param spec table Points and colour
+function draw.tri(id, spec) end
+
 --- Creates or replaces a horizontal ring: at, radius (yalms), colour, segments (default 48), filled.
 ---@param id string 
 ---@param spec table 
