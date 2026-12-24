@@ -2393,6 +2393,7 @@ fn install_stubs(root: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod wayfinder;
 
     /// The repository's mods (assets/mods), each a folder.
     fn repo_mods() -> Vec<PathBuf> {

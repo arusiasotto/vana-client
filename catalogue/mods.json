@@ -3574,6 +3574,99 @@
     {
       "authors": [],
       "commands": {
+        "gps": {
+          "forms": [
+            {
+              "args": "",
+              "help": "Open or close the map and saved pins."
+            },
+            {
+              "args": "zones",
+              "help": "Browse the walking destinations."
+            },
+            {
+              "args": "pins",
+              "help": "Browse or remove saved pins."
+            },
+            {
+              "args": "zone <name or id>",
+              "help": "Route to a zone by name or number."
+            },
+            {
+              "args": "save <name>",
+              "help": "Remember where you are standing."
+            },
+            {
+              "args": "go <name>",
+              "help": "Route to a saved pin."
+            },
+            {
+              "args": "clear",
+              "help": "End guidance without deleting pins."
+            }
+          ],
+          "help": "Open the route map or choose a walking destination."
+        }
+      },
+      "description": "Search by voice or region, edit a map pin and follow a terrain-checked trail to the next exit.",
+      "files": [
+        {
+          "path": "guide.lua",
+          "sha256": "dec8ccda22ab4d8e968621de213f3865242e1036025ce288c0142482609f8183",
+          "size": 3581,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/guide.lua"
+        },
+        {
+          "path": "init.lua",
+          "sha256": "27a49e426f84799d3f6848d131cf1b60cd9dd787de4c4b86b32edaf2e73da80c",
+          "size": 6056,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/init.lua"
+        },
+        {
+          "path": "links.lua",
+          "sha256": "3731b0bf683c8ab27c8b59ce87c809bbb36acab85e4b44ece163662b78b30ee2",
+          "size": 12700,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/links.lua"
+        },
+        {
+          "path": "mod.toml",
+          "sha256": "e05310e4d87b70bd433f4b5fecd2c301201e8077dcfaa7c4c28af5d9015e2016",
+          "size": 735,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/mod.toml"
+        },
+        {
+          "path": "panel.lua",
+          "sha256": "bcc1d36019e9f1907ad2755fbee17a6ba222a8a1e6e7bffe4d0b40374117f439",
+          "size": 9160,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/panel.lua"
+        },
+        {
+          "path": "pointer.lua",
+          "sha256": "2f9090dd7ef7cecd30dee7a62d6d0305b390dd5c253c1f5ab0e0232717931062",
+          "size": 3227,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/pointer.lua"
+        },
+        {
+          "path": "routes.lua",
+          "sha256": "5b06e67fd30c8adae26204dc0e70150c07140fafea18c81d6718fd82b417e9c3",
+          "size": 1631,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/routes.lua"
+        },
+        {
+          "path": "walk.lua",
+          "sha256": "8a530d5a938cb0844d035dab0b5f9e23f5d9ffc50e78020e5341686a49b97a79",
+          "size": 3969,
+          "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/wayfinder/walk.lua"
+        }
+      ],
+      "id": "wayfinder",
+      "kind": "lua",
+      "name": "Wayfinder",
+      "version": "0.2.0"
+    },
+    {
+      "authors": [],
+      "commands": {
         "weather": {
           "args": "",
           "help": "Shows the weather, zone and day now."
