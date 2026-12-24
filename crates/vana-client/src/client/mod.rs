@@ -20484,9 +20484,10 @@ impl App {
                     let paced = xr.running();
                     if let Some((fps, hz, missed)) = xr.rate() {
                         let gpu = self.gpu_time.as_ref().map_or("?".into(), |t| format!("{:.1}", t.total));
-                        let cpu = self.perf.cpu_ms;
+                        let (cpu, [update, ui, _, actors, encode, _]) = (self.perf.cpu_ms, self.perf.span_ms);
                         log::info!(
-                            "VR: {fps:.1} frames/s, the headset {hz:.0} Hz, {missed} missed; cpu {cpu:.1} ms, gpu {gpu} ms"
+                            "VR: {fps:.1} frames/s, the headset {hz:.0} Hz, {missed} missed; cpu {cpu:.1} ms (update \
+                             {update:.1}, ui {ui:.1}, actors {actors:.1}, draw {encode:.1}), gpu {gpu} ms"
                         );
                     }
                     self.set_vr_paced(paced);
@@ -20783,6 +20784,8 @@ fn world_eyes(
     let mut first_view = None;
     let order: Vec<usize> = [1usize, 3, 2, 0].into_iter().filter(|&v| v < views.count()).collect();
     t.drawn = views.count();
+    // The zone renderer records its draws with the first view and replays them for the others.
+    r.set_views(Some(order.iter().map(|&v| (c.eyes[v].0.view_proj(c.eyes[v].1), c.eyes[v].0.eye)).collect()));
     for (k, &eye) in order.iter().enumerate() {
         let (first, last) = (k == 0, k + 1 == order.len());
         // The view's screen effects in place of the left eye's while it draws, swapped back after.
@@ -20845,6 +20848,7 @@ fn world_eyes(
         }
     }
     (r.snaps, r.motion_copy, wf.camera.jitter) = (None, true, glam::Vec2::ZERO);
+    r.set_views(None);
     g.stereo_drawn = true;
     *cx.stereo = Some(t);
     wf.fx_view = first_view;
@@ -23211,9 +23215,6 @@ fn fullscreen(
     }
 }
 
-/// Vsync when the limit is at or under the monitor's refresh rate; above it or unlimited, Mailbox, then
-/// Immediate, so FIFO does not hold the rate to the monitor.
-
 /// The surface and GPU made the way the VR runtime asks, and the session on them (client/xr).
 #[cfg(any(target_os = "linux", windows))]
 fn xr_gpu(
@@ -23228,6 +23229,9 @@ fn xr_gpu(
     let xr = start.session(&gpu, foveated)?;
     Ok((surface, gpu, xr))
 }
+
+/// Vsync when the limit is at or under the monitor's refresh rate; above it or unlimited, Mailbox, then
+/// Immediate, so FIFO does not hold the rate to the monitor.
 fn present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
     let refresh =
         window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |mhz| mhz as f32 / 1000.0);

@@ -573,6 +573,76 @@ enum Culled<'a> {
     Cpu(&'a cull::CpuCull, &'a [std::ops::Range<u32>]),
 }
 
+/// What render draws in the zone pass and the motion pass: the scenery's culled instances and the actors.
+struct ZoneDraws<'a> {
+    zone: (&'a wgpu::Buffer, Option<Culled<'a>>),
+    sub: Option<(&'a SubGeometry, &'a wgpu::Buffer, Option<Culled<'a>>)>,
+    actors: &'a [&'a ActorGpu],
+    /// The faded actors' places in `actors`: drawn after the pass.
+    faded: &'a [usize],
+    done: u64,
+}
+
+/// VR: the zone pass's draws in its three parts (render's zone_part) and the motion pass's, recorded by a frame's
+/// first view and replayed by the others, so wgpu checks each draw once a frame rather than once a view.
+struct ViewBundles {
+    zone: [wgpu::RenderBundle; 3],
+    motion: Option<wgpu::RenderBundle>,
+    /// The sun shadow's light: its map, and the lamps', are drawn once, from the first view.
+    sun: Option<(Mat4, Vec3, f32)>,
+    /// The shine slots the actors took.
+    slot: u64,
+}
+
+/// A bundle encoder for the scene's passes, `color` the colour target's format.
+fn view_bundle_encoder<'a>(device: &wgpu::Device, color: wgpu::TextureFormat) -> wgpu::RenderBundleEncoder<'a> {
+    device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+        label: Some("view draws"),
+        color_formats: &[Some(color)],
+        depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+            format: DEPTH_FORMAT,
+            depth_read_only: false,
+            stencil_read_only: true,
+        }),
+        sample_count: 1,
+        multiview: None,
+    })
+}
+
+/// The zone pass over `color` and `depth`: the first clears them (colour to `clear`, if any), a resumed one loads.
+fn zone_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    color: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    first: bool,
+    clear: Option<wgpu::Color>,
+) -> wgpu::RenderPass<'e> {
+    let load = match clear {
+        Some(c) if first => wgpu::LoadOp::Clear(c),
+        _ => wgpu::LoadOp::Load,
+    };
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(if first { "zone" } else { "zone (after shadows)" }),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: color,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: if first { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
 /// The scene projection's near plane. Near is retail's 0.1 (FUN_100146e0): the eye keeps only 0.17 off the
 /// floor, and a deeper near plane cut into slopes beside it.
 pub const NEAR: f32 = 0.1;
@@ -770,6 +840,10 @@ pub struct ZoneRenderer {
     pub snaps: Option<(wgpu::Texture, [wgpu::Texture; 3])>,
     /// The shine slots render used, for render_faded_after's.
     faded_slot: std::cell::Cell<u64>,
+    /// VR: every view's view-projection and eye this frame (set_views), so one cull serves the draws all replay.
+    views: Option<Vec<(Mat4, Vec3)>>,
+    /// VR: the frame's first view's recorded draws, replayed by the others.
+    view_bundles: std::cell::RefCell<Option<ViewBundles>>,
     pending: std::collections::VecDeque<(usize, crate::dat::zone::Texture, Option<upload::TexUp>)>,
     geo_pending: Option<(std::sync::Arc<ZoneGeometry>, u64)>,
     mips_seq: u64,
@@ -3120,6 +3194,8 @@ impl ZoneRenderer {
             defer_faded: false,
             snaps: None,
             faded_slot: Default::default(),
+            views: None,
+            view_bundles: Default::default(),
             pending: std::collections::VecDeque::new(),
             geo_pending: None,
             mips_seq: 0,
@@ -4216,15 +4292,7 @@ impl ZoneRenderer {
     /// The upscaler's actor motion: each solid skinned actor drawn over the scene depth into the object motion
     /// target, then this frame's poses copied for the next frame's.
     #[allow(clippy::too_many_arguments)]
-    fn draw_motion(
-        &self,
-        gpu: &Gpu,
-        encoder: &mut wgpu::CommandEncoder,
-        depth: &wgpu::TextureView,
-        actors: &[&ActorGpu],
-        done: u64,
-        zone: (&wgpu::Buffer, Option<Culled>),
-    ) {
+    fn draw_motion(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, z: &ZoneDraws) {
         let Some(t) = &self.motion_target else { return };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("actor motion"),
@@ -4246,62 +4314,18 @@ impl ZoneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let (Some((pose, group, _)), Some(m)) = (&self.pose_gpu, &self.motion_prev) else { return };
-        let prev_ok = self.motion_copied.get().wrapping_add(1) == self.pose_frame;
-        let (last_now, last_voyage) = if prev_ok { self.motion_last.get() } else { (self.now, self.voyage) };
+        let (Some((pose, _, _)), Some(m)) = (&self.pose_gpu, &self.motion_prev) else { return };
+        let (_, last_now, last_voyage) = self.motion_last_frame();
         let mut u = Vec::with_capacity(52);
         u.extend_from_slice(&t.vp.to_cols_array());
         u.extend_from_slice(&t.prev_vp.to_cols_array());
         u.extend_from_slice(&[t.size[0] as f32, t.size[1] as f32, last_now, 0.0]);
         u.extend_from_slice(&last_voyage.to_cols_array());
         gpu.queue.put(&m.uniform, 0, bytemuck::cast_slice(&u));
-        // Moving scenery, only while a part moves (or moved last frame) or the voyage matrix changes.
-        if last_now <= self.parts_busy || last_voyage != self.voyage {
-            let (inst, culled) = zone;
-            pass.set_pipeline(&self.motion_scenery_pipeline);
-            pass.set_bind_group(0, &self.globals, &[]);
-            pass.set_bind_group(3, &m.cur_group, &[0]);
-            pass.set_vertex_buffer(1, inst.slice(..));
-            pass.set_vertex_buffer(0, self.vertices.slice(..));
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            for d in self.draws.iter().filter(|d| d.mode <= 1) {
-                let runs = d.runs();
-                for (k, (_, range)) in runs.into_iter().enumerate() {
-                    if range.is_empty() {
-                        continue;
-                    }
-                    match culled {
-                        Some(Culled::Gpu(c, a, shown)) if shown[c.run_of(d.args[k])] => {
-                            pass.draw_indexed_indirect(a, d.args[k] as u64 * 20)
-                        }
-                        Some(Culled::Cpu(c, placed)) => {
-                            let run = placed[c.run_of(d.args[k])].clone();
-                            if !run.is_empty() {
-                                pass.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, run);
-                            }
-                        }
-                        Some(_) => {}
-                        None => pass.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range),
-                    }
-                }
-            }
-        }
-        pass.set_pipeline(&self.motion_pipeline);
-        pass.set_bind_group(0, &self.globals, &[]);
-        for a in actors.iter().filter(|a| a.mips <= done && a.refract.is_none() && a.alpha >= 1.0) {
-            let Some(skin) = a.skin.as_ref().filter(|s| s.frame == self.pose_frame) else { continue };
-            let (g3, off) = match skin.prev_offset {
-                Some(o) if prev_ok => (&m.prev_group, o),
-                _ => (&m.cur_group, skin.offset),
-            };
-            pass.set_bind_group(2, group, &[skin.offset]);
-            pass.set_bind_group(3, g3, &[off]);
-            pass.set_vertex_buffer(0, skin.vertices.slice(..));
-            for (_, range, wep) in &a.draws {
-                if *wep != NO_WEP && a.hidden_weps & (1 << wep) != 0 {
-                    continue;
-                }
-                pass.draw(range.clone(), 0..1);
+        match self.view_bundles.borrow().as_ref().and_then(|b| b.motion.as_ref()) {
+            Some(b) => pass.execute_bundles(std::iter::once(b)),
+            None => {
+                self.motion_draws(&mut pass, z);
             }
         }
         drop(pass);
@@ -4310,6 +4334,69 @@ impl ZoneRenderer {
             encoder.copy_buffer_to_buffer(pose, 0, &m.buffer, 0, m.cap);
             self.motion_copied.set(self.pose_frame);
         }
+    }
+
+    /// Whether the kept poses are last frame's, and the part clock and voyage matrix they were drawn at.
+    fn motion_last_frame(&self) -> (bool, f32, Mat4) {
+        let prev_ok = self.motion_copied.get().wrapping_add(1) == self.pose_frame;
+        let (now, voyage) = if prev_ok { self.motion_last.get() } else { (self.now, self.voyage) };
+        (prev_ok, now, voyage)
+    }
+
+    /// The motion pass's draws: the moving scenery, then the opaque actors. False without poses.
+    fn motion_draws<'a, E: wgpu::util::RenderEncoder<'a>>(&'a self, e: &mut E, z: &ZoneDraws<'a>) -> bool {
+        let (Some((_, group, _)), Some(m)) = (&self.pose_gpu, &self.motion_prev) else { return false };
+        let (prev_ok, last_now, last_voyage) = self.motion_last_frame();
+        // Moving scenery, only while a part moves (or moved last frame) or the voyage matrix changes.
+        if last_now <= self.parts_busy || last_voyage != self.voyage {
+            let (inst, culled) = z.zone;
+            e.set_pipeline(&self.motion_scenery_pipeline);
+            e.set_bind_group(0, Some(&self.globals), &[]);
+            e.set_bind_group(3, Some(&m.cur_group), &[0]);
+            e.set_vertex_buffer(1, Some(inst.slice(..)));
+            e.set_vertex_buffer(0, Some(self.vertices.slice(..)));
+            e.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+            for d in self.draws.iter().filter(|d| d.mode <= 1) {
+                let runs = d.runs();
+                for (k, (_, range)) in runs.into_iter().enumerate() {
+                    if range.is_empty() {
+                        continue;
+                    }
+                    match culled {
+                        Some(Culled::Gpu(c, a, shown)) if shown[c.run_of(d.args[k])] => {
+                            e.draw_indexed_indirect(a, d.args[k] as u64 * 20)
+                        }
+                        Some(Culled::Cpu(c, placed)) => {
+                            let run = placed[c.run_of(d.args[k])].clone();
+                            if !run.is_empty() {
+                                e.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, run);
+                            }
+                        }
+                        Some(_) => {}
+                        None => e.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range),
+                    }
+                }
+            }
+        }
+        e.set_pipeline(&self.motion_pipeline);
+        e.set_bind_group(0, Some(&self.globals), &[]);
+        for a in z.actors.iter().filter(|a| a.mips <= z.done && a.refract.is_none() && a.alpha >= 1.0) {
+            let Some(skin) = a.skin.as_ref().filter(|s| s.frame == self.pose_frame) else { continue };
+            let (g3, off) = match skin.prev_offset {
+                Some(o) if prev_ok => (&m.prev_group, o),
+                _ => (&m.cur_group, skin.offset),
+            };
+            e.set_bind_group(2, Some(group), &[skin.offset]);
+            e.set_bind_group(3, Some(g3), &[off]);
+            e.set_vertex_buffer(0, Some(skin.vertices.slice(..)));
+            for (_, range, wep) in &a.draws {
+                if *wep != NO_WEP && a.hidden_weps & (1 << wep) != 0 {
+                    continue;
+                }
+                e.draw(range.clone(), 0..1);
+            }
+        }
+        true
     }
 
     pub fn new_actor(&self, gpu: &Gpu, ch: &crate::dat::character::Character) -> ActorGpu {
@@ -4561,14 +4648,23 @@ impl ZoneRenderer {
             Some(SubGeometry { cpu_cull: Some(c), instances, .. }) => cpu(c, instances),
             _ => Vec::new(),
         };
+        // VR: the zone and motion passes recorded by the frame's first view and replayed by the others (set_views).
+        let replay = self.view_bundles.borrow().is_some();
+        let record = !replay && self.views.is_some() && self.cpu_cull.is_none();
         // Real character shadows (render/sunshadow.rs): the actors' depth from the zone's sun, laid on the scenery
-        // below after all the scenery (the blended too) and before the actors.
-        let sun = match (&self.sun_shadow, self.sun_shadow_light(camera.target), &self.pose_gpu) {
+        // below after all the scenery (the blended too) and before the actors. Its map and the lamps' are the same
+        // from every VR view: the first draws them.
+        let light = match &*self.view_bundles.borrow() {
+            Some(b) => b.sun,
+            None => self.sun_shadow_light(camera.target),
+        };
+        let sun = match (&self.sun_shadow, light, &self.pose_gpu) {
             (Some(s), Some((m, d, st)), Some((_, group, _))) => Some((s, m, d, st, group)),
             _ => None,
         };
         // sun_shadow is only made with the depth pipelines (prepare_sun_shadow).
-        if let Some((s, m, _, _, group)) = &sun
+        if !replay
+            && let Some((s, m, _, _, group)) = &sun
             && let Some([sun_pipe, lamped_pipe]) = &self.sun_depth
         {
             s.set_light(gpu, *m);
@@ -4602,8 +4698,10 @@ impl ZoneRenderer {
         }
         // Lamp shadows (render/lampshadow.rs): each shadowed lamp's characters into its layer; its receive pass reads them.
         let lamps: &[(u32, Mat4, Vec3)] = if self.pose_gpu.is_some() { &self.lamp_shadows } else { &[] };
-        self.lamp_shadow.set(gpu, lamps);
-        if let Some((_, group, _)) = &self.pose_gpu {
+        if !replay {
+            self.lamp_shadow.set(gpu, lamps);
+        }
+        if !replay && let Some((_, group, _)) = &self.pose_gpu {
             for (k, _) in lamps.iter().enumerate().take(lampshadow::LAYERS) {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("lamp shadow depth"),
@@ -4626,170 +4724,28 @@ impl ZoneRenderer {
                 self.draw_actor_depth(&mut pass, actors, group, done, Depth::Lamp);
             }
         }
-        let [r, g, b] = clear;
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("zone"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: if self.clear_color {
-                        wgpu::LoadOp::Clear(wgpu::Color { r: r as f64, g: g as f64, b: b as f64, a: 1.0 })
-                    } else {
-                        wgpu::LoadOp::Load
-                    },
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_bind_group(0, &self.globals, &[]);
-        if self.lighting.is_some() && self.clear_color {
-            pass.set_pipeline(&self.sky_pipeline);
-            pass.set_bind_group(1, &self.textures[0], &[]);
-            pass.draw(0..3, 0..1);
-        }
-        // The zone's scenery draws from its culled instances when it is culled, only runs that may show.
-        let shown = self.cull.as_ref().map(|c| c.runs_shown(vp, camera.eye, self.clip)).unwrap_or_default();
+        // The zone's scenery draws from its culled instances when it is culled, only runs that may show: from any VR
+        // view, whose draws serve them all.
+        let shown_of = |c: &cull::Cull| match &self.views {
+            Some(v) if record || replay => v
+                .iter()
+                .map(|(vp, eye)| c.runs_shown(*vp, *eye, self.clip))
+                .reduce(|a, b| a.into_iter().zip(b).map(|(x, y)| x || y).collect())
+                .unwrap_or_default(),
+            _ => c.runs_shown(vp, camera.eye, self.clip),
+        };
+        let shown = self.cull.as_ref().map(shown_of).unwrap_or_default();
         let (zone_inst, zone_args) = match (&self.cull, &self.cpu_cull) {
             (Some(c), _) => (&c.out, Some(Culled::Gpu(c, &c.args, shown.as_slice()))),
             (None, Some(c)) => (&c.out, Some(Culled::Cpu(c, placed.as_slice()))),
             (None, None) => (&self.instances, None),
         };
-        let sub_shown = self
-            .sub
-            .as_ref()
-            .and_then(|s| s.cull.as_ref())
-            .map(|c| c.runs_shown(vp, camera.eye, self.clip))
-            .unwrap_or_default();
-        pass.set_vertex_buffer(1, zone_inst.slice(..));
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-        // Mode 4 is no scenery: the point after the blended scenery, before the actors.
-        for mode in 0..5u8 {
-            // The ambient occlusion goes on the opaque and cut-out scenery (mode 2). The real shadows wait until the
-            // blended scenery is down too (mode 4): many ground pieces are blended layers laid over the terrain, which
-            // would otherwise cover the shadow and cut it off along their edges. They write no depth, so the pass
-            // reads the ground under them. Then the pass resumes.
-            let ssao_now = mode == 2 && self.ssao.is_some();
-            let sun_now = mode == 4 && (sun.is_some() || !lamps.is_empty());
-            // The upscaler's snapshots: after the opaque scenery (and its occlusion), and after the blended.
-            let snap_now = (mode == 2 || mode == 4) && self.snaps.is_some();
-            if ssao_now || sun_now || snap_now {
-                drop(pass);
-                if let Some(a) = self.ssao.as_ref().filter(|_| ssao_now) {
-                    a.draw(gpu, encoder, color, depth, vp, camera.eye);
-                }
-                if let Some((scene, s)) = self.snaps.as_ref().filter(|_| snap_now) {
-                    upscale::snap(encoder, scene, &s[if mode == 2 { 0 } else { 1 }]);
-                }
-                if let Some((s, m, d, st, _)) = sun.as_ref().filter(|_| sun_now) {
-                    s.receive(gpu, encoder, color, depth, vp, *m, *d, *st, camera.eye, self.shadow_soft);
-                }
-                if sun_now {
-                    self.lamp_shadow.receive(gpu, encoder, color, depth, vp, lamps, camera.eye, &self.lights);
-                }
-                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("zone (after shadows)"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: color,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_bind_group(0, &self.globals, &[]);
-                pass.set_vertex_buffer(1, zone_inst.slice(..));
-                pass.set_vertex_buffer(0, self.vertices.slice(..));
-                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            }
-            if mode == 4 {
-                break;
-            }
-            let mut bound = usize::MAX;
-            let mut pipe = usize::MAX;
-            for d in self.draws.iter().filter(|d| d.mode == mode) {
-                self.draw_scenery(&mut pass, d, mode, &mut bound, &mut pipe, zone_args);
-            }
-            if let Some(s) = self.sub.as_ref().filter(|s| s.shown) {
-                let (inst, args) = match (&s.cull, &s.cpu_cull) {
-                    (Some(c), _) => (&c.out, Some(Culled::Gpu(c, &c.args, sub_shown.as_slice()))),
-                    (None, Some(c)) => (&c.out, Some(Culled::Cpu(c, sub_placed.as_slice()))),
-                    (None, None) => (&s.instances, None),
-                };
-                pass.set_vertex_buffer(1, inst.slice(..));
-                pass.set_vertex_buffer(0, s.vertices.slice(..));
-                pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint16);
-                for d in s.draws.iter().filter(|d| d.mode == mode) {
-                    self.draw_scenery(&mut pass, d, mode, &mut bound, &mut pipe, args);
-                }
-                pass.set_vertex_buffer(1, zone_inst.slice(..));
-                pass.set_vertex_buffer(0, self.vertices.slice(..));
-                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            }
-            for f in self.furniture.iter().filter(|f| f.shown) {
-                pass.set_vertex_buffer(1, f.instances.slice(..));
-                pass.set_vertex_buffer(0, f.vertices.slice(..));
-                pass.set_index_buffer(f.indices.slice(..), wgpu::IndexFormat::Uint16);
-                for d in f.draws.iter().filter(|d| d.mode == mode) {
-                    // FUN_101844c0 leaves depth writes on for the blended meshes (batch 7 item 23), so modes 2 / 3
-                    // take the furniture pipelines; `pipe` is invalidated either way by the different set.
-                    self.draw_scenery_pipes(&mut pass, d, mode, &mut bound, &mut pipe, None, mode >= 2);
-                }
-            }
-            if self.furniture.iter().any(|f| f.shown) {
-                pass.set_vertex_buffer(1, zone_inst.slice(..));
-                pass.set_vertex_buffer(0, self.vertices.slice(..));
-                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            }
-            let ships: Vec<&ModelGeo> = self.model_actors.values().filter(|m| m.up && m.shown).collect();
-            for m in &ships {
-                pass.set_vertex_buffer(1, m.instances.slice(..));
-                pass.set_vertex_buffer(0, m.vertices.slice(..));
-                pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint16);
-                for d in m.draws.iter().filter(|d| d.mode == mode) {
-                    for (c, range) in d.runs() {
-                        if range.is_empty() {
-                            continue;
-                        }
-                        pass.set_bind_group(1, &m.textures[d.texture.min(m.textures.len() - 1)], &[]);
-                        // A ship's model is drawn through FUN_101844c0 too, so its blended meshes keep depth writes.
-                        let want = if mode >= 2 { 16 + c } else { c };
-                        if pipe != want {
-                            let normal = if mode >= 2 {
-                                &self.scenery_furn[mode as usize - 2][c]
-                            } else {
-                                &self.scenery[mode as usize][c]
-                            };
-                            pass.set_pipeline(self.wire(c).unwrap_or(normal));
-                            pipe = want;
-                        }
-                        pass.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range);
-                    }
-                }
-            }
-            if !ships.is_empty() {
-                pass.set_vertex_buffer(1, zone_inst.slice(..));
-                pass.set_vertex_buffer(0, self.vertices.slice(..));
-                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            }
-        }
+        let sub_shown = self.sub.as_ref().and_then(|s| s.cull.as_ref()).map(shown_of).unwrap_or_default();
+        let sub = self.sub.as_ref().filter(|s| s.shown).map(|s| match (&s.cull, &s.cpu_cull) {
+            (Some(c), _) => (s, &c.out, Some(Culled::Gpu(c, &c.args, sub_shown.as_slice()))),
+            (None, Some(c)) => (s, &c.out, Some(Culled::Cpu(c, sub_placed.as_slice()))),
+            (None, None) => (s, &s.instances, None),
+        });
         // Faded actors go through the offscreen target after this pass when prepare_faded made one (FUN_1002b6e0 with
         // FUN_1001d240): at most SHINE_SLOTS of them, the rest blend triangle by triangle here.
         let faded: Vec<usize> = match (&self.faded_rt, &self.pose_gpu) {
@@ -4807,24 +4763,185 @@ impl ZoneRenderer {
                 .collect(),
             _ => Vec::new(),
         };
-        let solid = |i: usize| !faded.contains(&i);
         for (i, a) in actors.iter().enumerate() {
             a.faded_pending.set(self.defer_faded && faded.contains(&i));
         }
+        let z = ZoneDraws { zone: (zone_inst, zone_args), sub, actors, faded: &faded, done };
+        if record {
+            let mut slot = 0;
+            let zone = [0, 1, 2].map(|part| {
+                let mut e = view_bundle_encoder(&gpu.device, self.color_format);
+                slot = slot.max(self.zone_part(gpu, &mut e, part, &z));
+                e.finish(&wgpu::RenderBundleDescriptor { label: Some("zone") })
+            });
+            let motion = self.motion_target.as_ref().and_then(|_| {
+                let mut e = view_bundle_encoder(&gpu.device, upscale::OBJECT_MOTION_FORMAT);
+                self.motion_draws(&mut e, &z).then(|| e.finish(&wgpu::RenderBundleDescriptor { label: Some("motion") }))
+            });
+            *self.view_bundles.borrow_mut() = Some(ViewBundles { zone, motion, sun: light, slot });
+        }
+        let bundles = self.view_bundles.borrow();
+        let [r, g, b] = clear;
+        let clear = self.clear_color.then_some(wgpu::Color { r: r as f64, g: g as f64, b: b as f64, a: 1.0 });
+        let mut pass = zone_pass(encoder, color, depth, true, clear);
+        let mut slot = 0u64;
+        for part in 0..3 {
+            // The ambient occlusion goes on the opaque and cut-out scenery (before mode 2). The real shadows wait
+            // until the blended scenery is down too (before the actors): many ground pieces are blended layers laid
+            // over the terrain, which would otherwise cover the shadow and cut it off along their edges. They write
+            // no depth, so the pass reads the ground under them. Then the pass resumes.
+            let ssao_now = part == 1 && self.ssao.is_some();
+            let sun_now = part == 2 && (sun.is_some() || !lamps.is_empty());
+            // The upscaler's snapshots: after the opaque scenery (and its occlusion), and after the blended.
+            let snap_now = part > 0 && self.snaps.is_some();
+            if ssao_now || sun_now || snap_now {
+                drop(pass);
+                if let Some(a) = self.ssao.as_ref().filter(|_| ssao_now) {
+                    a.draw(gpu, encoder, color, depth, vp, camera.eye);
+                }
+                if let Some((scene, s)) = self.snaps.as_ref().filter(|_| snap_now) {
+                    upscale::snap(encoder, scene, &s[part - 1]);
+                }
+                if let Some((s, m, d, st, _)) = sun.as_ref().filter(|_| sun_now) {
+                    s.receive(gpu, encoder, color, depth, vp, *m, *d, *st, camera.eye, self.shadow_soft);
+                }
+                if sun_now {
+                    self.lamp_shadow.receive(gpu, encoder, color, depth, vp, lamps, camera.eye, &self.lights);
+                }
+                pass = zone_pass(encoder, color, depth, false, None);
+            }
+            match bundles.as_ref() {
+                Some(b) => {
+                    pass.execute_bundles(std::iter::once(&b.zone[part]));
+                    slot = b.slot;
+                }
+                None => slot = slot.max(self.zone_part(gpu, &mut pass, part, &z)),
+            }
+        }
+        drop(pass);
+        drop(bundles);
+        self.draw_motion(gpu, encoder, depth, &z);
+        if self.defer_faded {
+            self.faded_slot.set(slot);
+            return;
+        }
+        let mut list: Vec<&ActorGpu> = faded.iter().map(|&i| actors[i]).collect();
+        list.sort_by(|a, b| b.origin.distance(camera.eye).total_cmp(&a.origin.distance(camera.eye)));
+        self.render_faded(gpu, encoder, color, depth, &list, slot);
+    }
+
+    /// VR: the views of the frame about to draw (render records its draws with the first and replays them for the
+    /// others), or None once it is drawn.
+    pub fn set_views(&mut self, views: Option<Vec<(Mat4, Vec3)>>) {
+        self.views = views;
+        *self.view_bundles.get_mut() = None;
+    }
+
+    /// One part of the zone pass: 0 the sky and the opaque scenery, 1 the blended scenery, 2 the actors. Each sets
+    /// what it draws with, as a bundle starts bare. Returns the shine slots the actors took.
+    fn zone_part<'a, E: wgpu::util::RenderEncoder<'a>>(
+        &'a self,
+        gpu: &Gpu,
+        e: &mut E,
+        part: usize,
+        z: &ZoneDraws<'a>,
+    ) -> u64 {
+        e.set_bind_group(0, Some(&self.globals), &[]);
+        if part == 2 {
+            return self.draw_actors(gpu, e, z);
+        }
+        if part == 0 && self.lighting.is_some() && self.clear_color {
+            e.set_pipeline(&self.sky_pipeline);
+            e.set_bind_group(1, Some(&self.textures[0]), &[]);
+            e.draw(0..3, 0..1);
+        }
+        let (zone_inst, zone_args) = z.zone;
+        let zone_buffers = |e: &mut E| {
+            e.set_vertex_buffer(1, Some(zone_inst.slice(..)));
+            e.set_vertex_buffer(0, Some(self.vertices.slice(..)));
+            e.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+        };
+        zone_buffers(e);
+        for mode in [part as u8 * 2, part as u8 * 2 + 1] {
+            let mut bound = usize::MAX;
+            let mut pipe = usize::MAX;
+            for d in self.draws.iter().filter(|d| d.mode == mode) {
+                self.draw_scenery(e, d, mode, &mut bound, &mut pipe, zone_args);
+            }
+            if let Some((s, inst, args)) = z.sub {
+                e.set_vertex_buffer(1, Some(inst.slice(..)));
+                e.set_vertex_buffer(0, Some(s.vertices.slice(..)));
+                e.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint16);
+                for d in s.draws.iter().filter(|d| d.mode == mode) {
+                    self.draw_scenery(e, d, mode, &mut bound, &mut pipe, args);
+                }
+                zone_buffers(e);
+            }
+            for f in self.furniture.iter().filter(|f| f.shown) {
+                e.set_vertex_buffer(1, Some(f.instances.slice(..)));
+                e.set_vertex_buffer(0, Some(f.vertices.slice(..)));
+                e.set_index_buffer(f.indices.slice(..), wgpu::IndexFormat::Uint16);
+                for d in f.draws.iter().filter(|d| d.mode == mode) {
+                    // FUN_101844c0 leaves depth writes on for the blended meshes (batch 7 item 23), so modes 2 / 3
+                    // take the furniture pipelines; `pipe` is invalidated either way by the different set.
+                    self.draw_scenery_pipes(e, d, mode, &mut bound, &mut pipe, None, mode >= 2);
+                }
+            }
+            if self.furniture.iter().any(|f| f.shown) {
+                zone_buffers(e);
+            }
+            let ships: Vec<&ModelGeo> = self.model_actors.values().filter(|m| m.up && m.shown).collect();
+            for m in &ships {
+                e.set_vertex_buffer(1, Some(m.instances.slice(..)));
+                e.set_vertex_buffer(0, Some(m.vertices.slice(..)));
+                e.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint16);
+                for d in m.draws.iter().filter(|d| d.mode == mode) {
+                    for (c, range) in d.runs() {
+                        if range.is_empty() {
+                            continue;
+                        }
+                        e.set_bind_group(1, Some(&m.textures[d.texture.min(m.textures.len() - 1)]), &[]);
+                        // A ship's model is drawn through FUN_101844c0 too, so its blended meshes keep depth writes.
+                        let want = if mode >= 2 { 16 + c } else { c };
+                        if pipe != want {
+                            let normal = if mode >= 2 {
+                                &self.scenery_furn[mode as usize - 2][c]
+                            } else {
+                                &self.scenery[mode as usize][c]
+                            };
+                            e.set_pipeline(self.wire(c).unwrap_or(normal));
+                            pipe = want;
+                        }
+                        e.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range);
+                    }
+                }
+            }
+            if !ships.is_empty() {
+                zone_buffers(e);
+            }
+        }
+        0
+    }
+
+    /// The zone pass's actors, but the faded ones (`z.faded`): skinned, their shine overlays, then the unskinned.
+    /// Returns the shine slots taken.
+    fn draw_actors<'a, E: wgpu::util::RenderEncoder<'a>>(&'a self, gpu: &Gpu, e: &mut E, z: &ZoneDraws<'a>) -> u64 {
+        let (actors, done) = (z.actors, z.done);
+        let solid = |i: usize| !z.faded.contains(&i);
         let mut slot = 0u64;
         if let Some((_, group, _)) = &self.pose_gpu {
-            pass.set_pipeline(&self.skin_pipeline);
+            e.set_pipeline(&self.skin_pipeline);
             for (_, a) in actors.iter().enumerate().filter(|(i, a)| a.mips <= done && a.refract.is_none() && solid(*i))
             {
                 let Some(skin) = a.skin.as_ref().filter(|s| s.frame == self.pose_frame) else { continue };
-                pass.set_bind_group(2, group, &[skin.offset]);
-                pass.set_vertex_buffer(0, skin.vertices.slice(..));
+                e.set_bind_group(2, Some(group), &[skin.offset]);
+                e.set_vertex_buffer(0, Some(skin.vertices.slice(..)));
                 for (tex, range, wep) in &a.draws {
                     if *wep != NO_WEP && a.hidden_weps & (1 << wep) != 0 {
                         continue;
                     }
-                    pass.set_bind_group(1, &a.textures[*tex], &[]);
-                    pass.draw(range.clone(), 0..1);
+                    e.set_bind_group(1, Some(&a.textures[*tex]), &[]);
+                    e.draw(range.clone(), 0..1);
                 }
             }
             // The shine overlay: every batch of the actor again, its image mapped by the world normal.
@@ -4842,42 +4959,34 @@ impl ZoneRenderer {
                     slot * SHINE_STRIDE,
                     bytemuck::cast_slice(&[s.u, s.v, shine_wrap(), 0.0, s.tf[0], s.tf[1], s.tf[2], s.tf[3]]),
                 );
-                pass.set_pipeline(&self.shine_pipeline);
-                pass.set_bind_group(3, self.shine_group(gpu, skin), &[(slot * SHINE_STRIDE) as u32]);
-                pass.set_bind_group(2, group, &[skin.offset]);
-                pass.set_bind_group(1, tex, &[]);
-                pass.set_vertex_buffer(0, skin.vertices.slice(..));
+                e.set_pipeline(&self.shine_pipeline);
+                e.set_bind_group(3, Some(self.shine_group(gpu, skin)), &[(slot * SHINE_STRIDE) as u32]);
+                e.set_bind_group(2, Some(group), &[skin.offset]);
+                e.set_bind_group(1, Some(tex), &[]);
+                e.set_vertex_buffer(0, Some(skin.vertices.slice(..)));
                 for (_, range, wep) in &a.draws {
                     if *wep != NO_WEP && a.hidden_weps & (1 << wep) != 0 {
                         continue;
                     }
-                    pass.draw(range.clone(), 0..1);
+                    e.draw(range.clone(), 0..1);
                 }
                 slot += 1;
             }
         }
-        pass.set_pipeline(&self.actor_pipeline);
+        e.set_pipeline(&self.actor_pipeline);
         for a in actors.iter().filter(|a| a.mips <= done) {
             let Some((buf, _)) = &a.vertices else { continue };
-            pass.set_vertex_buffer(0, buf.slice(..));
-            pass.set_vertex_buffer(1, a.instance.slice(..));
+            e.set_vertex_buffer(0, Some(buf.slice(..)));
+            e.set_vertex_buffer(1, Some(a.instance.slice(..)));
             for (tex, range, _) in &a.draws {
-                pass.set_bind_group(1, &a.textures[*tex], &[]);
-                pass.draw(range.clone(), 0..1);
+                e.set_bind_group(1, Some(&a.textures[*tex]), &[]);
+                e.draw(range.clone(), 0..1);
             }
         }
-        drop(pass);
-        self.draw_motion(gpu, encoder, depth, actors, done, (zone_inst, zone_args));
-        if self.defer_faded {
-            self.faded_slot.set(slot);
-            return;
-        }
-        let mut list: Vec<&ActorGpu> = faded.iter().map(|&i| actors[i]).collect();
-        list.sort_by(|a, b| b.origin.distance(camera.eye).total_cmp(&a.origin.distance(camera.eye)));
-        self.render_faded(gpu, encoder, color, depth, &list, slot);
+        slot
     }
 
-    /// The faded actors render left out (`defer_faded`), farthest first, with their sort keys (view depth, as the
+    /// The faded actors render left out (`defer_faded`)    /// The faded actors render left out (`defer_faded`), farthest first, with their sort keys (view depth, as the
     /// effect elements'): the caller composites each where it falls among the effects (render_faded_one), so what is
     /// behind it shows through and what is in front stays in front. `actors`: any list holding them.
     pub fn faded_pending<'a>(&self, camera: &Camera, actors: &[&'a ActorGpu]) -> Vec<(f32, &'a ActorGpu)> {
@@ -5375,27 +5484,28 @@ impl ZoneRenderer {
 
     /// One model: both-sided models in one draw; otherwise the normal instances culled back, the mirrored front.
     /// `args`: the culled draws' indirect arguments (render/cull.rs), each run's at its slot.
-    fn draw_scenery(
-        &self,
-        pass: &mut wgpu::RenderPass,
+    fn draw_scenery<'a, E: wgpu::util::RenderEncoder<'a>>(
+        &'a self,
+        pass: &mut E,
         d: &Draw,
         mode: u8,
         bound: &mut usize,
         pipe: &mut usize,
-        culled: Option<Culled>,
+        culled: Option<Culled<'a>>,
     ) {
         self.draw_scenery_pipes(pass, d, mode, bound, pipe, culled, false)
     }
 
     /// `furn`: the furniture pipelines for a blended mode (depth writes on, no bias).
-    fn draw_scenery_pipes(
-        &self,
-        pass: &mut wgpu::RenderPass,
+    #[allow(clippy::too_many_arguments)]
+    fn draw_scenery_pipes<'a, E: wgpu::util::RenderEncoder<'a>>(
+        &'a self,
+        pass: &mut E,
         d: &Draw,
         mode: u8,
         bound: &mut usize,
         pipe: &mut usize,
-        culled: Option<Culled>,
+        culled: Option<Culled<'a>>,
         furn: bool,
     ) {
         let furn = furn && mode >= 2;
@@ -5412,12 +5522,12 @@ impl ZoneRenderer {
             return;
         }
         if d.texture != *bound {
-            pass.set_bind_group(1, &self.textures[d.texture], &[]);
+            pass.set_bind_group(1, Some(&self.textures[d.texture]), &[]);
             *bound = d.texture;
         }
         let bump = d.bump.filter(|_| mode == 0).and_then(|b| self.bump_groups.get(b));
         if let Some(g) = bump {
-            pass.set_bind_group(2, g, &[]);
+            pass.set_bind_group(2, Some(g), &[]);
         }
         for (k, (c, range)) in runs.clone().into_iter().enumerate() {
             if !live(k) {
