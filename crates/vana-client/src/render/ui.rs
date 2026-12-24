@@ -1089,7 +1089,7 @@ struct Slot {
 
 pub struct UiRenderer {
     /// The window's batch (0), and (VR) each eye's (1, 2); taken out while one draws.
-    slots: [Option<Slot>; 3],
+    slots: [Option<Slot>; 1 + super::stereo::MAX_VIEWS],
     pipelines: HashMap<Blend, wgpu::RenderPipeline>,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -1206,7 +1206,7 @@ impl UiRenderer {
         });
         let white = Self::bind(gpu, &texture_layout, &sampler, 1, 1, &[255; 4]);
         Self {
-            slots: [main, None, None],
+            slots: [main, None, None, None, None],
             pipelines,
             texture_layout,
             sampler,
@@ -1364,7 +1364,7 @@ impl UiRenderer {
         size: [u32; 2],
         batch: &UiBatch,
     ) {
-        let k = 1 + eye.min(1);
+        let k = 1 + eye.min(super::stereo::MAX_VIEWS - 1);
         let mut slot =
             self.slots[k].take().unwrap_or_else(|| Self::slot(&gpu.device, &self.globals_layout, &self.no_depth));
         Self::slot_depth(&mut slot, gpu, &self.globals_layout, target.1);

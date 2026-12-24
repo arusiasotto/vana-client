@@ -9318,8 +9318,8 @@ pub struct App {
     screen_fx_world: Option<crate::render::screenfx::ScreenFx>,
     /// The zone change crossfade's held frame.
     screen_fx_zone: Option<crate::render::screenfx::ScreenFx>,
-    /// VR: the right eye's two (held pictures and blur history are per eye); swapped in while it draws.
-    screen_fx_right: [Option<crate::render::screenfx::ScreenFx>; 2],
+    /// VR: every other view's two (held pictures and blur history are per view); swapped in while it draws.
+    screen_fx_right: ViewScreenFx,
     effects_gpu: Option<crate::render::effects::EffectsGpu>,
     /// Lobby screen fades, and whether the window has been shown (it stays hidden until the title can draw).
     lobby_fade: LobbyFade,
@@ -9724,7 +9724,7 @@ impl App {
             screen_fx: None,
             screen_fx_world: None,
             screen_fx_zone: None,
-            screen_fx_right: [None, None],
+            screen_fx_right: Default::default(),
             effects_gpu: None,
             lobby_fade: LobbyFade::default(),
             shown: false,
@@ -19751,18 +19751,23 @@ impl App {
             && self.upscale_ready(gfx)
             && self.stereo.as_ref().is_none_or(|t| t.up.iter().flatten().all(|u| u.usable(vr_kind)));
         let mut vr_jitter = None;
-        if let (true, Some(out)) = (vr_temporal, vr_out) {
+        if let (true, Some(v)) = (vr_temporal, views.filter(|_| vr_out.is_some())) {
             let t = self.stereo.get_or_insert_with(|| crate::render::stereo::Targets::new(&gfx.gpu, gfx.config.format));
-            let mut j = [glam::Vec2::ZERO; 2];
+            let mut j = [glam::Vec2::ZERO; crate::render::stereo::MAX_VIEWS];
             for (eye, up) in t.up.iter_mut().enumerate() {
+                if eye >= v.count() {
+                    *up = None;
+                    continue;
+                }
+                let (_, render, out) = v.view(eye);
                 let up = up.get_or_insert_with(|| crate::render::upscale::Upscale::new(&gfx.gpu));
-                j[eye] = up.begin_at(&gfx.gpu, out, bg, gfx.config.format, true).1;
+                j[eye] = up.begin_at(&gfx.gpu, out, render, gfx.config.format, true).1;
             }
             // The pose upload keeps the previous poses while a motion target is set; each eye sets its own.
             motion = t.up[1].as_ref().and_then(|u| u.motion_target());
             vr_jitter = Some((j, vr_kind));
         } else if let Some(t) = self.stereo.as_mut() {
-            t.up = [None, None];
+            t.up = Default::default();
         }
         // Below the window's size the textures take finer mips (AMD's FSR 3.1 notes: log2(render / display) - 1).
         let below = upscaling && target_size[0] < size[0];
@@ -20165,11 +20170,14 @@ impl App {
             lu.clear_eyes();
             let mut canvases = None;
             if g.stereo_drawn
-                && let (Phase::World(w), Some(eyes)) = (&self.phase, g.eye_cams)
+                && let (Phase::World(w), Some(eyes)) = (&self.phase, g.eye_cams.as_ref())
             {
                 let layout = self.cfg.ui_size(size);
                 let fov = w.last_camera.map_or(eyes[0].0.fov_y, |c| c.fov_y);
-                let c = eyes.map(|(cam, aspect)| crate::render::stereo::mark_canvas(layout, fov, cam.fov_y, aspect));
+                let c: Vec<[u32; 2]> = eyes
+                    .iter()
+                    .map(|(cam, aspect)| crate::render::stereo::mark_canvas(layout, fov, cam.fov_y, *aspect))
+                    .collect();
                 for (k, (cam, aspect)) in eyes.iter().enumerate() {
                     let canvas = c[k].map(|v| v as f32);
                     let vp = cam.view_proj(*aspect);
@@ -20196,8 +20204,8 @@ impl App {
             );
             if let (Some(c), Some(t)) = (canvases, self.stereo.as_mut()) {
                 for (eye, canvas) in c.into_iter().enumerate() {
-                    let Some((frame, frame_size)) = t.frame_view(eye) else { continue };
-                    let (_, depth, _, _) = t.target(&gfx.gpu, eye, g.bg);
+                    let (Some((frame, frame_size)), Some(drawn)) = (t.frame_view(eye), t.size(eye)) else { continue };
+                    let (_, depth, _, _) = t.target(&gfx.gpu, eye, drawn);
                     lu.render_eye(&gfx.gpu, encoder, eye, (&frame, &depth), canvas, frame_size);
                 }
             }
@@ -20456,6 +20464,7 @@ impl App {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(xr) = self.xr.as_mut() {
             xr.set_world_percent(self.cfg.vr_resolution);
+            xr.set_foveated(self.cfg.vr_foveated);
             xr.set_ui_shape(self.cfg.vr_ui_distance, self.cfg.vr_ui_size, self.cfg.vr_ui_lower);
             xr.set_keyboard_view(
                 self.cfg.vr_keyboard,
@@ -20559,7 +20568,7 @@ impl App {
         if let Some(xr) = self.xr.as_mut() {
             let pieces = &self.vr_pieces;
             match self.stereo.as_ref().filter(|_| stereo).and_then(|t| Some((t.frames()?, t.atlas()))) {
-                Some((frames, atlas)) => xr.draw_eyes(gpu, encoder, frames, atlas.map(|a| (a, pieces.as_slice()))),
+                Some((frames, atlas)) => xr.draw_eyes(gpu, encoder, &frames, atlas.map(|a| (a, pieces.as_slice()))),
                 None => xr.draw_screen(gpu, encoder, frame),
             }
         }
@@ -20676,10 +20685,10 @@ struct FrameGpu {
     /// VR: the eyes this frame draws the world for, and whether it did (both eyes' frames are this frame's).
     views: Option<crate::render::stereo::Views>,
     stereo_drawn: bool,
-    /// VR: the eyes' cameras the world drew with (the plates and cursors are projected through them).
-    eye_cams: Option<[crate::render::stereo::View; 2]>,
-    /// VR Upscaler (temporal): each eye's jitter and the upscaler's kind (None: not this frame).
-    vr_jitter: Option<([glam::Vec2; 2], u32)>,
+    /// VR: the views' cameras the world drew with (the plates and cursors are projected through them).
+    eye_cams: Option<Vec<crate::render::stereo::View>>,
+    /// VR Upscaler (temporal): each view's jitter and the upscaler's kind (None: not this frame).
+    vr_jitter: Option<([glam::Vec2; crate::render::stereo::MAX_VIEWS], u32)>,
 }
 
 /// What the world's frame uses of the app besides the world, borrowed beside it: its steps take the world and its
@@ -20691,7 +20700,7 @@ struct WorldDraw<'a> {
     game_ui: &'a mut Option<GameUi>,
     screen_fx_world: &'a mut Option<crate::render::screenfx::ScreenFx>,
     screen_fx_zone: &'a mut Option<crate::render::screenfx::ScreenFx>,
-    screen_fx_right: &'a mut [Option<crate::render::screenfx::ScreenFx>; 2],
+    screen_fx_right: &'a mut ViewScreenFx,
     effects_gpu: &'a mut Option<crate::render::effects::EffectsGpu>,
     post_fx: &'a mut Option<crate::render::postfx::PostFx>,
     audio: &'a mut Option<crate::audio::Audio>,
@@ -20716,7 +20725,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
         (wf.camera, g.aspect) = c.head;
     }
     w.vr_eyes = stereo.is_some();
-    g.eye_cams = stereo.as_ref().map(|c| c.eyes);
+    g.eye_cams = stereo.as_ref().map(|c| c.eyes.clone());
     if g.upscaling {
         wf.camera.jitter = g.jitter;
         g.frame_camera = Some(crate::render::upscale::FrameCamera { camera: wf.camera, aspect: g.aspect });
@@ -20755,8 +20764,8 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     w.frame = wf;
 }
 
-/// VR: the world drawn for each eye into its targets and finished, the right eye first in a submit of its own: every
-/// pass writes its uniforms through the queue, which lands them at the next submit.
+/// VR: the world drawn for each view into its targets and finished, the left eye last and each before it in a submit
+/// of its own: every pass writes its uniforms through the queue, which lands them at the next submit.
 #[allow(clippy::too_many_arguments)]
 fn world_eyes(
     cx: &mut WorldDraw,
@@ -20768,20 +20777,21 @@ fn world_eyes(
     shadow_modes: &[(u32, u8, shadows::Seen)],
     c: &crate::render::stereo::Cameras,
 ) {
-    let Some(mut t) = cx.stereo.take() else { return };
-    let size = g.bg;
+    let (Some(mut t), Some(views)) = (cx.stereo.take(), g.views) else { return };
     // The occlusion queries were made from the head's camera, which no eye's depth matches.
     r.occl.skip();
     let mut first_view = None;
-    for (k, eye) in [1usize, 0].into_iter().enumerate() {
-        let first = k == 0;
-        // The right eye's screen effects in place of the left's while it draws, swapped back after.
-        if eye == 1 {
-            right_screen_fx(cx);
-        }
+    let order: Vec<usize> = [1usize, 3, 2, 0].into_iter().filter(|&v| v < views.count()).collect();
+    t.drawn = views.count();
+    for (k, &eye) in order.iter().enumerate() {
+        let (first, last) = (k == 0, k + 1 == order.len());
+        // The view's screen effects in place of the left eye's while it draws, swapped back after.
+        view_screen_fx(cx, eye);
+        let (_, size, out) = views.view(eye);
+        g.bg = size;
         (g.scene_view, g.scene_depth, g.scene_tex, g.scene_raw) = t.target(&gfx.gpu, eye, size);
         (wf.camera, g.aspect) = c.eyes[eye];
-        // VR Upscaler (temporal): the eye's jitter, snapshots and motion; the poses kept after the second eye.
+        // VR Upscaler (temporal): the view's jitter, snapshots and motion; the poses kept after the last view.
         let mut up = g.vr_jitter.and_then(|(j, _)| {
             wf.camera.jitter = j[eye];
             t.up[eye].take()
@@ -20801,14 +20811,13 @@ fn world_eyes(
                 }
                 m
             });
-            r.motion_copy = !first;
+            r.motion_copy = last;
         }
         eye_rects(w, &wf.camera, g.aspect);
         scene_view(cx, gfx, g, w, r, wf, shadow_modes, first);
         draw_effects(cx, gfx, g, w, r, wf, first, first_view);
         world_overlays(cx, gfx, g, w, r);
         first_view.get_or_insert(wf.camera.view());
-        let out = g.views.map_or(size, |v| v.out);
         let upscaled = up.as_mut().and_then(|u| {
             u.run(&gfx.gpu, &mut g.encoder, &g.scene_raw, &g.scene_depth, kind, cx.cfg.upscale_sharpness, 0, false)
         });
@@ -20829,10 +20838,8 @@ fn world_eyes(
             sharpness,
             upscaled,
         );
-        if eye == 1 {
-            right_screen_fx(cx);
-        }
-        if first {
+        view_screen_fx(cx, eye);
+        if !last {
             let enc = std::mem::replace(&mut g.encoder, gfx.gpu.device.create_command_encoder(&Default::default()));
             gfx.gpu.queue.submit([enc.finish()]);
         }
@@ -20854,9 +20861,13 @@ fn eye_rects(w: &mut World, camera: &crate::render::Camera, aspect: f32) {
     }
 }
 
-/// VR: the right eye's screen effects (crossfade picture, held frame, blur history) swapped with the left's.
-fn right_screen_fx(cx: &mut WorldDraw) {
-    let [world, zone] = cx.screen_fx_right;
+/// VR: the screen effects (crossfade picture, held frame, blur history) of each view but the left eye, as
+/// [world, zone].
+type ViewScreenFx = [[Option<crate::render::screenfx::ScreenFx>; 2]; crate::render::stereo::MAX_VIEWS - 1];
+
+/// VR: view `view`'s screen effects swapped with the left eye's (none for the left eye itself).
+fn view_screen_fx(cx: &mut WorldDraw, view: usize) {
+    let Some([world, zone]) = view.checked_sub(1).and_then(|i| cx.screen_fx_right.get_mut(i)) else { return };
     std::mem::swap(cx.screen_fx_world, world);
     std::mem::swap(cx.screen_fx_zone, zone);
 }
@@ -20962,14 +20973,14 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
         let fx =
             cx.screen_fx_zone.get_or_insert_with(|| crate::render::screenfx::ScreenFx::new(&gfx.gpu, fg.scene_fmt));
         fx.hold(&gfx.gpu, &mut fg.encoder, &fg.scene_tex);
-        // VR: the right eye holds its own last frame.
-        if fg.views.is_some()
-            && let Some(t) = cx.stereo.as_mut()
-        {
-            let (_, _, tex, _) = t.target(&gfx.gpu, 1, fg.bg);
-            let fx = cx.screen_fx_right[1]
-                .get_or_insert_with(|| crate::render::screenfx::ScreenFx::new(&gfx.gpu, fg.scene_fmt));
-            fx.hold(&gfx.gpu, &mut fg.encoder, &tex);
+        // VR: every other view holds its own last frame.
+        if let (Some(v), Some(t)) = (fg.views, cx.stereo.as_mut()) {
+            for i in 1..v.count() {
+                let (_, _, tex, _) = t.target(&gfx.gpu, i, v.view(i).1);
+                let fx = cx.screen_fx_right[i - 1][1]
+                    .get_or_insert_with(|| crate::render::screenfx::ScreenFx::new(&gfx.gpu, fg.scene_fmt));
+                fx.hold(&gfx.gpu, &mut fg.encoder, &tex);
+            }
         }
         zc.captured = true;
     }
@@ -21257,7 +21268,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
 }
 
 /// Op 0x10: the frame before the cut, drawn once offscreen from the camera it had, for the crossfade; in VR once
-/// for each eye, into its own screen effects.
+/// for each view, into its own screen effects.
 fn cross_capture(cx: &mut WorldDraw, gfx: &Gfx, fg: &FrameGpu, w: &mut World, r: &mut ZoneRenderer, wf: &WorldFrame) {
     let (bg, aspect, scene_fmt) = (fg.bg, fg.aspect, fg.scene_fmt);
     let scene_depth = fg.scene_depth.clone();
@@ -21279,13 +21290,23 @@ fn cross_capture(cx: &mut WorldDraw, gfx: &Gfx, fg: &FrameGpu, w: &mut World, r:
                     let c = crate::render::stereo::cameras(&v, &cam, |a, b| {
                         w.ground.as_ref().and_then(|g| g.cam_ray(a, b))
                     });
-                    let from = wf.fx_view;
-                    vec![(c.eyes[0].0, c.eyes[0].1, 0, from), (c.eyes[1].0, c.eyes[1].1, 1, from)]
+                    c.eyes.iter().enumerate().map(|(i, e)| (e.0, e.1, i, wf.fx_view)).collect()
                 }
                 None => vec![(cam, aspect, 0, None)],
             };
             for (cam, aspect, eye, from) in shots {
-                let slot = if eye == 0 { &mut *cx.screen_fx_world } else { &mut cx.screen_fx_right[0] };
+                // An inset draws at its own size, into its own depth.
+                let (bg, scene_depth) = match (fg.views, cx.stereo.as_mut()) {
+                    (Some(v), Some(t)) if eye >= 2 => {
+                        let size = v.view(eye).1;
+                        (size, t.target(&gfx.gpu, eye, size).1)
+                    }
+                    _ => (bg, scene_depth.clone()),
+                };
+                let slot = match eye {
+                    0 => &mut *cx.screen_fx_world,
+                    i => &mut cx.screen_fx_right[i - 1][0],
+                };
                 let fx = slot.get_or_insert_with(|| crate::render::screenfx::ScreenFx::new(&gfx.gpu, scene_fmt));
                 let target = fx.capture_target(&gfx.gpu, bg);
                 let mut enc = gfx.gpu.device.create_command_encoder(&Default::default());
@@ -22728,7 +22749,7 @@ impl ApplicationHandler for App {
         // VR: the instance and device are made the way the runtime asks; with no runtime or headset, the usual ones.
         #[cfg(any(target_os = "linux", windows))]
         let vr = crate::xr::wanted(self.cfg.vr)
-            .then(|| match xr_gpu(&window) {
+            .then(|| match xr_gpu(&window, self.cfg.vr_foveated != 0) {
                 Ok(v) => Some(v),
                 Err(e) => {
                     log::warn!("VR unavailable: {e:#}");
@@ -23195,13 +23216,16 @@ fn fullscreen(
 
 /// The surface and GPU made the way the VR runtime asks, and the session on them (client/xr).
 #[cfg(any(target_os = "linux", windows))]
-fn xr_gpu(window: &Arc<winit::window::Window>) -> anyhow::Result<(wgpu::Surface<'static>, Gpu, crate::xr::Xr)> {
+fn xr_gpu(
+    window: &Arc<winit::window::Window>,
+    foveated: bool,
+) -> anyhow::Result<(wgpu::Surface<'static>, Gpu, crate::xr::Xr)> {
     let start = crate::xr::Start::new()?;
     let instance = start.wgpu_instance()?;
     let surface = instance.create_surface(window.clone())?;
     let device = start.device(&instance)?;
     let gpu = Gpu::for_xr(instance, Some(&surface), &device)?;
-    let xr = start.session(&gpu)?;
+    let xr = start.session(&gpu, foveated)?;
     Ok((surface, gpu, xr))
 }
 fn present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
@@ -23994,6 +24018,7 @@ mod tests {
             origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
             size: [8, 8],
             out: [8, 8],
+            insets: None,
         };
         let game = crate::render::Camera {
             eye: Vec3::ZERO,

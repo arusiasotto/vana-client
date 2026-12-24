@@ -26,6 +26,7 @@ pub struct Settings {
     pub vr: bool,
     pub vr_resolution: u32,
     pub vr_upscaler: u32,
+    pub vr_foveated: u32,
     pub vr_ui_distance: u32,
     pub vr_ui_size: u32,
     pub vr_ui_lower: u32,
@@ -95,6 +96,7 @@ impl Settings {
             vr: c.vr,
             vr_resolution: c.vr_resolution,
             vr_upscaler: c.vr_upscaler,
+            vr_foveated: c.vr_foveated,
             vr_ui_distance: c.vr_ui_distance,
             vr_ui_size: c.vr_ui_size,
             vr_ui_lower: c.vr_ui_lower,
@@ -158,6 +160,7 @@ impl Settings {
         c.vr = self.vr;
         c.vr_resolution = self.vr_resolution;
         c.vr_upscaler = self.vr_upscaler;
+        c.vr_foveated = self.vr_foveated;
         c.vr_ui_distance = self.vr_ui_distance;
         c.vr_ui_size = self.vr_ui_size;
         c.vr_ui_lower = self.vr_ui_lower;
@@ -230,6 +233,7 @@ enum Val {
     VrResolution,
     /// Config `vr_upscaler`: FSR 1 while FSR 3.1 cannot run here.
     VrUpscaler,
+    VrFoveated,
     VrUiDistance,
     VrUiSize,
     VrUiLower,
@@ -902,6 +906,13 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             Now,
         ),
         row(
+            "VR Foveated Rendering",
+            "Draws the middle of each eye, where the lens is sharpest and you mostly look, at the headset's full detail and the rest with fewer pixels, which the lens spreads out anyway. Light keeps 80% of the detail outside the middle, Medium 70%, Strong 60%, Strongest 50%. Each eye is then drawn twice (the whole eye, then its middle), which costs the processor more, so it pays off only when the graphics card is what holds the frame rate back, and most at Strong and Strongest. The headset's runtime must offer it (Monado does; SteamVR does not), or nothing changes (not retail).",
+            VrFoveated,
+            &[(0, "Off"), (80, "Light"), (70, "Medium"), (60, "Strong"), (50, "Strongest")],
+            Restart,
+        ),
+        row(
             "VR Menu Distance",
             "How far away menus and windows float in a VR headset. Like a real screen, farther away also looks smaller; VR Menu Size makes them bigger again (not retail).",
             VrUiDistance,
@@ -1424,6 +1435,7 @@ impl SettingsUi {
             Val::VrResolution => self.s.vr_resolution,
             Val::VrUpscaler if self.s.vr_upscaler == 1 && crate::render::upscale::status(1).is_err() => 2,
             Val::VrUpscaler => self.s.vr_upscaler.min(2),
+            Val::VrFoveated => self.s.vr_foveated,
             Val::VrUiDistance => self.s.vr_ui_distance,
             Val::VrUiSize => self.s.vr_ui_size,
             Val::VrUiLower => self.s.vr_ui_lower,
@@ -1520,6 +1532,7 @@ impl SettingsUi {
             Val::VrResolution => self.s.vr_resolution = x,
             Val::VrUpscaler if x == 1 && crate::render::upscale::status(1).is_err() => {}
             Val::VrUpscaler => self.s.vr_upscaler = x,
+            Val::VrFoveated => self.s.vr_foveated = x,
             Val::VrUiDistance => self.s.vr_ui_distance = x,
             Val::VrUiSize => self.s.vr_ui_size = x,
             Val::VrUiLower => self.s.vr_ui_lower = x,

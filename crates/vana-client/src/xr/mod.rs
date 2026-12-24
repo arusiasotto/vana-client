@@ -33,6 +33,8 @@ const SCREEN_WIDTH: f32 = 2.4;
 /// The laser's beam width and its dot's size per metre away from the head (metres).
 const BEAM_WIDTH: f32 = 0.005;
 const DOT_SIZE: f32 = 0.012;
+/// Quad views: each eye, then an inset over its middle.
+const QUAD: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO_WITH_FOVEATED_INSET;
 
 /// Whether VR was asked for: config `vr`, or FFXI_VR=1 for a run.
 pub fn wanted(cfg_vr: bool) -> bool {
@@ -53,6 +55,8 @@ pub struct Start {
     /// (XR_KHR_composition_layer_color_scale_bias): Keyboard View.
     alpha_blend: bool,
     scale_bias: bool,
+    /// The runtime offers each eye an inset over its middle (quad views: OpenXR 1.1, XR_VARJO_quad_views).
+    quad: bool,
 }
 
 /// The runtime's space-separated extension names, as the 'static strings wgpu-hal's callbacks take (made once).
@@ -73,6 +77,7 @@ impl Start {
         exts.khr_vulkan_enable = true;
         exts.khr_composition_layer_cylinder = available.khr_composition_layer_cylinder;
         exts.khr_composition_layer_color_scale_bias = available.khr_composition_layer_color_scale_bias;
+        exts.varjo_quad_views = available.varjo_quad_views;
         let psvr2 = available.other.iter().any(|e| e.as_slice() == input::PSVR2_EXT);
         if psvr2 {
             exts.other.push(input::PSVR2_EXT.to_vec());
@@ -101,6 +106,9 @@ impl Start {
         }
         let scale_bias = available.khr_composition_layer_color_scale_bias;
         log::info!("VR: blend modes {modes:?}; layer colour scale {}", if scale_bias { "yes" } else { "no" });
+        let configs = instance.enumerate_view_configurations(system).unwrap_or_default();
+        let quad = configs.contains(&QUAD);
+        log::info!("VR: view configurations {configs:?}");
         let reqs = instance.graphics_requirements::<xr::Vulkan>(system).context("the runtime's Vulkan requirements")?;
         log::info!(
             "VR: Vulkan {}.{} .. {}.{}",
@@ -112,7 +120,7 @@ impl Start {
         let instance_exts = ext_list(&instance.vulkan_legacy_instance_extensions(system)?);
         let device_exts = ext_list(&instance.vulkan_legacy_device_extensions(system)?);
         log::info!("VR: Vulkan instance extensions {instance_exts:?}, device extensions {device_exts:?}");
-        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2, alpha_blend, scale_bias })
+        Ok(Self { instance, system, instance_exts, device_exts, cylinder, psvr2, alpha_blend, scale_bias, quad })
     }
 
     /// Our Vulkan instance, made by wgpu-hal with the runtime's instance extensions added.
@@ -151,8 +159,9 @@ impl Start {
         Ok(crate::render::XrDevice { physical_device: pd as u64, device_exts: self.device_exts.clone() })
     }
 
-    /// The session on the GPU's device and queue.
-    pub fn session(self, gpu: &crate::render::Gpu) -> Result<Xr> {
+    /// The session on the GPU's device and queue; with an inset in each eye when `foveated` and the runtime offers
+    /// them.
+    pub fn session(self, gpu: &crate::render::Gpu, foveated: bool) -> Result<Xr> {
         use wgpu::hal::api::Vulkan;
         // Safety: only handles are read; the device outlives the session (App drops Xr first).
         let info = unsafe {
@@ -178,6 +187,10 @@ impl Start {
         let formats = session.enumerate_swapchain_formats().context("listing swapchain formats")?;
         let format = pick_format(&formats).with_context(|| format!("no usable swapchain format in {formats:?}"))?;
         log::info!("VR: session made; swapchain format {format:?}");
+        let view_config = if foveated && self.quad { QUAD } else { xr::ViewConfigurationType::PRIMARY_STEREO };
+        if foveated {
+            log::info!("VR: foveated rendering {}", if self.quad { "on" } else { "unavailable: no quad views" });
+        }
         // No controllers is no reason to stop: the keyboard, mouse and pads still play.
         let controllers = match input::Controllers::new(&self.instance, &session, self.psvr2) {
             Ok(c) => Some(c),
@@ -189,6 +202,8 @@ impl Start {
         Ok(Xr {
             instance: self.instance,
             system: self.system,
+            view_config,
+            foveated: 0,
             density: None,
             rate: (std::time::Instant::now(), 0, 0, None),
             hz: 0.0,
@@ -308,7 +323,7 @@ struct Screen {
 enum Shown {
     Nothing,
     Screen,
-    /// Each eye's view, and the UI's pieces shown (bits by Piece).
+    /// Each view, and the UI's pieces shown (bits by Piece).
     Eyes {
         pieces: u8,
     },
@@ -330,7 +345,7 @@ struct Frame {
 /// the session, the session before the instance.
 pub struct Xr {
     screen: Option<Screen>,
-    eyes: Option<[Chain; 2]>,
+    eyes: Option<Vec<Chain>>,
     ui: Option<Chain>,
     opaque: Option<Blit>,
     layer: Option<Blit>,
@@ -343,6 +358,10 @@ pub struct Xr {
     session: xr::Session<xr::Vulkan>,
     instance: xr::Instance,
     system: xr::SystemId,
+    /// The views the session began with (stereo, or quad: each eye and its inset), and the eyes' density with
+    /// insets (Settings' VR Foveated Rendering, percent).
+    view_config: xr::ViewConfigurationType,
+    foveated: u32,
     /// The headset's pixels per unit of view tangent (`density`) and each eye's recommended size, read once.
     density: Option<f32>,
     eye_size: Option<[u32; 2]>,
@@ -388,7 +407,7 @@ pub struct Xr {
     /// How far the room is faded in (0..1), as of the last frame.
     kb_level: f32,
     kb_last: Option<std::time::Instant>,
-    fade: Option<(Blit, [wgpu::Buffer; 2])>,
+    fade: Option<(Blit, Vec<wgpu::Buffer>)>,
 }
 
 /// The laser's beam and dot images in one colour, and the blit that copies them into their layers.
@@ -409,7 +428,7 @@ impl Xr {
                     log::info!("VR: session {:?}", e.state());
                     match e.state() {
                         xr::SessionState::READY => {
-                            self.session.begin(xr::ViewConfigurationType::PRIMARY_STEREO)?;
+                            self.session.begin(self.view_config)?;
                             self.running = true;
                         }
                         xr::SessionState::STOPPING => {
@@ -438,6 +457,12 @@ impl Xr {
         self.world_percent = percent;
     }
 
+    /// Settings' VR Foveated Rendering: the eyes drawn at `percent` of the density the headset asks for, their
+    /// insets at all of it (with quad views).
+    pub fn set_foveated(&mut self, percent: u32) {
+        self.foveated = percent;
+    }
+
     /// Settings' VR page: the UI's distance (cm), size and lower half's spread (percent).
     pub fn set_ui_shape(&mut self, distance: u32, size: u32, lower: u32) {
         self.layout.shape = panel::Shape::of(distance, size, lower);
@@ -450,8 +475,8 @@ impl Xr {
         self.keyboard = keyboard::Keyboard::of(start, keep, area, width);
     }
 
-    /// Keyboard View this frame: each eye's fade while the frame is alpha-blended (the room shown, or within HOLD).
-    fn fades(&mut self) -> Option<[crate::render::vrblit::Fade; 2]> {
+    /// Keyboard View this frame: each view's fade while the frame is alpha-blended (the room shown, or within HOLD).
+    fn fades(&mut self) -> Option<Vec<crate::render::vrblit::Fade>> {
         // FFXI_VR_FADE_TEST: faded over black on a runtime without the room (the virtual headset).
         let test = || std::env::var_os("FFXI_VR_FADE_TEST").is_some();
         let k = self.keyboard.filter(|_| self.alpha_blend || test())?;
@@ -461,7 +486,8 @@ impl Xr {
             let tan = [f.angle_left.tan(), f.angle_right.tan(), f.angle_down.tan(), f.angle_up.tan()];
             (glam::Quat::from_xyzw(q.x, q.y, q.z, q.w), tan)
         };
-        let eyes = [eye(views.first()?), eye(views.get(1)?)];
+        let all: Vec<_> = views.iter().map(eye).collect();
+        let eyes = [*all.first()?, *all.get(1)?];
         let now = std::time::Instant::now();
         let dt = self.kb_last.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
         self.kb_last = Some(now);
@@ -482,7 +508,7 @@ impl Xr {
         // The frame stays alpha-blended (all opaque) for HOLD after the room has gone.
         let level = self.kb_level;
         self.room_until = self.room_until.filter(|t| *t > now);
-        self.room_until.map(|_| eyes.map(|(r, t)| k.fade(r, t, level)))
+        self.room_until.map(|_| all.iter().map(|&(r, t)| k.fade(r, t, level)).collect())
     }
 
     /// The laser: where each hand's aim meets what this frame shows (the UI's parts, or the floating screen).
@@ -667,10 +693,13 @@ impl Xr {
         if !state.should_render {
             return Ok(None);
         }
-        let (flags, views) = self.session.locate_views(xr::ViewConfigurationType::PRIMARY_STEREO, time, &self.space)?;
+        let (flags, views) = self.session.locate_views(self.view_config, time, &self.space)?;
         let tracked = xr::ViewStateFlags::POSITION_VALID | xr::ViewStateFlags::ORIENTATION_VALID;
-        let (Some(size), true, 2) = (self.eye_size, flags.contains(tracked), views.len()) else { return Ok(None) };
-        let (out, size) = (size, world_size(size, self.world_percent));
+        let quad = self.view_config == QUAD;
+        let count = if quad { 4 } else { 2 };
+        let (Some(size), true) = (self.eye_size, flags.contains(tracked) && views.len() == count) else {
+            return Ok(None);
+        };
         let eye = |v: &xr::View| {
             let (p, q, f) = (v.pose.position, v.pose.orientation, v.fov);
             stereo::Eye {
@@ -680,6 +709,14 @@ impl Xr {
             }
         };
         let eyes = [eye(&views[0]), eye(&views[1])];
+        let insets = quad.then(|| {
+            let inner = [eye(&views[2]), eye(&views[3])];
+            let out = inset_size(size, eyes[0].tan, inner[0].tan);
+            stereo::Insets { eyes: inner, size: world_size(out, self.world_percent), out }
+        });
+        // With insets the eyes keep only their share of the density.
+        let out = if quad && self.foveated != 0 { world_size(size, self.foveated) } else { size };
+        let size = world_size(out, self.world_percent);
         let origin = *self.origin.get_or_insert_with(|| {
             let o = ((eyes[0].pos + eyes[1].pos) / 2.0, stereo::yaw(eyes[0].rot));
             let ipd = eyes[0].pos.distance(eyes[1].pos) * 1000.0;
@@ -689,7 +726,7 @@ impl Xr {
         if let Some(f) = self.frame.as_mut() {
             f.views = views;
         }
-        Ok(Some(stereo::Views { eyes, origin, size, out }))
+        Ok(Some(stereo::Views { eyes, origin, size, out, insets }))
     }
 
     /// The screen's pose: SCREEN_DISTANCE ahead of the head at `time`, at eye height, upright and turned to face it
@@ -711,7 +748,8 @@ impl Xr {
     fn density(&mut self, time: xr::Time) -> Option<f32> {
         let stereo = xr::ViewConfigurationType::PRIMARY_STEREO;
         let sizes = self.instance.enumerate_view_configuration_views(self.system, stereo).ok()?;
-        let (_, views) = self.session.locate_views(stereo, time, &self.view).ok()?;
+        // Only the session's views can be located; the eyes come first.
+        let (_, views) = self.session.locate_views(self.view_config, time, &self.view).ok()?;
         let d = sizes
             .iter()
             .zip(&views)
@@ -793,16 +831,16 @@ impl Xr {
         Ok(())
     }
 
-    /// Each eye's finished frame into its swapchain, and the UI's atlas (premultiplied; render/vrui.rs) with its
+    /// Each view's finished frame into its swapchain, and the UI's atlas (premultiplied; render/vrui.rs) with its
     /// pieces' rects onto the UI's layers.
     pub fn draw_eyes(
         &mut self,
         gpu: &crate::render::Gpu,
         enc: &mut wgpu::CommandEncoder,
-        frames: [&wgpu::Texture; 2],
+        frames: &[&wgpu::Texture],
         ui: Option<(&wgpu::Texture, &[Part])>,
     ) {
-        if self.frame.as_ref().is_none_or(|f| f.views.len() != 2) {
+        if self.frame.as_ref().is_none_or(|f| f.views.len() != frames.len()) {
             return;
         }
         let atlas = ui.filter(|(_, p)| !p.is_empty()).map(|(t, _)| t);
@@ -824,14 +862,16 @@ impl Xr {
         &mut self,
         gpu: &crate::render::Gpu,
         enc: &mut wgpu::CommandEncoder,
-        frames: [&wgpu::Texture; 2],
+        frames: &[&wgpu::Texture],
         ui: Option<&wgpu::Texture>,
     ) -> Result<bool> {
-        let size = [frames[0].width(), frames[0].height()];
+        let sizes: Vec<[u32; 2]> = frames.iter().map(|f| [f.width(), f.height()]).collect();
         let fmt = frames[0].format();
         self.opaque(gpu, fmt);
         let fades = self.fades();
-        if fades.is_some() && self.fade.as_ref().is_none_or(|(b, _)| b.src_format != fmt) {
+        if fades.is_some()
+            && self.fade.as_ref().is_none_or(|(b, bufs)| b.src_format != fmt || bufs.len() < frames.len())
+        {
             let buf = || {
                 gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("vr fade"),
@@ -840,22 +880,22 @@ impl Xr {
                     mapped_at_creation: false,
                 })
             };
-            self.fade = Some((Blit::new(&gpu.device, fmt, self.format, Mode::Fade), [buf(), buf()]));
+            let bufs = frames.iter().map(|_| buf()).collect();
+            self.fade = Some((Blit::new(&gpu.device, fmt, self.format, Mode::Fade), bufs));
         }
         if let Some(f) = self.frame.as_mut() {
             f.see_through = fades.is_some();
         }
-        if self.eyes.as_ref().is_none_or(|e| e[0].size != size) {
+        if self.eyes.as_ref().is_none_or(|e| !e.iter().map(|c| c.size).eq(sizes.iter().copied())) {
             self.eyes = None;
-            let a = make_chain(&self.session, gpu, self.format, size, "vr eye")?;
-            let b = make_chain(&self.session, gpu, self.format, size, "vr eye")?;
-            log::info!("VR: eyes {}x{}", size[0], size[1]);
-            self.eyes = Some([a, b]);
+            let chains = sizes.iter().map(|&s| make_chain(&self.session, gpu, self.format, s, "vr eye"));
+            self.eyes = Some(chains.collect::<Result<_>>()?);
+            log::info!("VR: views {sizes:?}");
         }
         let (eyes, blit) = (self.eyes.as_mut().unwrap(), self.opaque.as_ref().unwrap());
         for (e, (chain, frame)) in eyes.iter_mut().zip(frames).enumerate() {
             let i = chain.acquire()?;
-            match (fades, self.fade.as_ref()) {
+            match (fades.as_ref(), self.fade.as_ref()) {
                 (Some(f), Some((fade, bufs))) => {
                     gpu.queue.write_buffer(&bufs[e], 0, bytemuck::bytes_of(&f[e]));
                     let bind = fade.bind_with(&gpu.device, frame, Some(&bufs[e]));
@@ -909,7 +949,7 @@ impl Xr {
         self.last_end = Some(now);
         // The UI's pieces, from the head as the eyes were drawn (between them, facing their way).
         let head = match frame.views.as_slice() {
-            [a, b] => Some((v3(a.pose.position) + v3(b.pose.position)) / 2.0),
+            [a, b, ..] => Some((v3(a.pose.position) + v3(b.pose.position)) / 2.0),
             _ => None,
         };
         let head = head.zip(frame.views.first()).map(|(head, a)| {
@@ -1043,6 +1083,12 @@ fn ui_places(
         out.push((chain_rect(p.rect, atlas, chain), place));
     }
     out
+}
+
+/// An inset's size at its eye's density: the eye's `size` over its tangents `eye`, the inset's `inset`.
+fn inset_size(size: [u32; 2], eye: [f32; 4], inset: [f32; 4]) -> [u32; 2] {
+    let k = |a: usize, b: usize| ((inset[b] - inset[a]) / (eye[b] - eye[a]).max(1e-3)).clamp(0.05, 1.0);
+    [(size[0] as f32 * k(0, 1)).round() as u32, (size[1] as f32 * k(2, 3)).round() as u32].map(|v| v.max(1))
 }
 
 /// The eyes' size for the world at `percent` (10..100) of the headset's `size`.
@@ -1261,7 +1307,7 @@ pub fn check(seconds: u32) -> Result<()> {
     let device = start.device(&instance)?;
     let gpu = crate::render::Gpu::for_xr(instance, None, &device)?;
     log::info!("VR: GPU {}", gpu.adapter.get_info().name);
-    let mut xr = start.session(&gpu)?;
+    let mut xr = start.session(&gpu, false)?;
     let (w, h) = (1280u32, 720u32);
     let corner = |x: u32, y: u32| match (x < w / 2, y < h / 2) {
         (true, true) => [255, 60, 60],
@@ -1325,6 +1371,15 @@ mod tests {
     fn runtime_extension_list_splits_on_spaces() {
         let exts = ext_list(" VK_KHR_surface  VK_KHR_external_memory_capabilities ");
         assert_eq!(exts, [c"VK_KHR_surface", c"VK_KHR_external_memory_capabilities"]);
+    }
+
+    #[test]
+    fn an_inset_keeps_its_eyes_density() {
+        // Half the tangent span across, a third of it up and down.
+        let eye = [-1.2, 0.8, -1.0, 1.0];
+        assert_eq!(inset_size([4000, 4080], eye, [-0.6, 0.4, -1.0 / 3.0, 1.0 / 3.0]), [2000, 1360]);
+        // Never wider than the eye.
+        assert_eq!(inset_size([100, 100], eye, [-2.0, 2.0, -2.0, 2.0]), [100, 100]);
     }
 
     #[test]

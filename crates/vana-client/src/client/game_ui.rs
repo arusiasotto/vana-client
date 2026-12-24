@@ -343,7 +343,7 @@ pub struct GameUi {
     /// What this frame draws, rebuilt by the UI code each frame.
     batch: UiBatch,
     /// VR: what each eye draws over its finished frame (the marks over actors), rebuilt each frame.
-    eye_batches: [UiBatch; 2],
+    eye_batches: [UiBatch; crate::render::stereo::MAX_VIEWS],
     /// VR: the windows drawn this frame and their pieces (logged when they change).
     vr_names: Vec<(String, crate::render::vrui::Piece)>,
     /// The modern frame for the retail windows (made on first use; None inside when the pack has none).
@@ -2753,7 +2753,7 @@ impl GameUi {
         std::mem::swap(&mut self.batch, &mut b);
         f(self);
         std::mem::swap(&mut self.batch, &mut b);
-        self.eye_batches[eye.min(1)] = b;
+        self.eye_batches[eye.min(crate::render::stereo::MAX_VIEWS - 1)] = b;
     }
 
     /// VR: eye `eye`'s batch over its finished frame (`target`: colour, and the scene depth plates test against);
@@ -2768,7 +2768,15 @@ impl GameUi {
         size: [u32; 2],
     ) {
         if let Some(r) = self.renderer.as_mut() {
-            r.render_eye(gpu, encoder, eye, target, canvas, size, &self.eye_batches[eye.min(1)]);
+            r.render_eye(
+                gpu,
+                encoder,
+                eye,
+                target,
+                canvas,
+                size,
+                &self.eye_batches[eye.min(crate::render::stereo::MAX_VIEWS - 1)],
+            );
         }
     }
 

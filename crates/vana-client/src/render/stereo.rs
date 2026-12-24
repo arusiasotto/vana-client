@@ -23,14 +23,42 @@ pub struct Eye {
     pub tan: [f32; 4],
 }
 
+/// The most views a frame draws: two eyes, and with foveated rendering an inset in each.
+pub const MAX_VIEWS: usize = 4;
+
 /// This frame's eyes, the room-space head position and heading the game's camera is anchored to, the size each
-/// eye's world is drawn at, and the size the headset asks for (FSR 1 takes the world up to it when smaller).
+/// eye's world is drawn at, and the size it is shown at (the VR upscaler takes the world up to it when smaller).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Views {
     pub eyes: [Eye; 2],
     pub origin: (Vec3, f32),
     pub size: [u32; 2],
     pub out: [u32; 2],
+    /// Foveated rendering (quad views): the runtime lays each inset over the middle of its eye.
+    pub insets: Option<Insets>,
+}
+
+/// Each eye's inset (views 2 and 3: the eye's pose, a narrower field), drawn at `size`, shown at `out`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Insets {
+    pub eyes: [Eye; 2],
+    pub size: [u32; 2],
+    pub out: [u32; 2],
+}
+
+impl Views {
+    /// The views drawn: the eyes, then their insets.
+    pub fn count(&self) -> usize {
+        if self.insets.is_some() { 4 } else { 2 }
+    }
+
+    /// View `i`'s eye, its drawn size and its shown size.
+    pub fn view(&self, i: usize) -> (Eye, [u32; 2], [u32; 2]) {
+        match (i, &self.insets) {
+            (2.., Some(n)) => (n.eyes[(i - 2).min(1)], n.size, n.out),
+            _ => (self.eyes[i.min(1)], self.size, self.out),
+        }
+    }
 }
 
 /// How far short of a wall the head and eyes stop (world units): past the near plane's corners in a headset's view.
@@ -54,10 +82,10 @@ fn short_of(from: Vec3, to: Vec3, wall: &impl Fn(Vec3, Vec3) -> Option<Vec3>) ->
 pub type View = (Camera, f32);
 
 /// The frame's cameras: the head (both eyes' frustums in one, for what is decided once a frame: culling, posing)
-/// and each eye.
+/// and each view (the eyes, then their insets).
 pub struct Cameras {
     pub head: View,
-    pub eyes: [View; 2],
+    pub eyes: Vec<View>,
 }
 
 /// The heading of a rotation in room space: the angle about +Y of its view direction, 0 looking down -Z.
@@ -99,7 +127,8 @@ pub fn cameras(v: &Views, game: &Camera, wall: impl Fn(Vec3, Vec3) -> Option<Vec
     let head = place((a.pos + b.pos) / 2.0);
     let held = short_of(game.eye, head, &wall);
     let eye = |e: &Eye| camera(short_of(held, place(e.pos) + held - head, &wall), e.rot, e.tan);
-    Cameras { head: camera(held, a.rot.slerp(b.rot, 0.5), union), eyes: [eye(&a), eye(&b)] }
+    let eyes = (0..v.count()).map(|i| eye(&v.view(i).0)).collect();
+    Cameras { head: camera(held, a.rot.slerp(b.rot, 0.5), union), eyes }
 }
 
 /// How much larger the marks over actors (name plates, target cursors) look in the headset than on the screen,
@@ -113,16 +142,18 @@ pub fn mark_canvas(layout: [u32; 2], game_fov: f32, eye_fov: f32, eye_aspect: f3
     [(h * eye_aspect).round().max(1.0) as u32, h.round().max(1.0) as u32]
 }
 
-/// Each eye's scene targets and finished frame, the UI's layer, and the window's mirror of the left eye.
+/// Each view's scene targets and finished frame, the UI's layer, and the window's mirror of the left eye.
 pub struct Targets {
     format: wgpu::TextureFormat,
-    scale: [SceneScale; 2],
-    frames: [Option<wgpu::Texture>; 2],
-    /// Drawn smaller than the headset asks: each eye's finished world before FSR 1 takes it up into `frames`.
-    low: [Option<wgpu::Texture>; 2],
+    scale: Vec<SceneScale>,
+    frames: [Option<wgpu::Texture>; MAX_VIEWS],
+    /// Drawn smaller than the headset asks: each view's finished world before FSR 1 takes it up into `frames`.
+    low: [Option<wgpu::Texture>; MAX_VIEWS],
     fsr: Option<super::upscale::fsr1::Fsr1>,
-    /// Each eye's temporal upscaler (VR Upscaler): its jitter, motion and history are the eye's.
-    pub up: [Option<super::upscale::Upscale>; 2],
+    /// Each view's temporal upscaler (VR Upscaler): its jitter, motion and history are the view's.
+    pub up: [Option<super::upscale::Upscale>; MAX_VIEWS],
+    /// The views the last frame drew.
+    pub drawn: usize,
     ui: Option<wgpu::Texture>,
     /// The UI's pieces for the headset (render/vrui.rs), two windows wide and high.
     atlas: Option<wgpu::Texture>,
@@ -134,11 +165,12 @@ impl Targets {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
         Self {
             format,
-            scale: [SceneScale::new(gpu, format), SceneScale::new(gpu, format)],
-            frames: [None, None],
-            low: [None, None],
+            scale: vec![SceneScale::new(gpu, format), SceneScale::new(gpu, format)],
+            frames: Default::default(),
+            low: Default::default(),
             fsr: None,
-            up: [None, None],
+            up: Default::default(),
+            drawn: 2,
             ui: None,
             atlas: None,
             mirror: Blit::new(&gpu.device, format, format, Mode::Opaque),
@@ -146,13 +178,16 @@ impl Targets {
         }
     }
 
-    /// Eye `eye`'s scene targets at `size`: colour, depth, its texture, and the plain view the world draws through.
+    /// View `eye`'s scene targets at `size`: colour, depth, its texture, and the plain view the world draws through.
     pub fn target(
         &mut self,
         gpu: &Gpu,
         eye: usize,
         size: [u32; 2],
     ) -> (wgpu::TextureView, wgpu::TextureView, wgpu::Texture, wgpu::TextureView) {
+        while self.scale.len() <= eye {
+            self.scale.push(SceneScale::new(gpu, self.format));
+        }
         let s = &mut self.scale[eye];
         let (view, depth, tex) = s.target(gpu, size);
         let raw = s.raw_view().unwrap_or_else(|| view.clone());
@@ -226,8 +261,14 @@ impl Targets {
         Some((f.create_view(&Default::default()), [f.width(), f.height()]))
     }
 
-    pub fn frames(&self) -> Option<[&wgpu::Texture; 2]> {
-        Some([self.frames[0].as_ref()?, self.frames[1].as_ref()?])
+    /// The last frame's finished views, the eyes first.
+    pub fn frames(&self) -> Option<Vec<&wgpu::Texture>> {
+        self.frames[..self.drawn.min(MAX_VIEWS)].iter().map(|f| f.as_ref()).collect()
+    }
+
+    /// View `eye`'s scene size as last drawn.
+    pub fn size(&self, eye: usize) -> Option<[u32; 2]> {
+        self.scale.get(eye)?.size()
     }
 
     /// The left eye into the window, centred at its own shape with black around it.
@@ -322,9 +363,10 @@ mod tests {
             origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
             size: [8, 8],
             out: [8, 8],
+            insets: None,
         };
         let c = cameras(&v, &game, |_, _| None);
-        let [l, r] = &c.eyes;
+        let [l, r] = &c.eyes[..] else { panic!() };
         // The left eye is to the left: the camera's right is +X (ahead +Z cross up -Y).
         assert!((l.0.eye - Vec3::new(-0.032, 0.0, 0.0)).length() < 1e-5, "{}", l.0.eye);
         assert!((r.0.eye - Vec3::new(0.032, 0.0, 0.0)).length() < 1e-5, "{}", r.0.eye);
@@ -358,8 +400,13 @@ mod tests {
         };
         let game = Camera { eye: Vec3::new(10.0, 0.0, 10.0), target: Vec3::new(10.0, 0.0, 15.0), ..game };
         let e = |x: f32| Eye { pos: Vec3::new(x, 1.6, -0.6), rot: Quat::IDENTITY, tan };
-        let v =
-            Views { eyes: [e(-0.032), e(0.032)], origin: (Vec3::new(0.0, 1.6, 0.0), 0.0), size: [8, 8], out: [8, 8] };
+        let v = Views {
+            eyes: [e(-0.032), e(0.032)],
+            origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
+            size: [8, 8],
+            out: [8, 8],
+            insets: None,
+        };
         let c = cameras(&v, &game, wall);
         for cam in [&c.head, &c.eyes[0], &c.eyes[1]] {
             assert!((cam.0.eye.z - (10.4 - WALL_GAP)).abs() < 1e-4, "{}", cam.0.eye);
@@ -375,6 +422,30 @@ mod tests {
             ..v
         };
         assert!((cameras(&v, &game, wall).head.0.eye.z - 10.05).abs() < 1e-4);
+    }
+
+    #[test]
+    fn insets_follow_their_eyes() {
+        let game = Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, 10.0), up: Vec3::NEG_Y, ..Default::default() };
+        let (wide, narrow) = ([-1.0, 1.0, -1.0, 1.0], [-0.4, 0.4, -0.4, 0.4]);
+        let v = Views {
+            eyes: [eye(-0.032, wide), eye(0.032, wide)],
+            origin: (Vec3::new(0.0, 1.6, 0.0), 0.0),
+            size: [60, 60],
+            out: [80, 80],
+            insets: Some(Insets { eyes: [eye(-0.032, narrow), eye(0.032, narrow)], size: [30, 30], out: [40, 40] }),
+        };
+        assert_eq!(v.count(), 4);
+        assert_eq!(v.view(1).1, [60, 60]);
+        assert_eq!((v.view(3).0.tan, v.view(3).2), (narrow, [40, 40]));
+        let c = cameras(&v, &game, |_, _| None);
+        assert_eq!(c.eyes.len(), 4);
+        // Each inset sits where its eye does, seeing less of the world.
+        for k in 0..2 {
+            assert!((c.eyes[k + 2].0.eye - c.eyes[k].0.eye).length() < 1e-6);
+            assert!(c.eyes[k + 2].0.fov_y < c.eyes[k].0.fov_y);
+        }
+        assert_eq!(cameras(&Views { insets: None, ..v }, &game, |_, _| None).eyes.len(), 2);
     }
 
     #[test]
@@ -400,7 +471,13 @@ mod tests {
         // VR began facing +X in the room (yaw -90 degrees); since then the head stepped 0.5 m along room +X.
         let start = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
         let e = Eye { pos: Vec3::new(0.5, 1.6, 0.0), rot: start, tan };
-        let v = Views { eyes: [e, e], origin: (Vec3::new(0.0, 1.6, 0.0), yaw(start)), size: [8, 8], out: [8, 8] };
+        let v = Views {
+            eyes: [e, e],
+            origin: (Vec3::new(0.0, 1.6, 0.0), yaw(start)),
+            size: [8, 8],
+            out: [8, 8],
+            insets: None,
+        };
         let c = cameras(&v, &game, |_, _| None);
         // A step the way the head faced at the start is a step along the game camera's heading (+Z).
         assert!((c.eyes[0].0.eye - Vec3::new(10.0, 0.0, 0.5)).length() < 1e-5, "{}", c.eyes[0].0.eye);

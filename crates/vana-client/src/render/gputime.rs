@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-const MARKS: u32 = 24;
+const MARKS: u32 = 96;
 const READS: usize = 3;
 
 /// A readback buffer's state: free, its map asked, mapped, or failed.

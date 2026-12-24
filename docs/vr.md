@@ -163,6 +163,16 @@ eye's world goes up to the headset's size through **VR Upscaler**:
 All three sharpen as Upscaling Sharpness says. FSR 3.1 is the dearest: on a 4000 x 4080 eye it takes about 2 ms an
 eye at Balanced (Temporal 0.7, FSR 1 under 0.5).
 
+**VR Foveated Rendering** (off by default; read at start-up) uses OpenXR's quad views (`XR_VARJO_quad_views`, part
+of OpenXR 1.1) where the runtime offers them: four views instead of two, each eye and an **inset** over its middle.
+Monado offers them on any headset (the inset is each eye's field with every angle halved, laid over the eye with a
+soft edge by its compositor); SteamVR does not. The inset is drawn at the headset's full density, the rest of the
+eye at 80, 70, 60 or 50 % of it, where the lens spreads the pixels out anyway; VR Resolution and VR Upscaler apply to
+both, each view with its own upscaler. Each view is a full pass of the world (its own culling, effects, plates and
+screen effects), so the frame's fixed costs come twice per eye: on a 4000 x 4080 eye at Ultra Quality and Temporal
+the GPU went from 9.7 ms to about 9.5 at Medium and 6.5 at Strongest, and the CPU from 4.7 ms to about 7. The
+scenery's cost is mostly its draws, not its pixels, which is why Medium gains little.
+
 In VR a scripted `shot:` saves the left eye's whole picture rather than the window's (for checking sharpness). The name plates and marks are drawn after the upscaler, at full size. The UI is not
 part of those images (it goes to its own layers, below), so text stays as sharp at 50 % as at Native; only the world
 gets softer.
