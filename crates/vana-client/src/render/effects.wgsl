@@ -1324,8 +1324,8 @@ fn vs_dist(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32) ->
     return dist_vert(k, inst);
 }
 
-// The compute path's write-back: vs_dist without the triangles dist_fan drops (a point behind the eye), so it writes
-// only pixels dist_load read.
+// The compute path's write-back: vs_dist without the triangles the fan drops (a point behind the eye), so it writes
+// only pixels dist_fold wrote.
 @vertex
 fn vs_dist_put(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32) -> VOut {
     let e = inst / PER_ELEM;
@@ -1923,25 +1923,34 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
 
 // ---- CMoDist / CMoVuDist repeats in compute (ours) ----
 // FUN_100426f0's two passes (the diamond into the 256x256 copy, then the shifted fan sampling it back over the scene)
-// run on a copy of the element's screen region, once per repeat (CMoVuDist: n), and vs_dist + fs_dist_put write the
-// region back once with the fan's depth state: one break of the effect pass per element, not one per repeat. The copy
-// sampler (linear, MIRROR) is done by hand; coverage is the rasteriser's (pixel centres, 1/256 snapping, top-left).
+// once per repeat (CMoVuDist: n), in compute, and vs_dist + fs_dist_put write the region back once with the fan's depth
+// state: one break of the effect pass per element, not one per repeat. The region way runs each repeat's fan over the
+// region. A copy reads the scene only at its sampler's taps, so for a region much larger than those the tap way runs
+// the fan between repeats on the taps alone, and over the region DIST_SLOTS repeats a pass from the copies kept per
+// repeat. The copy sampler (linear, MIRROR) is done by hand; coverage is the rasteriser's (pixel centres, 1/256
+// snapping, top-left).
 
 struct DistJob { e: u32, pad0: u32, pad1: u32, pad2: u32 };
 @group(1) @binding(2) var<uniform> djob: DistJob;
+// The repeat (from 0) a copy or tap pass works on, or the last one a fold takes.
+struct DistRepeat { r: u32, pad0: u32, pad1: u32, pad2: u32 };
+@group(1) @binding(13) var<uniform> drep: DistRepeat;
+const DIST_SLOTS: u32 = 32u;
 // Screen-size, packed as stored in the scene; only the job's region is live.
 @group(1) @binding(3) var<storage, read_write> dscene: array<u32>;
-@group(1) @binding(4) var<storage, read_write> ddepth: array<f32>;
 // The 256x256 copy (DAT_1047bb88), packed; never cleared, as retail.
 @group(1) @binding(5) var<storage, read_write> dcopy: array<u32>;
 // Per element: the region (x0, y0, x1, y1), and the 8x8 group counts of the indirect dispatches (the region's at 0,
-// the copy rect's at 4).
+// the copy rect's at 4, the repeats' fans at 8, the folds at 12).
 @group(1) @binding(6) var<storage, read_write> dregion: array<vec4<i32>>;
 @group(1) @binding(7) var<storage, read_write> dargs: array<u32>;
 @group(1) @binding(8) var dsrc: texture_2d<f32>;
 // Per element: the geometry the repeats share (dist_region; DIST_GEO vec4s).
 @group(1) @binding(10) var<storage, read_write> dgeo: array<vec4<f32>>;
 @group(1) @binding(9) var dsrc_depth: texture_2d<f32>;
+// The copy after each of the last DIST_SLOTS repeats, and the scene at each tap cell (512 a row, packed; the tap way).
+@group(1) @binding(11) var<storage, read_write> dslots: array<u32>;
+@group(1) @binding(12) var<storage, read_write> dtaps: array<u32>;
 
 fn srgb_dec(c: f32) -> f32 {
     if (c <= 0.04045) { return c / 12.92; }
@@ -1966,6 +1975,7 @@ fn dist_enc(v: vec3<f32>) -> vec3<f32> {
 
 // MirrorRepeat on a texel index.
 fn dist_mirror(i: i32, n: i32) -> i32 {
+    if (i >= 0 && i < n) { return i; }
     let p = 2 * n;
     var m = i % p;
     if (m < 0) { m = m + p; }
@@ -1973,34 +1983,35 @@ fn dist_mirror(i: i32, n: i32) -> i32 {
     return m;
 }
 
-fn dist_scene_tap(x: i32, y: i32) -> vec3<f32> {
-    let w = i32(d.clip.z);
-    let v = unpack4x8unorm(dscene[u32(dist_mirror(y, i32(d.clip.w)) * w + dist_mirror(x, w))]);
-    return dist_dec(v.rgb);
-}
+// A bilinear sample at uv of the copy (texel centres at +0.5, MIRROR), with the sampler's 8-bit sub-texel weights: its
+// four texels (x then y), bit 16 set where the element's copy rect has them kept per repeat.
+struct DistSample { at: vec4<u32>, f: vec2<f32> };
 
-fn dist_copy_tap(x: i32, y: i32) -> vec3<f32> {
-    let v = unpack4x8unorm(dcopy[u32(dist_mirror(y, 256) * 256 + dist_mirror(x, 256))]);
-    return dist_dec(v.rgb);
-}
-
-// Bilinear at uv over the scene region / the copy (texel centres at +0.5), with the sampler's 8-bit sub-texel weights.
-fn dist_scene_sample(uv: vec2<f32>) -> vec3<f32> {
-    let t = uv * d.clip.zw - 0.5;
-    let i = vec2<i32>(floor(t));
-    let f = floor((t - floor(t)) * 256.0) / 256.0;
-    let a = mix(dist_scene_tap(i.x, i.y), dist_scene_tap(i.x + 1, i.y), f.x);
-    let b = mix(dist_scene_tap(i.x, i.y + 1), dist_scene_tap(i.x + 1, i.y + 1), f.x);
-    return mix(a, b, f.y);
-}
-
-fn dist_copy_sample(uv: vec2<f32>) -> vec3<f32> {
+fn dist_sample_at(uv: vec2<f32>) -> DistSample {
     let t = uv * 256.0 - 0.5;
     let i = vec2<i32>(floor(t));
-    let f = floor((t - floor(t)) * 256.0) / 256.0;
-    let a = mix(dist_copy_tap(i.x, i.y), dist_copy_tap(i.x + 1, i.y), f.x);
-    let b = mix(dist_copy_tap(i.x, i.y + 1), dist_copy_tap(i.x + 1, i.y + 1), f.x);
-    return mix(a, b, f.y);
+    let rect = dgeo_at(djob.e, 1u);
+    var at: vec4<u32>;
+    for (var j = 0u; j < 4u; j = j + 1u) {
+        let m = vec2<i32>(dist_mirror(i.x + i32(j & 1u), 256), dist_mirror(i.y + i32(j >> 1u), 256));
+        let kept = m.x >= i32(rect.x) && m.y >= i32(rect.y) && m.x < i32(rect.z) && m.y < i32(rect.w);
+        at[j] = u32(m.y * 256 + m.x) | select(0u, 0x10000u, kept);
+    }
+    return DistSample(at, floor((t - floor(t)) * 256.0) / 256.0);
+}
+
+// Texel j of a sample in kept copy k; outside the copy rect, the copy the element leaves alone.
+fn dist_slot_tap(k: u32, s: DistSample, j: u32) -> vec3<f32> {
+    let a = s.at[j];
+    var v = dcopy[a & 0xffffu];
+    if (a > 0xffffu) { v = dslots[k * 65536u + (a & 0xffffu)]; }
+    return dist_dec(unpack4x8unorm(v).rgb);
+}
+
+fn dist_slot_sample(k: u32, s: DistSample) -> vec3<f32> {
+    let a = mix(dist_slot_tap(k, s, 0u), dist_slot_tap(k, s, 1u), s.f.x);
+    let b = mix(dist_slot_tap(k, s, 2u), dist_slot_tap(k, s, 3u), s.f.x);
+    return mix(a, b, s.f.y);
 }
 
 fn dist_snap(v: vec2<f32>) -> vec2<f32> {
@@ -2050,9 +2061,10 @@ fn dist_to_screen(c: vec4<f32>) -> vec2<f32> {
 }
 
 // Per element, worked out once by dist_region (DIST_GEO vec4s): 0 the box (min, k); 1 the copy's texel rect; 2..3 the
-// copy tips (strip 1, 2, 4, 3); 4..6 the fan's five screen points; 7 / 8 their clip w and z / w (point 4 in 9); 9 point
-// 4's w, z / w; 10..14 (uv, view depth, 0) per point; 15 the element colour.
-const DIST_GEO: u32 = 16u;
+// copy tips (strip 1, 2, 4, 3); 4..6 the fan's five screen points (6.zw the first tap cell's pixel); 7 / 8 their clip w
+// and z / w (point 4 in 9); 9 point 4's w, z / w (9.zw the tap cells); 10..14 (uv, view depth, 0) per point; 15 the
+// element colour; 16.x 1 for the tap way.
+const DIST_GEO: u32 = 17u;
 
 fn dgeo_at(e: u32, k: u32) -> vec4<f32> {
     return dgeo[e * DIST_GEO + k];
@@ -2070,8 +2082,8 @@ fn dgeo_wz(e: u32, i: u32) -> vec2<f32> {
     return vec2<f32>(w[i], z[i]);
 }
 
-// The region both passes touch (the diamond's box and the shifted fan, 2 pixels wider, on the screen), the copy's
-// texel rect under the tips, and the geometry the repeats share.
+// The region the fans can write (their drawn triangles' box, 2 pixels wider, on the screen; none skips the element),
+// the copy's texel rect under the tips, and the geometry the repeats share.
 @compute @workgroup_size(1)
 fn dist_region() {
     let e = djob.e;
@@ -2084,22 +2096,40 @@ fn dist_region() {
     var sc: array<vec2<f32>, 5>;
     var w: array<f32, 5>;
     var zw: array<f32, 5>;
+    var cl: array<vec4<f32>, 5>;
     if (live) {
         for (var i = 0u; i < 5u; i = i + 1u) {
             let q = dist_screen(o, i);
-            lo = min(lo, q);
-            hi = max(hi, q);
             let vp = dist_fan_view(e, o, i);
             let c = to_clip(vp, f);
+            cl[i] = c;
             w[i] = c.w;
             zw[i] = c.z / c.w;
             sc[i] = dist_snap(dist_to_screen(c));
-            if (c.w > 0.0) {
-                lo = min(lo, sc[i]);
-                hi = max(hi, sc[i]);
-            }
             let uv = (q - b.xy) * b.zw / 255.0 + vec2<f32>(douts[o + 20u], douts[o + 21u]);
             dgeo[e * DIST_GEO + 10u + i] = vec4<f32>(uv, -vp.z, 0.0);
+        }
+        // Only the fan's drawn triangles, clipped at the near plane as the write-back's rasteriser clips them.
+        if (w[0] > 0.0) {
+            for (var tri = 0u; tri < 4u; tri = tri + 1u) {
+                let i1 = tri + 1u;
+                let i2 = (tri + 1u) % 4u + 1u;
+                if (w[i1] <= 0.0 || w[i2] <= 0.0) { continue; }
+                let t = array<vec4<f32>, 3>(cl[0], cl[i1], cl[i2]);
+                for (var j = 0u; j < 3u; j = j + 1u) {
+                    let a = t[j];
+                    let c = t[(j + 1u) % 3u];
+                    if (a.z >= 0.0) {
+                        lo = min(lo, dist_to_screen(a));
+                        hi = max(hi, dist_to_screen(a));
+                    }
+                    if ((a.z >= 0.0) != (c.z >= 0.0)) {
+                        let p = mix(a, c, a.z / (a.z - c.z));
+                        lo = min(lo, dist_to_screen(p));
+                        hi = max(hi, dist_to_screen(p));
+                    }
+                }
+            }
         }
     }
     let wd = i32(d.clip.z);
@@ -2110,22 +2140,36 @@ fn dist_region() {
     let y1 = clamp(i32(ceil(min(hi.y, 1e6))) + 2, 0, ht);
     if (!live || x1 <= x0 || y1 <= y0) {
         dregion[e] = vec4<i32>(0);
-        for (var k = 0u; k < 8u; k = k + 1u) { dargs[e * 8u + k] = 0u; }
+        for (var k = 0u; k < 16u; k = k + 1u) { dargs[e * 16u + k] = 0u; }
         return;
     }
     dregion[e] = vec4<i32>(x0, y0, x1, y1);
-    dargs[e * 8u] = u32((x1 - x0 + 7) / 8);
-    dargs[e * 8u + 1u] = u32((y1 - y0 + 7) / 8);
-    dargs[e * 8u + 2u] = 1u;
+    dargs[e * 16u] = u32((x1 - x0 + 7) / 8);
+    dargs[e * 16u + 1u] = u32((y1 - y0 + 7) / 8);
+    dargs[e * 16u + 2u] = 1u;
     let t0 = dist_snap((dist_screen(o, 1u) - b.xy) * b.zw + 0.5);
     let t1 = dist_snap((dist_screen(o, 2u) - b.xy) * b.zw + 0.5);
     let t2 = dist_snap((dist_screen(o, 4u) - b.xy) * b.zw + 0.5);
     let t3 = dist_snap((dist_screen(o, 3u) - b.xy) * b.zw + 0.5);
     let tlo = clamp(vec2<i32>(floor(min(min(t0, t1), min(t2, t3)))) - 1, vec2<i32>(0), vec2<i32>(256));
     let thi = clamp(vec2<i32>(ceil(max(max(t0, t1), max(t2, t3)))) + 1, vec2<i32>(0), vec2<i32>(256));
-    dargs[e * 8u + 4u] = u32(max(thi.x - tlo.x, 0) + 7) / 8u;
-    dargs[e * 8u + 5u] = u32(max(thi.y - tlo.y, 0) + 7) / 8u;
-    dargs[e * 8u + 6u] = 1u;
+    dargs[e * 16u + 4u] = u32(max(thi.x - tlo.x, 0) + 7) / 8u;
+    dargs[e * 16u + 5u] = u32(max(thi.y - tlo.y, 0) + 7) / 8u;
+    dargs[e * 16u + 6u] = 1u;
+    // The tap cells: on an axis held 1:1 the pixels under the rect (with 2 spare each side), else two per texel.
+    let i0 = dist_taps_with(b, tlo).i - 2;
+    let span = max(thi - tlo, vec2<i32>(0));
+    let cells = select(span * 2, span + 5, b.zw == vec2<f32>(1.0));
+    // The tap way when the region is much larger than the cells (a big or near element); else the region way.
+    let taps = (x1 - x0) * (y1 - y0) > 4 * cells.x * cells.y;
+    let fan = select(vec2<i32>(x1 - x0, y1 - y0), cells, taps);
+    dargs[e * 16u + 8u] = u32(fan.x + 7) / 8u;
+    dargs[e * 16u + 9u] = u32(fan.y + 7) / 8u;
+    dargs[e * 16u + 10u] = 1u;
+    dargs[e * 16u + 12u] = select(0u, dargs[e * 16u], taps);
+    dargs[e * 16u + 13u] = select(0u, dargs[e * 16u + 1u], taps);
+    dargs[e * 16u + 14u] = 1u;
+    dgeo[e * DIST_GEO + 16u] = vec4<f32>(select(0.0, 1.0, taps), 0.0, 0.0, 0.0);
     let g = e * DIST_GEO;
     dgeo[g] = b;
     dgeo[g + 1u] = vec4<f32>(vec2<f32>(tlo), vec2<f32>(thi));
@@ -2133,56 +2177,130 @@ fn dist_region() {
     dgeo[g + 3u] = vec4<f32>(t2, t3);
     dgeo[g + 4u] = vec4<f32>(sc[0], sc[1]);
     dgeo[g + 5u] = vec4<f32>(sc[2], sc[3]);
-    dgeo[g + 6u] = vec4<f32>(sc[4], 0.0, 0.0);
+    dgeo[g + 6u] = vec4<f32>(sc[4], vec2<f32>(i0));
     dgeo[g + 7u] = vec4<f32>(w[0], w[1], w[2], w[3]);
     dgeo[g + 8u] = vec4<f32>(zw[0], zw[1], zw[2], zw[3]);
-    dgeo[g + 9u] = vec4<f32>(w[4], zw[4], 0.0, 0.0);
+    dgeo[g + 9u] = vec4<f32>(w[4], zw[4], vec2<f32>(cells));
     dgeo[g + 15u] = vec4<f32>(douts[o + 16u], douts[o + 17u], douts[o + 18u], douts[o + 19u]);
 }
 
-// The region's colour (as stored) and depth.
-@compute @workgroup_size(8, 8)
-fn dist_load(@builtin(global_invocation_id) g: vec3<u32>) {
-    let r = dregion[djob.e];
-    let p = vec2<i32>(r.x + i32(g.x), r.y + i32(g.y));
-    if (p.x >= r.z || p.y >= r.w) { return; }
-    let i = u32(p.y * i32(d.clip.z) + p.x);
-    dscene[i] = pack4x8unorm(textureLoad(dsrc, p, 0));
-    ddepth[i] = textureLoad(dsrc_depth, p, 0).x;
+// A copy texel's scene sample at (P - 0.5) / (W, H): its first tap and the 8-bit weights.
+struct DistTaps { i: vec2<i32>, f: vec2<f32> };
+
+fn dist_taps_of(e: u32, tx: vec2<i32>) -> DistTaps {
+    return dist_taps_with(dgeo_at(e, 0u), tx);
 }
 
-// vs_dist_copy / fs_dist_copy: the tips at (P - min) k + 0.5 in the copy, the scene at (P - 0.5) / (W, H) under each
-// covered texel, alpha 0x80.
-@compute @workgroup_size(8, 8)
-fn dist_copy(@builtin(global_invocation_id) g: vec3<u32>) {
-    let e = djob.e;
+fn dist_taps_with(b: vec4<f32>, tx: vec2<i32>) -> DistTaps {
+    let pc = vec2<f32>(tx) + 0.5;
+    let p = (pc - 0.5) / b.zw + b.xy;
+    let t = (p - 0.5) / d.clip.zw * d.clip.zw - 0.5;
+    return DistTaps(vec2<i32>(floor(t)), floor((t - floor(t)) * 256.0) / 256.0);
+}
+
+// The cell holding tap j of copy texel tx: on an axis the copy holds 1:1, the pixel's; else the texel's own two.
+fn dist_cell(e: u32, tx: vec2<i32>, i: vec2<i32>, j: u32) -> u32 {
+    let o = vec2<i32>(i32(j & 1u), i32(j >> 1u));
+    let one = dgeo_at(e, 0u).zw == vec2<f32>(1.0);
+    let c = select((tx - vec2<i32>(dgeo_at(e, 1u).xy)) * 2 + o, i + o - vec2<i32>(dgeo_at(e, 6u).zw), one);
+    return u32(c.y * 512 + c.x);
+}
+
+// A cell's pixel on the screen, before the mirror.
+fn dist_cell_px(e: u32, c: vec2<i32>) -> vec2<i32> {
+    let one = dgeo_at(e, 0u).zw == vec2<f32>(1.0);
+    let tx = vec2<i32>(dgeo_at(e, 1u).xy) + c / 2;
+    return select(dist_taps_of(e, tx).i + c % 2, vec2<i32>(dgeo_at(e, 6u).zw) + c, one);
+}
+
+fn dist_tap_way(e: u32) -> bool {
+    return dgeo_at(e, 16u).x > 0.5;
+}
+
+// Tap j of copy texel tx: its cell (the tap way), else the region as the fans left it and the scene beyond.
+fn dist_tap(e: u32, tx: vec2<i32>, i: vec2<i32>, j: u32) -> vec3<f32> {
+    if (dist_tap_way(e)) { return dist_dec(unpack4x8unorm(dtaps[dist_cell(e, tx, i, j)]).rgb); }
+    let p = vec2<i32>(dist_mirror(i.x + i32(j & 1u), i32(d.clip.z)), dist_mirror(i.y + i32(j >> 1u), i32(d.clip.w)));
+    let r = dregion[e];
+    var v = pack4x8unorm(textureLoad(dsrc, p, 0));
+    if (p.x >= r.x && p.y >= r.y && p.x < r.z && p.y < r.w) { v = dscene[u32(p.y * i32(d.clip.z) + p.x)]; }
+    return dist_dec(unpack4x8unorm(v).rgb);
+}
+
+// A pixel of the region at g, if in it, and its index.
+fn dist_region_px(e: u32, g: vec2<u32>) -> vec3<i32> {
+    let r = dregion[e];
+    let px = vec2<i32>(r.x + i32(g.x), r.y + i32(g.y));
+    if (px.x >= r.z || px.y >= r.w) { return vec3<i32>(-1); }
+    return vec3<i32>(px, px.y * i32(d.clip.z) + px.x);
+}
+
+// The copy texel at g in the element's copy rect, and whether the tips cover it.
+fn dist_texel(e: u32, g: vec2<u32>) -> vec3<i32> {
     let rect = dgeo_at(e, 1u);
-    let tx = vec2<i32>(rect.xy) + vec2<i32>(g.xy);
-    if (tx.x >= i32(rect.z) || tx.y >= i32(rect.w)) { return; }
+    let tx = vec2<i32>(rect.xy) + vec2<i32>(g);
+    if (tx.x >= i32(rect.z) || tx.y >= i32(rect.w)) { return vec3<i32>(tx, -1); }
     let ta = dgeo_at(e, 2u);
     let tb = dgeo_at(e, 3u);
     let pc = vec2<f32>(tx) + 0.5;
-    if (dist_cover(ta.xy, ta.zw, tb.xy, pc).w < 0.0 && dist_cover(ta.zw, tb.xy, tb.zw, pc).w < 0.0) { return; }
-    let b = dgeo_at(e, 0u);
-    let p = (pc - 0.5) / b.zw + b.xy;
-    let s = dist_scene_sample((p - 0.5) / d.clip.zw);
-    dcopy[u32(tx.y * 256 + tx.x)] = pack4x8unorm(vec4<f32>(dist_enc(s), 128.0 / 255.0));
+    let on = dist_cover(ta.xy, ta.zw, tb.xy, pc).w >= 0.0 || dist_cover(ta.zw, tb.xy, tb.zw, pc).w >= 0.0;
+    return vec3<i32>(tx, select(0, 1, on));
 }
 
-// vs_dist + fs variant 9 + the fan's blend (SRCALPHA / INVSRCALPHA, colour only) and depth (LESSEQUAL, written by flag
-// 12), on the region. A point behind the eye drops the fan's triangles through it *(ours: the rasteriser clips them)*;
-// vs_dist_put drops the same ones.
+// The tap cell at g, if in the element's cells, and its pixel on the screen.
+fn dist_cell_at(e: u32, g: vec2<u32>) -> vec3<i32> {
+    let n = vec2<u32>(dgeo_at(e, 9u).zw);
+    if (g.x >= n.x || g.y >= n.y) { return vec3<i32>(-1); }
+    let p = dist_cell_px(e, vec2<i32>(g));
+    return vec3<i32>(dist_mirror(p.x, i32(d.clip.z)), dist_mirror(p.y, i32(d.clip.w)), i32(g.y * 512u + g.x));
+}
+
+// Before the first repeat: the scene (as stored) at each tap cell, or over the region.
 @compute @workgroup_size(8, 8)
-fn dist_fan(@builtin(global_invocation_id) g: vec3<u32>) {
+fn dist_taps(@builtin(global_invocation_id) g: vec3<u32>) {
     let e = djob.e;
+    if (dist_tap_way(e)) {
+        let c = dist_cell_at(e, g.xy);
+        if (c.z >= 0) { dtaps[c.z] = pack4x8unorm(textureLoad(dsrc, c.xy, 0)); }
+        return;
+    }
+    let p = dist_region_px(e, g.xy);
+    if (p.z >= 0) { dscene[p.z] = pack4x8unorm(textureLoad(dsrc, p.xy, 0)); }
+}
+
+// vs_dist_copy / fs_dist_copy for repeat drep.r: the tips at (P - min) k + 0.5 in the copy, the scene under each
+// covered texel (from its taps), alpha 0x80; the copy rect then kept in the repeat's slot.
+@compute @workgroup_size(8, 8)
+fn dist_copy(@builtin(global_invocation_id) g: vec3<u32>) {
+    let e = djob.e;
+    let x = dist_texel(e, g.xy);
+    if (x.z < 0) { return; }
+    let t = u32(x.y * 256 + x.x);
+    var v = dcopy[t];
+    if (x.z > 0) {
+        let s = dist_taps_of(e, x.xy);
+        let a = mix(dist_tap(e, x.xy, s.i, 0u), dist_tap(e, x.xy, s.i, 1u), s.f.x);
+        let b = mix(dist_tap(e, x.xy, s.i, 2u), dist_tap(e, x.xy, s.i, 3u), s.f.x);
+        v = pack4x8unorm(vec4<f32>(dist_enc(mix(a, b, s.f.y)), 128.0 / 255.0));
+        dcopy[t] = v;
+    }
+    dslots[(drep.r % DIST_SLOTS) * 65536u + t] = v;
+}
+
+// The fan at a pixel (vs_dist + fs variant 9, LESSEQUAL against the depth as loaded): the copy uv, colour and alpha
+// it blends with, if it draws there. A point behind the eye drops the fan's triangles through it, and a pixel short
+// of the near plane is clipped *(ours: the rasteriser clips them)*; vs_dist_put drops the same ones.
+struct DistFan { s: DistSample, a: f32, rgb: vec3<f32>, on: bool };
+
+fn dist_fan_at(e: u32, px: vec2<i32>) -> DistFan {
+    var out = DistFan(DistSample(vec4<u32>(0u), vec2<f32>(0.0)), 0.0, vec3<f32>(0.0), false);
     let r = dregion[e];
-    let px = vec2<i32>(r.x + i32(g.x), r.y + i32(g.y));
-    if (px.x >= r.z || px.y >= r.w) { return; }
+    if (px.x < r.x || px.y < r.y || px.x >= r.z || px.y >= r.w) { return out; }
     let pc = vec2<f32>(px) + 0.5;
     let tip = vec4<f32>(vec3<f32>(128.0 / 255.0), 0.0);
     let c0 = dgeo_pt(e, 0u);
     let wz0 = dgeo_wz(e, 0u);
-    if (wz0.x <= 0.0) { return; }
+    if (wz0.x <= 0.0) { return out; }
     for (var tri = 0u; tri < 4u; tri = tri + 1u) {
         let i1 = tri + 1u;
         let i2 = (tri + 1u) % 4u + 1u;
@@ -2199,25 +2317,66 @@ fn dist_fan(@builtin(global_invocation_id) g: vec3<u32>) {
         let dd = (dgeo_at(e, 15u) * q.x + tip * (q.y + q.z)) / qs;
         let uvd = (a0.xyz * q.x + a1.xyz * q.y + a2.xyz * q.z) / qs;
         let z = l.x * wz0.y + l.y * wz1.y + l.z * wz2.y;
-        let idx = u32(px.y * i32(d.clip.z) + px.x);
-        if (z > ddepth[idx]) { return; }
-        var t = dist_copy_sample(uvd.xy);
-        if (d.fog.z > 0.5) { t = pow(t, vec3<f32>(1.0 / 2.2)); }
-        var rgb = sat3(2.0 * dd.rgb * t);
+        if (z < 0.0 || z > textureLoad(dsrc_depth, px, 0).x) { return out; }
         var a = sat(dd.a * (128.0 / 255.0) * 4.0);
-        if (d.fog.z > 0.5) { rgb = pow(rgb, vec3<f32>(2.2)); }
         let flags = dels[e * E_WORDS + E_FLAGS];
         if (d.fog.w > 0.5 && (flags & 0x8000000u) != 0u) {
             let sz = textureLoad(scene_depth, px, 0).x;
             let k = d.clip.y / (d.clip.x - d.clip.y);
             a = a * sat(d.clip.x * k / (sz + k) - uvd.z);
         }
-        let dst = unpack4x8unorm(dscene[idx]);
-        let c = rgb * a + dist_dec(dst.rgb) * (1.0 - a);
-        dscene[idx] = pack4x8unorm(vec4<f32>(dist_enc(c), dst.a));
-        if ((flags & 0x1000u) != 0u) { ddepth[idx] = z; }
+        return DistFan(dist_sample_at(uvd.xy), a, dd.rgb, true);
+    }
+    return out;
+}
+
+// One repeat's fan (SRCALPHA / INVSRCALPHA, colour only) from kept copy k over a stored colour.
+fn dist_fan_over(f: DistFan, k: u32, dst: u32) -> u32 {
+    var t = dist_slot_sample(k, f.s);
+    if (d.fog.z > 0.5) { t = pow(t, vec3<f32>(1.0 / 2.2)); }
+    var rgb = sat3(2.0 * f.rgb * t);
+    if (d.fog.z > 0.5) { rgb = pow(rgb, vec3<f32>(2.2)); }
+    let v = unpack4x8unorm(dst);
+    let c = rgb * f.a + dist_dec(v.rgb) * (1.0 - f.a);
+    return pack4x8unorm(vec4<f32>(dist_enc(c), v.a));
+}
+
+// Repeat drep.r's fan: on each tap cell for the next copy (the tap way), else over the region.
+@compute @workgroup_size(8, 8)
+fn dist_step(@builtin(global_invocation_id) g: vec3<u32>) {
+    let e = djob.e;
+    let k = drep.r % DIST_SLOTS;
+    if (dist_tap_way(e)) {
+        let c = dist_cell_at(e, g.xy);
+        if (c.z < 0) { return; }
+        let f = dist_fan_at(e, c.xy);
+        if (f.on) { dtaps[c.z] = dist_fan_over(f, k, dtaps[c.z]); }
         return;
     }
+    let p = dist_region_px(e, g.xy);
+    if (p.z < 0) { return; }
+    let f = dist_fan_at(e, p.xy);
+    if (f.on) { dscene[p.z] = dist_fan_over(f, k, dscene[p.z]); }
+}
+
+// The tap way, after every DIST_SLOTS repeats and after the last: their fans over the region, from the kept copies.
+@compute @workgroup_size(8, 8)
+fn dist_fold(@builtin(global_invocation_id) g: vec3<u32>) {
+    let e = djob.e;
+    let r = dregion[e];
+    let px = vec2<i32>(r.x + i32(g.x), r.y + i32(g.y));
+    if (px.x >= r.z || px.y >= r.w) { return; }
+    let idx = u32(px.y * i32(d.clip.z) + px.x);
+    let first = drep.r < DIST_SLOTS;
+    var v = dscene[idx];
+    if (first) { v = pack4x8unorm(textureLoad(dsrc, px, 0)); }
+    let f = dist_fan_at(e, px);
+    if (f.on) {
+        for (var k = 0u; k <= drep.r % DIST_SLOTS; k = k + 1u) { v = dist_fan_over(f, k, v); }
+    } else if (!first) {
+        return;
+    }
+    dscene[idx] = v;
 }
 
 // The region back under the fan (blend off, colour only), with the fan's depth test and write.

@@ -215,21 +215,26 @@ fn blend_state(class: usize) -> wgpu::BlendState {
     wgpu::BlendState { color: comp, alpha: comp }
 }
 
-/// CMoDist / CMoVuDist repeats in compute (effects.wgsl "repeats in compute"; ours): per element, the region of the
-/// screen both passes touch is loaded once, FUN_100426f0's copy and fan run on it once per repeat, and the fan writes
-/// it back. Three layouts keep the resources apart: the region pass writes the indirect arguments the others read, and
-/// the write-back draws into the depth the loads read.
 /// Bytes of one element's DistIter geometry (effects.wgsl DIST_GEO vec4s).
-const DIST_GEO: u64 = 16 * 16;
+const DIST_GEO: u64 = 17 * 16;
+/// Copies kept for a fold (effects.wgsl DIST_SLOTS), and the repeat cap (retail's).
+const DIST_SLOTS: u32 = 32;
+const DIST_REPEATS: u32 = 512;
 
+/// CMoDist / CMoVuDist repeats in compute (effects.wgsl "repeats in compute"; ours): per element, FUN_100426f0's
+/// copy and fan once per repeat, the fan over the region, or for a region much larger than the copy's taps only on
+/// those (then over the region once per DIST_SLOTS repeats); the write-back draws the result. Three layouts keep the
+/// resources apart: the region pass writes the indirect arguments the others read, and the write-back draws into the
+/// depth the others read.
 struct DistIter {
     region_layout: wgpu::BindGroupLayout,
     iter_layout: wgpu::BindGroupLayout,
     put_layout: wgpu::BindGroupLayout,
     region: wgpu::ComputePipeline,
-    load: wgpu::ComputePipeline,
+    taps: wgpu::ComputePipeline,
     copy: wgpu::ComputePipeline,
-    fan: wgpu::ComputePipeline,
+    step: wgpu::ComputePipeline,
+    fold: wgpu::ComputePipeline,
     /// The write-back (vs_dist_put, fs_dist_put) by z write.
     put: HashMap<bool, wgpu::RenderPipeline>,
     /// The uniform slot stride (min_uniform_buffer_offset_alignment).
@@ -241,12 +246,15 @@ struct DistIter {
     regions: wgpu::Buffer,
     geo: wgpu::Buffer,
     args: wgpu::Buffer,
-    /// The 256x256 copy, packed (never cleared).
+    /// The repeat index per uniform slot, 0..DIST_REPEATS.
+    reps: wgpu::Buffer,
+    /// The 256x256 copy, packed (never cleared); the kept copies; the scene at each tap cell.
     copy_buf: wgpu::Buffer,
-    /// The screen region's colour and depth for `pixels` pixels.
+    slots: wgpu::Buffer,
+    taps_buf: wgpu::Buffer,
+    /// The screen region's colour for `pixels` pixels.
     pixels: u64,
     scene: wgpu::Buffer,
-    depth: wgpu::Buffer,
 }
 
 impl DistIter {
@@ -284,12 +292,14 @@ impl DistIter {
             entries: &[
                 job(cs),
                 buf_entry(3, cs, rw, false),
-                buf_entry(4, cs, rw, false),
                 buf_entry(5, cs, rw, false),
                 buf_entry(6, cs, rw, false),
                 tex_entry(8, wgpu::TextureSampleType::Float { filterable: false }),
                 tex_entry(9, wgpu::TextureSampleType::Float { filterable: false }),
                 buf_entry(10, cs, rw, false),
+                buf_entry(11, cs, rw, false),
+                buf_entry(12, cs, rw, false),
+                buf_entry(13, cs, wgpu::BufferBindingType::Uniform, true),
             ],
         });
         let put_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -357,11 +367,25 @@ impl DistIter {
         };
         use wgpu::BufferUsages as U;
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
+        let mut table = vec![0u8; (DIST_REPEATS * stride) as usize];
+        for r in 0..DIST_REPEATS {
+            let at = (r * stride) as usize;
+            table[at..at + 4].copy_from_slice(&r.to_le_bytes());
+        }
+        let reps = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("effects dist repeats"),
+                contents: &table,
+                usage: U::UNIFORM,
+            },
+        );
         Self {
             region: compute("dist_region", &region_layout),
-            load: compute("dist_load", &iter_layout),
+            taps: compute("dist_taps", &iter_layout),
             copy: compute("dist_copy", &iter_layout),
-            fan: compute("dist_fan", &iter_layout),
+            step: compute("dist_step", &iter_layout),
+            fold: compute("dist_fold", &iter_layout),
             region_layout,
             iter_layout,
             put_layout,
@@ -371,11 +395,13 @@ impl DistIter {
             jobs: buf("effects dist jobs", stride as u64, U::UNIFORM | U::COPY_DST),
             regions: buf("effects dist regions", 16, U::STORAGE),
             geo: buf("effects dist geometry", DIST_GEO, U::STORAGE),
-            args: buf("effects dist args", 32, U::STORAGE | U::INDIRECT),
+            args: buf("effects dist args", 64, U::STORAGE | U::INDIRECT),
+            reps,
             copy_buf: buf("effects dist copy", 256 * 256 * 4, U::STORAGE),
+            slots: buf("effects dist kept copies", DIST_SLOTS as u64 * 256 * 256 * 4, U::STORAGE),
+            taps_buf: buf("effects dist taps", 512 * 512 * 4, U::STORAGE),
             pixels: 0,
             scene: buf("effects dist scene", 4, U::STORAGE),
-            depth: buf("effects dist depth", 4, U::STORAGE),
         }
     }
 
@@ -398,13 +424,12 @@ impl DistIter {
             self.jobs = buf("effects dist jobs", cap as u64 * self.stride as u64, U::UNIFORM | U::COPY_DST);
             self.regions = buf("effects dist regions", cap as u64 * 16, U::STORAGE);
             self.geo = buf("effects dist geometry", cap as u64 * DIST_GEO, U::STORAGE);
-            self.args = buf("effects dist args", cap as u64 * 32, U::STORAGE | U::INDIRECT);
+            self.args = buf("effects dist args", cap as u64 * 64, U::STORAGE | U::INDIRECT);
             self.cap = cap;
         }
         let pixels = size[0] as u64 * size[1] as u64;
         if pixels > self.pixels {
             self.scene = buf("effects dist scene", pixels * 4, U::STORAGE);
-            self.depth = buf("effects dist depth", pixels * 4, U::STORAGE);
             self.pixels = pixels;
         }
         let job = wgpu::BindGroupEntry {
@@ -433,12 +458,21 @@ impl DistIter {
             entries: &[
                 job,
                 whole(3, &self.scene),
-                whole(4, &self.depth),
                 whole(5, &self.copy_buf),
                 whole(6, &self.regions),
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&src) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(depth) },
                 whole(10, &self.geo),
+                whole(11, &self.slots),
+                whole(12, &self.taps_buf),
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.reps,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(16),
+                    }),
+                },
             ],
         });
         let put = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -528,6 +562,8 @@ pub fn kept<'a>(
 }
 
 pub struct EffectsGpu {
+    /// This frame: CMoDist / CMoVuDist draws, their repeats, and the other scene-reading draws (perf line).
+    pub reads: [u32; 3],
     update: wgpu::ComputePipeline,
     update_layout: wgpu::BindGroupLayout,
     /// The scene depth and projection the update pass tests op 0x53 against (set_depth), and the 1 x 1 stand-in bound
@@ -1212,6 +1248,7 @@ impl EffectsGpu {
             spec_black: (spec_black_2d, spec_black_cube),
             clamp_sampler,
             wrap_sampler,
+            reads: [0; 3],
             dist_pipes,
             dist_iter,
             damv_pipes,
@@ -1533,6 +1570,7 @@ impl EffectsGpu {
     /// Uploads this frame's element writes, tables and new meshes, then records the update pass and the copy
     /// of its readback.
     pub fn update(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, fx: &mut Effects, f: &Frame) {
+        self.reads = [0; 3];
         let q = &gpu.queue;
         let reg = &mut fx.reg;
         let mut rebind = self.update_group.is_none();
@@ -2149,13 +2187,16 @@ impl EffectsGpu {
                 // FUN_100426f0 (CMoDist pass 1): the diamond copied into the 256x256 target at its screen box, 1:1 up
                 // to 255 pixels a side and squeezed to 255 beyond (vs_dist_copy); pass 2 the shifted fan sampling it.
                 // VuDist: the same diamond n times, each copy holding the last draw (the shift compounds).
-                // DistIter: the element's region loaded once, the n copies and fans in compute, written back once.
+                // DistIter: the n copies and fans in compute (a large region's fans folded DIST_SLOTS repeats a pass),
+                // written back once.
                 Draw::Dist | Draw::VuDist(..) if dist_groups.is_some() => {
                     let (Some([rg, ig, pg]), it) = (dist_groups.as_ref(), &self.dist_iter) else { continue };
                     let n = match c.draw {
-                        Draw::VuDist(n, weather) => vu_dist_count(n, weather, fx.weather_density).min(512),
+                        Draw::VuDist(n, weather) => vu_dist_count(n, weather, fx.weather_density).min(DIST_REPEATS),
                         _ => 1,
                     };
+                    self.reads[0] += 1;
+                    self.reads[1] += n;
                     drop(pass);
                     let off = e * it.stride;
                     gpu.queue.put(&it.jobs, off as u64, bytemuck::cast_slice(&[e, 0u32, 0, 0]));
@@ -2164,19 +2205,24 @@ impl EffectsGpu {
                             label: Some("effects dist"),
                             timestamp_writes: None,
                         });
-                        let args = e as u64 * 32;
+                        let args = e as u64 * 64;
                         cp.set_bind_group(0, group, &[]);
                         cp.set_bind_group(1, rg, &[off]);
                         cp.set_pipeline(&it.region);
                         cp.dispatch_workgroups(1, 1, 1);
-                        cp.set_bind_group(1, ig, &[off]);
-                        cp.set_pipeline(&it.load);
-                        cp.dispatch_workgroups_indirect(&it.args, args);
-                        for _ in 0..n {
+                        cp.set_bind_group(1, ig, &[off, 0]);
+                        cp.set_pipeline(&it.taps);
+                        cp.dispatch_workgroups_indirect(&it.args, args + 32);
+                        for r in 0..n {
+                            cp.set_bind_group(1, ig, &[off, r * it.stride]);
                             cp.set_pipeline(&it.copy);
                             cp.dispatch_workgroups_indirect(&it.args, args + 16);
-                            cp.set_pipeline(&it.fan);
-                            cp.dispatch_workgroups_indirect(&it.args, args);
+                            cp.set_pipeline(&it.step);
+                            cp.dispatch_workgroups_indirect(&it.args, args + 32);
+                            if r % DIST_SLOTS == DIST_SLOTS - 1 || r + 1 == n {
+                                cp.set_pipeline(&it.fold);
+                                cp.dispatch_workgroups_indirect(&it.args, args + 48);
+                            }
                         }
                     }
                     pass = new_pass(encoder);
@@ -2195,6 +2241,8 @@ impl EffectsGpu {
                         Draw::VuDist(n, weather) => vu_dist_count(n, weather, fx.weather_density).min(64),
                         _ => 1,
                     };
+                    self.reads[0] += 1;
+                    self.reads[1] += n;
                     for _ in 0..n {
                         drop(pass);
                         if scene_read.is_none() {
@@ -2236,6 +2284,7 @@ impl EffectsGpu {
                 // its screen points; retail's soft, shifted band.
                 Draw::DistRing => {
                     let Some(dc) = self.dist_copy.as_ref() else { continue };
+                    self.reads[2] += 1;
                     drop(pass);
                     if !squeeze(encoder) {
                         pass = new_pass(encoder);
@@ -2258,6 +2307,7 @@ impl EffectsGpu {
                     if m.dist.is_empty() {
                         continue;
                     }
+                    self.reads[2] += 1;
                     drop(pass);
                     if !squeeze(encoder) {
                         pass = new_pass(encoder);
@@ -2280,6 +2330,7 @@ impl EffectsGpu {
                     let Some(m) = fx.reg.morph_data_of(id) else { continue };
                     let Some(dc) = self.dist_copy.as_ref() else { continue };
                     let g = &dc.wrap;
+                    self.reads[2] += 1;
                     drop(pass);
                     if !squeeze(encoder) {
                         pass = new_pass(encoder);
