@@ -17,7 +17,11 @@
     At first it was not, so every haze out of view (mobs casting behind the player) took a run of its own each frame.
     Offscreen, file 3249 in the courtyard with the eye on the rampart turned away (2310 x 2356): 49 runs -> 14,
     154 of 266 hazes put off; the court, far, rampart and Fire III checks unchanged pixel for pixel.
-  - A hinted-hidden element counts as small whatever its size estimate.
+  - A hinted-hidden element counts as small (and its run may be put off) only while the eye is outside it (view
+    depth beyond its largest scale either way) and it is estimated 256 pixels across or fewer. At first any did: in
+    the user's VR run, mobs singing close by (effect files 3203 / 3242 / 3247, one haze of 50 000..190 000
+    estimated pixels, the eye inside it) took 17..27 ms of batch keeps in one workgroup. Pixel for pixel the same
+    in the Fire III, courtyard and far checks; the rampart turned away still 14 runs, 154 put off.
   - A region over 65536 pixels is not scanned: dist_vis gives each element one workgroup, which walks the region
     until a pixel passes, so a big hidden region took it through every pixel. In the user's VR run, frames with
     12..26 hazes (effects about the player, the eye inside them) spent 35..72 ms there. Such an element counts as

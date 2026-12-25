@@ -228,6 +228,9 @@ const DIST_HINTS: u32 = 4 + 2 * DIST_LISTED;
 /// Elements estimated this many pixels across or fewer go in a batch (one workgroup takes them in turn, so a larger
 /// one costs more there than in a chain).
 const DIST_SMALL_PX: f32 = 24.0;
+/// A haze hidden the last time is trusted to stay small only below this many pixels across, and with the eye outside
+/// it: one the eye is inside can cover the whole view and costs tens of ms in one workgroup.
+const DIST_HIDDEN_PX: f32 = 256.0;
 
 /// Batched only up to this many repeats, so a wrong size guess costs a hitch, never a hang.
 const DIST_BATCH_REPEATS: u32 = 4;
@@ -2266,6 +2269,15 @@ impl EffectsGpu {
         // A haze's repeats, whether it writes depth, and whether it is batched: about DIST_SMALL_PX or fewer across
         // from its last readback, or drawing nowhere the last time (guesses; either way draws the same).
         let focal = proj.y_axis.y.abs() * size[1] as f32 * 0.5;
+        let hidden = |e: u32| {
+            fx.elems[e as usize].as_ref().is_some_and(|c| {
+                c.dist_hidden
+                    && c.back.as_ref().is_none_or(|b| {
+                        let r = b.scale.x.abs().max(b.scale.y.abs());
+                        c.key < -r || (c.key > r && 2.0 * r * focal <= DIST_HIDDEN_PX * c.key)
+                    })
+            })
+        };
         let dist_info = |e: u32| {
             let c = fx.elems[e as usize].as_ref()?;
             let n = match c.draw {
@@ -2273,7 +2285,7 @@ impl EffectsGpu {
                 _ => 1,
             };
             let small = n <= DIST_BATCH_REPEATS
-                && (c.dist_hidden
+                && (hidden(e)
                     || c.back.as_ref().is_some_and(|b| {
                         let r = b.scale.x.abs().max(b.scale.y.abs());
                         c.key > 0.5 && 2.0 * r * focal <= DIST_SMALL_PX * c.key
@@ -2384,7 +2396,6 @@ impl EffectsGpu {
                     let put_off = deferred.len() + run.len();
                     let room = it.used.0 as usize + put_off.div_ceil(DIST_LEAD_MAX) < DIST_BATCHES as usize
                         && it.used.1 as usize + put_off <= DIST_LISTED as usize;
-                    let hidden = |e: u32| fx.elems[e as usize].as_ref().is_some_and(|c| c.dist_hidden);
                     if seen_done && room && run.iter().all(|x| x.1 <= DIST_BATCH_REPEATS && hidden(x.0)) {
                         for &(e, _, zwrite, _) in &run {
                             if zwrite {
