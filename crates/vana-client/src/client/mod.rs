@@ -13138,6 +13138,7 @@ impl App {
                     world.party_buffs = rows.into_iter().collect();
                     world.lua.raise("party_buffs", vec![]);
                 }
+                NetEvent::Battle(m) if target::engage_refused(world, m.actor, m.message) => {}
                 NetEvent::Battle(m) => {
                     let refusal_why =
                         pending::refusal_text(world, m.actor, m.target, m.message, m.data[0] as u32, m.data[1] as u32);

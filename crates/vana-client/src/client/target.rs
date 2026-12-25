@@ -1227,6 +1227,8 @@ pub struct Closest {
     asked: Option<std::time::Instant>,
     /// We sent a disengage the server has not answered yet: its let-go is ours, not a cue to engage.
     letting_go: Option<std::time::Instant>,
+    /// Our engage (when sent), and when to send it again after the server refused it.
+    engaging: Option<(std::time::Instant, Option<std::time::Instant>)>,
 }
 
 impl Closest {
@@ -1242,6 +1244,12 @@ const CLOSEST_RANGE: f32 = 30.0;
 const LETGO_SECS: f32 = 60.0;
 /// A monster farther above or below us than this is on another level: never auto-targeted (ours).
 const LEVEL_SPAN: f32 = 3.0;
+/// Basic message 94, "You must wait longer to perform that action.": LSB's answer to an engage inside its
+/// lock-out after a fight (1.5 s up to the weapon delay less 3 s).
+const MSG_WAIT_LONGER: u16 = 94;
+/// A refused engage is sent again this much later, for this long after the first.
+const ENGAGE_RETRY_GAP: f32 = 0.4;
+const ENGAGE_RETRY_SECS: f32 = 10.0;
 
 /// We sent /attack (engage, switch or off) or /attackoff.
 pub fn asked(w: &mut World) {
@@ -1252,9 +1260,41 @@ pub fn asked(w: &mut World) {
 pub fn sent(w: &mut World, category: u16) {
     use super::textcmd::cat;
     match category {
-        cat::DISENGAGE => w.closest.letting_go = Some(std::time::Instant::now()),
-        cat::ATTACK => w.closest.letting_go = None,
+        cat::DISENGAGE => (w.closest.letting_go, w.closest.engaging) = (Some(std::time::Instant::now()), None),
+        cat::ATTACK => (w.closest.letting_go, w.closest.engaging) = (None, None),
         _ => {}
+    }
+}
+
+/// The server refused our closest auto-target's engage for its lock-out: send it again shortly, and keep the
+/// refusal out of the log (true).
+pub fn engage_refused(w: &mut World, actor: u32, message: u16) -> bool {
+    let Some((since, _)) = w.closest.engaging else { return false };
+    if actor != w.my_id || message != MSG_WAIT_LONGER || since.elapsed().as_secs_f32() > ENGAGE_RETRY_SECS {
+        return false;
+    }
+    let at = std::time::Instant::now() + std::time::Duration::from_secs_f32(ENGAGE_RETRY_GAP);
+    w.closest.engaging = Some((since, Some(at)));
+    log::info!("closest auto-target: engage refused (wait longer), again in {ENGAGE_RETRY_GAP} s");
+    true
+}
+
+/// A refused engage, due again: the closest now (it may have moved), until engaged or the time is up.
+fn engage_retry(w: &mut World, st: u8) {
+    let Some((since, at)) = w.closest.engaging else { return };
+    if st == 1 || since.elapsed().as_secs_f32() > ENGAGE_RETRY_SECS || w.dead() || !closest_on(w) {
+        w.closest.engaging = None;
+        return;
+    }
+    if at.is_none_or(|t| std::time::Instant::now() < t) || st != 0 || super::event::active(w) {
+        return;
+    }
+    match closest(w, None, Some("engage again")) {
+        Some(c) => {
+            closest_attack(w, c, "engage again");
+            w.closest.engaging = Some((since, None));
+        }
+        None => w.closest.engaging = None,
     }
 }
 
@@ -1390,6 +1430,9 @@ fn closest_attack(w: &mut World, id: u32, why: &str) {
     log::info!("closest auto-target: {} {id:#x} ({why})", if engaged { "switch to" } else { "engage" });
     let cat = if engaged { super::textcmd::cat::CHANGE_TARGET } else { super::textcmd::cat::ATTACK };
     super::textcmd::act(w, (id, index), cat, 0);
+    if !engaged {
+        w.closest.engaging = Some((std::time::Instant::now(), None));
+    }
     asked(w);
     set(w, Some(id));
     if monster && w.auto_lock {
@@ -1501,6 +1544,7 @@ pub fn update(w: &mut World) {
         lock(w, false, if w.dead() { "dead" } else { "disengaged" });
     }
     closest_after_letgo(w, st);
+    engage_retry(w, st);
     w.last_status = st;
     if let Some(attackoff) = w.target.and_then(|t| invalid(w, t)) {
         log::info!("target {:#x} dropped (attackoff {attackoff})", w.target.unwrap_or(0));
@@ -1752,7 +1796,10 @@ mod tests {
     fn sight_through_walls() {
         use glam::Vec3;
         let wall = |z: f32, top: f32| {
-            ([Vec3::new(-3.0, 0.0, z), Vec3::new(3.0, 0.0, z), Vec3::new(3.0, top, z), Vec3::new(-3.0, top, z)], Vec3::Z)
+            (
+                [Vec3::new(-3.0, 0.0, z), Vec3::new(3.0, 0.0, z), Vec3::new(3.0, top, z), Vec3::new(-3.0, top, z)],
+                Vec3::Z,
+            )
         };
         let eye = Vec3::new(0.0, -1.6, 0.0);
         let mob = Vec3::new(0.0, 0.0, 8.0);
