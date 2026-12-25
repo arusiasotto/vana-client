@@ -2498,7 +2498,9 @@ fn dist_vis(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_inde
         let seen = atomicLoad(&wseen);
         dgeo[e * DIST_GEO + 16u].y = f32(seen);
         let serial = dels[e * E_WORDS + E_SERIAL];
-        dmeta[DIST_HINTS + e] = select(serial, ~serial, seen != 0u || rn == 0u);
+        // Hidden: live and off the screen (no region), or on it with no pixel passing the depth test.
+        let live = douts[e * OUT_WORDS + 23u] >= 0.5;
+        dmeta[DIST_HINTS + e] = select(serial, ~serial, seen != 0u || (rn == 0u && !live));
     }
 }
 

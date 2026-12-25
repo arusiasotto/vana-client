@@ -8,11 +8,15 @@
   - the real floor was the number of runs (about 150 a frame, both views), each a render pass break and a chain of
     dependent dispatches.
 - Hints: dist_vis now runs for every element of at most 4 repeats, not only small ones. It writes, after the batch
-  list, the element's serial when its region is not empty and its fan passed the depth test nowhere, else the
+  list, the element's serial when it is live and its fan passed the depth test nowhere (or nowhere on screen), else the
   serial inverted. The words come back with the readback; ElemCpu.dist_hidden is set when the hint matches the
   serial, so a reused slot never inherits a hint.
-  - An element with an empty region (a growing haze at size 0) is never hinted hidden. Hinting it put it a frame
-    late as it grew, 1..2 levels off in 11 frames of the court check and 4 of the far one.
+  - An element not live (just born, or not drawn) is never hinted hidden. Hinting it put it a frame late as it
+    grew, 1..2 levels off in 11 frames of the court check and 4 of the far one.
+  - A live element with an empty region (every drawn triangle off the screen or behind the eye) is hinted hidden.
+    At first it was not, so every haze out of view (mobs casting behind the player) took a run of its own each frame.
+    Offscreen, file 3249 in the courtyard with the eye on the rampart turned away (2310 x 2356): 49 runs -> 14,
+    154 of 266 hazes put off; the court, far, rampart and Fire III checks unchanged pixel for pixel.
   - A hinted-hidden element counts as small whatever its size estimate.
 - dist_lead: a batch first in its run does its leading hidden stretch (copies and kept copies) over 256 workgroups
   of 256 lanes, one 16x16 tile of the stretch's copy rectangles each, instead of in dist_batch's one workgroup.
