@@ -20412,11 +20412,11 @@ impl App {
                 buf
             });
         if let Some(t) = gpu_time.as_mut() {
-            let r = self.effects_gpu.as_ref().map_or([0; 7], |e| e.reads);
+            let r = self.effects_gpu.as_ref().map_or([0; 8], |e| e.reads);
             t.tag(format!(
-                "hazes {} in {} runs, {} alone, {} put off; effect scene reads {}; among the effects {} faded and {} \
-                 refracting actors",
-                r[0], r[3], r[5], r[6], r[2], late_drawn[0], late_drawn[1]
+                "hazes {} in {} runs, {} chained, {} alone, {} put off; effect scene reads {}; among the effects {} faded \
+                 and {} refracting actors",
+                r[0], r[3], r[7], r[5], r[6], r[2], late_drawn[0], late_drawn[1]
             ));
             t.finish(&mut encoder);
         }
@@ -20537,10 +20537,10 @@ impl App {
                         let gpu_over = self.gpu_time.as_ref().is_some_and(|t| t.total > budget);
                         if cpu > budget || gpu_over {
                             let lines = self.perf.lines();
-                            let r = self.effects_gpu.as_ref().map_or([0; 7], |e| e.reads);
+                            let r = self.effects_gpu.as_ref().map_or([0; 8], |e| e.reads);
                             log::info!(
-                                "VR: slow: {}; {}; {}; distortions {} ({} repeats) in {} runs, {} batches, {} alone, {} put off; \
-                                 other scene reads {}",
+                                "VR: slow: {}; {}; {}; distortions {} ({} repeats) in {} runs, {} batches, {} chained, {} alone, \
+                                 {} put off; other scene reads {}",
                                 self.gpu_time.as_ref().map_or(String::new(), |t| t.line()),
                                 lines.get(2).map_or("", |l| l.as_str()),
                                 lines.get(4).map_or("", |l| l.as_str()),
@@ -20548,6 +20548,7 @@ impl App {
                                 r[1],
                                 r[3],
                                 r[4],
+                                r[7],
                                 r[5],
                                 r[6],
                                 r[2]

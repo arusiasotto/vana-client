@@ -220,18 +220,21 @@ const DIST_GEO: u64 = 18 * 16;
 /// Copies kept for a fold (effects.wgsl DIST_SLOTS), and the repeat cap (retail's).
 const DIST_SLOTS: u32 = 32;
 const DIST_REPEATS: u32 = 512;
-/// Batches (one workgroup working through a run's small elements) and their elements a frame.
-const DIST_BATCHES: u32 = 4096;
-const DIST_LISTED: u32 = 16384;
+/// Uniform slots a frame (batches, chain steps) and the elements they list.
+const DIST_BATCHES: u32 = 16384;
+const DIST_LISTED: u32 = 32768;
 /// Word in the runs buffer where dist_vis leaves, per element, its serial when its fan drew nowhere (else !serial).
 const DIST_HINTS: u32 = 4 + 2 * DIST_LISTED;
-/// Elements estimated this many pixels across or fewer go in a batch.
-const DIST_SMALL_PX: f32 = 48.0;
+/// Elements estimated this many pixels across or fewer go in a batch (one workgroup takes them in turn, so a larger
+/// one costs more there than in a chain).
+const DIST_SMALL_PX: f32 = 24.0;
 
 /// Batched only up to this many repeats, so a wrong size guess costs a hitch, never a hang.
 const DIST_BATCH_REPEATS: u32 = 4;
 /// Elements in one batch (DIST_BATCH_MAX in the shader).
 const DIST_BATCH_MAX: usize = 256;
+/// dist_chain's workgroups (effects.wgsl DIST_CHAIN_GROUPS).
+const DIST_CHAIN_GROUPS: u32 = 128;
 /// dist_lead's workgroups and most elements (effects.wgsl DIST_LEAD_GROUPS, DIST_LEAD_MAX).
 const DIST_LEAD_GROUPS: u32 = 256;
 const DIST_LEAD_MAX: usize = 1024;
@@ -239,7 +242,8 @@ const DIST_LEAD_MAX: usize = 1024;
 /// CMoDist / CMoVuDist repeats in compute (effects.wgsl "repeats in compute"; ours): per element, FUN_100426f0's
 /// copy and fan once per repeat, the fan over the region, or for a region much larger than the copy's taps only on
 /// those (then over the region once per DIST_SLOTS repeats); the write-back draws the result. Small elements go
-/// through dist_batch, one workgroup taking them in turn, and those drawing nothing at once. Three layouts keep the
+/// through dist_batch, one workgroup taking them in turn, and those drawing nothing at once; larger ones with few
+/// repeats through dist_chain_copy / dist_chain_fan, two dispatches a repeat. Three layouts keep the
 /// resources apart: the region pass writes the indirect arguments the others read, and the write-back draws into the
 /// depth the others read.
 struct DistIter {
@@ -250,6 +254,8 @@ struct DistIter {
     batch: wgpu::ComputePipeline,
     vis: wgpu::ComputePipeline,
     lead: wgpu::ComputePipeline,
+    chain_copy: wgpu::ComputePipeline,
+    chain_fan: wgpu::ComputePipeline,
     region: wgpu::ComputePipeline,
     taps: wgpu::ComputePipeline,
     copy: wgpu::ComputePipeline,
@@ -419,6 +425,8 @@ impl DistIter {
             batch: compute_with("dist_batch", &iter_layout, &[("dist_lanes", lanes)]),
             vis: compute_with("dist_vis", &iter_layout, &[("dist_lanes", lanes)]),
             lead: compute_with("dist_lead", &iter_layout, &[("dist_lanes", lanes)]),
+            chain_copy: compute("dist_chain_copy", &iter_layout),
+            chain_fan: compute("dist_chain_fan", &iter_layout),
             region: compute("dist_region", &region_layout),
             taps: compute("dist_taps", &iter_layout),
             copy: compute("dist_copy", &iter_layout),
@@ -637,8 +645,8 @@ pub fn kept<'a>(
 
 pub struct EffectsGpu {
     /// This frame: CMoDist / CMoVuDist draws, their repeats, the other scene-reading draws, then the haze runs,
-    /// batches, chained hazes and hazes put off as hidden (perf line).
-    pub reads: [u32; 7],
+    /// batches, hazes alone, hazes put off as hidden and hazes in chains (perf line).
+    pub reads: [u32; 8],
     update: wgpu::ComputePipeline,
     update_layout: wgpu::BindGroupLayout,
     /// The scene depth and projection the update pass tests op 0x53 against (set_depth), and the 1 x 1 stand-in bound
@@ -1325,7 +1333,7 @@ impl EffectsGpu {
             spec_black: (spec_black_2d, spec_black_cube),
             clamp_sampler,
             wrap_sampler,
-            reads: [0; 7],
+            reads: [0; 8],
             dist_pipes,
             dist_iter,
             damv_pipes,
@@ -1647,7 +1655,7 @@ impl EffectsGpu {
     /// Uploads this frame's element writes, tables and new meshes, then records the update pass and the copy
     /// of its readback.
     pub fn update(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, fx: &mut Effects, f: &Frame) {
-        self.reads = [0; 7];
+        self.reads = [0; 8];
         self.dist_iter.used = (0, 0);
         let q = &gpu.queue;
         let reg = &mut fx.reg;
@@ -2438,6 +2446,47 @@ impl EffectsGpu {
                                     self.reads[1] += x.1;
                                 }
                                 i += k as usize;
+                                continue;
+                            }
+                            // A chain: this and the larger ones after it with few repeats, two dispatches a repeat.
+                            let c = run[i..].iter().take_while(|x| !x.3 && x.1 <= DIST_BATCH_REPEATS).count();
+                            let steps: u32 = run[i..i + c].iter().map(|x| x.1).sum();
+                            if c > 0 && it.used.0 + steps < DIST_BATCHES && it.used.1 + steps <= DIST_LISTED {
+                                let list: Vec<u32> =
+                                    run[i..i + c].iter().flat_map(|x| (0..x.1).flat_map(move |_| [x.0, 1])).collect();
+                                let off = it.used.1;
+                                gpu.queue.put(&it.meta, 16 + off as u64 * 8, bytemuck::cast_slice(&list));
+                                // Uniform slots: the regions (dist_vis), then each step.
+                                let first = it.used.0;
+                                let mut slots = vec![0u8; (steps as usize + 1) * it.stride as usize];
+                                let mut slot = |k: u32, v: [u32; 4]| {
+                                    let at = (k * it.stride) as usize;
+                                    slots[at..at + 16].copy_from_slice(bytemuck::cast_slice(&v));
+                                };
+                                slot(0, [off, steps, 0, 0]);
+                                for k in 0..steps {
+                                    slot(1 + k, [off, k, 0, 0]);
+                                }
+                                gpu.queue.put(&it.batches, (first * it.stride) as u64, &slots);
+                                it.used = (first + steps + 1, off + steps);
+                                if !seen_done {
+                                    cp.set_bind_group(1, ig, &[0, 0, first * it.stride]);
+                                    cp.set_pipeline(&it.vis);
+                                    cp.dispatch_workgroups(steps, 1, 1);
+                                }
+                                for k in 0..steps {
+                                    cp.set_bind_group(1, ig, &[0, 0, (first + 1 + k) * it.stride]);
+                                    cp.set_pipeline(&it.chain_copy);
+                                    cp.dispatch_workgroups(DIST_CHAIN_GROUPS, 1, 1);
+                                    cp.set_pipeline(&it.chain_fan);
+                                    cp.dispatch_workgroups(DIST_CHAIN_GROUPS, 1, 1);
+                                }
+                                self.reads[7] += c as u32;
+                                for x in &run[i + 1..i + c] {
+                                    self.reads[0] += 1;
+                                    self.reads[1] += x.1;
+                                }
+                                i += c;
                                 continue;
                             }
                             i += 1;

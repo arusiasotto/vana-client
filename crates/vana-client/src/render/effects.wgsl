@@ -2736,6 +2736,43 @@ fn dist_batch(@builtin(local_invocation_index) li: u32) {
     if (hidden != 0u && !leading) { dist_batch_hidden(li, first, dbatch.count); }
 }
 
+// Larger elements of a run with few repeats (ours): a repeat is two dispatches over DIST_CHAIN_GROUPS workgroups,
+// the region way, their regions from dist_vis. Step dbatch.count of the list at dbatch.off. The copy: its covered
+// texels from the scene as it is (the rest as left).
+const DIST_CHAIN_GROUPS: u32 = 128u;
+@compute @workgroup_size(256)
+fn dist_chain_copy(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let e = dmeta[DIST_LIST + (dbatch.off + dbatch.count) * 2u];
+    if (dist_region_at(e).z <= dist_region_at(e).x) { return; }
+    let rect = dgeo_at(e, 1u);
+    let cw = u32(max(rect.z - rect.x, 0.0));
+    let cn = cw * u32(max(rect.w - rect.y, 0.0));
+    for (var i = wg.x * 256u + li; i < cn; i = i + DIST_CHAIN_GROUPS * 256u) {
+        let x = dist_texel(e, vec2<u32>(i % cw, i / cw));
+        if (x.z > 0) { dcopy[u32(x.y * 256 + x.x)] = dist_copy_value(e, x.xy); }
+    }
+}
+
+// Then the fan over the region from the copy, the pixels it misses kept (as dist_taps keeps them).
+@compute @workgroup_size(256)
+fn dist_chain_fan(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let e = dmeta[DIST_LIST + (dbatch.off + dbatch.count) * 2u];
+    let r = dist_region_at(e);
+    let rw = u32(max(r.z - r.x, 0));
+    let rn = rw * u32(max(r.w - r.y, 0));
+    for (var i = wg.x * 256u + li; i < rn; i = i + DIST_CHAIN_GROUPS * 256u) {
+        let p = dist_region_px(e, vec2<u32>(i % rw, i / rw));
+        let f = dist_fan_at(e, p.xy);
+        if (f.on) {
+            let s = f.s;
+            let t = DistSample(s.at & vec4<u32>(0xffffu), s.f);
+            dist_px_put(e, p, dist_fan_blend(f, dist_slot_sample(0u, t), dist_px_color(p.xy)), f, dist_px_depth(p.xy));
+        } else {
+            dist_px_keep(p);
+        }
+    }
+}
+
 // The tap way, after every DIST_SLOTS repeats and after the last: their fans over the region, from the kept copies.
 @compute @workgroup_size(8, 8)
 fn dist_fold(@builtin(global_invocation_id) g: vec3<u32>) {
