@@ -1,6 +1,7 @@
 -- Dynamis by zone id: the time extensions (each a key item and the spots of the monsters that give it), the
--- spawn spots of the notorious monsters that drop 100-piece currency (none a ??? spawns), and each monster's
--- main job by name. Generated from the server data; regenerate rather than edit.
+-- spawn spots of the notorious monsters that drop 100-piece currency (none a ??? spawns) with their respawn
+-- time in seconds, and each monster's main job by name. Generated from the server data; regenerate rather than
+-- edit.
 return {
   [185] = {
     extensions = {
@@ -21,9 +22,9 @@ return {
       } },
     },
     nms = {
-      { id = 17535006, name = "Reapertongue Gadgquok", at = { x = 109.3, y = 0.7, z = 77.7 } },
-      { id = 17535032, name = "Wyrmgnasher Bjakdek", at = { x = 91.1, y = -6.7, z = -10.8 } },
-      { id = 17535044, name = "Voidstreaker Butchnotch", at = { x = -2.6, y = 1.8, z = -20.5 } },
+      { id = 17535006, name = "Reapertongue Gadgquok", at = { x = 109.3, y = 0.7, z = 77.7 }, respawn = 900 },
+      { id = 17535032, name = "Wyrmgnasher Bjakdek", at = { x = 91.1, y = -6.7, z = -10.8 }, respawn = 900 },
+      { id = 17535044, name = "Voidstreaker Butchnotch", at = { x = -2.6, y = 1.8, z = -20.5 }, respawn = 900 },
     },
     jobs = {
       ["Arch Overlord Tombstone"] = "rdm",
@@ -79,10 +80,10 @@ return {
       } },
     },
     nms = {
-      { id = 17539143, name = "GuNhi Noondozer", at = { x = 31.3, y = -1.2, z = -84.3 } },
-      { id = 17539147, name = "ZeVho Fallsplitter", at = { x = 2.0, y = 0.0, z = -24.0 } },
-      { id = 17539188, name = "GiPha Manameister", at = { x = 33.8, y = 2.5, z = 19.0 } },
-      { id = 17539190, name = "KoDho Cannonball", at = { x = 59.7, y = -0.5, z = -17.6 } },
+      { id = 17539143, name = "GuNhi Noondozer", at = { x = 31.3, y = -1.2, z = -84.3 }, respawn = 1200 },
+      { id = 17539147, name = "ZeVho Fallsplitter", at = { x = 2.0, y = 0.0, z = -24.0 }, respawn = 900 },
+      { id = 17539188, name = "GiPha Manameister", at = { x = 33.8, y = 2.5, z = 19.0 }, respawn = 900 },
+      { id = 17539190, name = "KoDho Cannonball", at = { x = 59.7, y = -0.5, z = -17.6 }, respawn = 900 },
     },
     jobs = {
       ["Arch GuDha Effigy"] = "blm",
@@ -133,10 +134,10 @@ return {
       } },
     },
     nms = {
-      { id = 17543294, name = "Haa Pevi the Stentorian", at = { x = 48.4, y = -7.6, z = -52.5 } },
-      { id = 17543345, name = "Loo Hepe the Eyepiercer", at = { x = 113.0, y = -7.7, z = 114.0 } },
-      { id = 17543357, name = "Wuu Qoho the Razorclaw", at = { x = 114.4, y = -11.2, z = 152.6 } },
-      { id = 17543375, name = "Xoo Kaza the Solemn", at = { x = 101.9, y = -12.6, z = 201.0 } },
+      { id = 17543294, name = "Haa Pevi the Stentorian", at = { x = 48.4, y = -7.6, z = -52.5 }, respawn = 900 },
+      { id = 17543345, name = "Loo Hepe the Eyepiercer", at = { x = 113.0, y = -7.7, z = 114.0 }, respawn = 900 },
+      { id = 17543357, name = "Wuu Qoho the Razorclaw", at = { x = 114.4, y = -11.2, z = 152.6 }, respawn = 900 },
+      { id = 17543375, name = "Xoo Kaza the Solemn", at = { x = 101.9, y = -12.6, z = 201.0 }, respawn = 900 },
     },
     jobs = {
       ["Arch Tzee Xicu Idol"] = "blm",
@@ -669,9 +670,9 @@ return {
       } },
     },
     nms = {
-      { id = 16937051, name = "Stcemqestcint", at = { x = 504.3, y = -7.9, z = 100.1 } },
-      { id = 16937077, name = "Nantina", at = { x = 455.5, y = -15.6, z = 198.8 } },
-      { id = 16937100, name = "Fairy Ring", at = { x = 548.0, y = -16.4, z = 353.2 } },
+      { id = 16937051, name = "Stcemqestcint", at = { x = 504.3, y = -7.9, z = 100.1 }, respawn = 900 },
+      { id = 16937077, name = "Nantina", at = { x = 455.5, y = -15.6, z = 198.8 }, respawn = 900 },
+      { id = 16937100, name = "Fairy Ring", at = { x = 548.0, y = -16.4, z = 353.2 }, respawn = 900 },
     },
     jobs = {
       ["Avatar Idol"] = "blm",
@@ -780,10 +781,10 @@ return {
       } },
     },
     nms = {
-      { id = 16941364, name = "Stihi", at = { x = 61.0, y = -18.7, z = 143.1 } },
-      { id = 16941365, name = "Barong", at = { x = -91.9, y = -1.6, z = -176.1 } },
-      { id = 16941366, name = "Alklha", at = { x = 198.2, y = -12.1, z = 99.9 } },
-      { id = 16941367, name = "Aitvaras", at = { x = 196.7, y = -8.1, z = 17.8 } },
+      { id = 16941364, name = "Stihi", at = { x = 61.0, y = -18.7, z = 143.1 }, respawn = 900 },
+      { id = 16941365, name = "Barong", at = { x = -91.9, y = -1.6, z = -176.1 }, respawn = 900 },
+      { id = 16941366, name = "Alklha", at = { x = 198.2, y = -12.1, z = 99.9 }, respawn = 900 },
+      { id = 16941367, name = "Aitvaras", at = { x = 196.7, y = -8.1, z = 17.8 }, respawn = 900 },
     },
     jobs = {
       ["Avatar Idol"] = "blm",
@@ -916,9 +917,9 @@ return {
       } },
     },
     nms = {
-      { id = 16945287, name = "Scolopendra", at = { x = -264.1, y = -3.7, z = 23.3 } },
-      { id = 16945320, name = "Stringes", at = { x = -30.2, y = -20.6, z = 260.2 } },
-      { id = 16945381, name = "Suttung", at = { x = -539.1, y = -10.3, z = 411.1 } },
+      { id = 16945287, name = "Scolopendra", at = { x = -264.1, y = -3.7, z = 23.3 }, respawn = 900 },
+      { id = 16945320, name = "Stringes", at = { x = -30.2, y = -20.6, z = 260.2 }, respawn = 900 },
+      { id = 16945381, name = "Suttung", at = { x = -539.1, y = -10.3, z = 411.1 }, respawn = 900 },
     },
     jobs = {
       ["Antaeus"] = "rng",

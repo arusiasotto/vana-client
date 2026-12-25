@@ -820,26 +820,26 @@
       "files": [
         {
           "path": "init.lua",
-          "sha256": "7e91f41ea92b20cb2c768307a97158ac7470887b747a7a25a8848ed975257922",
-          "size": 11792,
+          "sha256": "4d7c0e4318e2aee4b6a5ffcf18cec2ed2c2af92239aa972bc93f147bcaa217dd",
+          "size": 12976,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/init.lua"
         },
         {
           "path": "mod.toml",
-          "sha256": "7e89e753e849657434c25bd5063475b45eda08063bf269a957a746eef5a2943c",
-          "size": 1420,
+          "sha256": "a35baa023178bd6696699dd8da0075386755917861c881707e3f166ec4fa17df",
+          "size": 1465,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/mod.toml"
         },
         {
           "path": "src/data.lua",
-          "sha256": "bcd863303d78fceee7d108e77ba3ff1baf4fabe23b569e761519b699ed6e3414",
-          "size": 50791,
+          "sha256": "37076a61229846c064041479b0a1c85100da42299930700685308dedfd7c69a0",
+          "size": 51145,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/data.lua"
         },
         {
           "path": "src/route.lua",
-          "sha256": "3493f184ab5a08987438afb5d946b1be0c7cd370ffd6e74de05129136151a2d8",
-          "size": 12844,
+          "sha256": "43b3266cca2a71fc7be26285c779115e660693eb21e5fbb185d24b860f1fdc78",
+          "size": 13293,
           "url": "https://raw.githubusercontent.com/lenonk/vana-client/master/crates/vana-client/assets/mods/dynamis-gps/src/route.lua"
         },
         {
@@ -852,7 +852,7 @@
       "id": "dynamis-gps",
       "kind": "lua",
       "name": "Dynamis GPS",
-      "version": "1.1.0"
+      "version": "1.2.0"
     },
     {
       "authors": [],

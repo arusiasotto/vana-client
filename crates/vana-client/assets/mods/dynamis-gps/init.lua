@@ -1,7 +1,7 @@
 -- Dynamis GPS: a guide on the floor to the nearest time extension not yet got (its granule key item not held, its
 -- monster not seen defeated), else to the nearest notorious monster that drops 100-piece currency (none a ??? spawns)
--- not yet defeated, at their spawn spots; and what staggers the target. Zones without spawn data guide to the nearest
--- leader in sight.
+-- not down (defeated and not yet due to respawn), at their spawn spots; and what staggers the target. Zones without
+-- spawn data guide to the nearest leader in sight. No new route is planned while engaged.
 
 local DATA = require("src.data")
 local route = require("src.route")
@@ -15,16 +15,18 @@ local ROUND = 3 -- the ribbon's corner radius
 local EDGE = 0.35 -- each sample takes the highest floor this far before and after it
 local OFF = 3 -- yalms off the route (across) before it is planned again
 local SWITCH = 0.8 -- another goal is taken once this much nearer than the current one
-local SLICE = 0.001 -- seconds of route search a frame
+local SLICE = 0.0005 -- seconds of route search a frame (checked after each node)
 local LEADER = { "leader$", "commander$", "general$" }
 local TYPE_COLOUR = { ja = { 120, 230, 120, 255 }, ws = { 255, 160, 80, 255 }, magic = { 140, 175, 255, 255 },
   any = { 235, 235, 235, 255 } }
 
 local zone, info
-local done, killed = {}, {} -- extension index -> true; monster id -> true (this run)
+local done, killed = {}, {} -- extension index -> true; monster id -> the clock when seen defeated (this run)
 local goal, search, path, planned_at, last_plan = nil, nil, nil, nil, -1
 local lost = false -- no route point in a straight walk from us: plan again
 local drawn, last_draw, last_pick, badge, clock = {}, -1, -1, nil, 0
+local drawn_for -- where we and the goal were at the last drawing, and its route
+local floors = {} -- the ribbon's floor samples for the current route, by place
 
 local function colour()
   local c = settings.get("colour") or {}
@@ -38,7 +40,7 @@ end
 
 local function clear_drawing()
   for id in pairs(drawn) do draw.remove(id) end
-  drawn = {}
+  drawn, drawn_for = {}, nil
 end
 
 local function reset(z)
@@ -46,6 +48,7 @@ local function reset(z)
   info = stagger.index(DATA[z])
   done, killed = {}, {}
   goal, search, path, planned_at = nil, nil, nil, nil
+  floors = {}
   clear_drawing()
 end
 
@@ -54,18 +57,20 @@ local function dead(e)
 end
 
 -- Every goal still open: {key, at, label}; the extensions while any is left, else the notorious monsters.
+-- `respawn` (seconds): a defeated monster is a goal again once due, or once seen alive.
 local function candidates()
   local live = {}
   for _, e in ipairs(game.entities({ kinds = { "mob" } }) or {}) do live[e.id] = e end
   local held = {}
   for _, k in ipairs(game.key_items() or {}) do held[k] = true end
   local out = {}
-  local function spot(s, label)
+  local function spot(s, label, respawn)
     local e = live[s.id]
     if e and dead(e) then
-      killed[s.id] = true
+      killed[s.id] = killed[s.id] or clock
       return
     end
+    if respawn and killed[s.id] and (e or clock - killed[s.id] >= respawn) then killed[s.id] = nil end
     if not killed[s.id] then
       out[#out + 1] = { key = s.id, at = e and e.pos or s.at, label = label }
     end
@@ -80,7 +85,7 @@ local function candidates()
     end
   end
   if #out > 0 then return out end
-  for _, nm in ipairs(info.nms or {}) do spot(nm, nm.name) end
+  for _, nm in ipairs(info.nms or {}) do spot(nm, nm.name, nm.respawn) end
   if #out > 0 or #(info.nms or {}) > 0 then return out end
   -- No spawn data: the leaders in sight.
   for _, e in pairs(live) do
@@ -176,7 +181,13 @@ local function samples(pts, len)
       -- The highest floor about the point (y down): over a stair's edges, not through its risers.
       local top
       for _, o in ipairs({ -1, 0, 1 }) do
-        local f = game.floor(p.x + ux * o, p.z + uz * o, p.y)
+        local x, z = p.x + ux * o, p.z + uz * o
+        local key = ("%.2f %.2f %.1f"):format(x, z, p.y)
+        local f = floors[key]
+        if f == nil then
+          f = game.floor(x, z, p.y) or false
+          floors[key] = f
+        end
         if f and math.abs(f - p.y) < 1.5 and (not top or f < top) then top = f end
       end
       p.y = top or p.y
@@ -248,6 +259,14 @@ local function draw_guide(me, now_t)
     if not now[id] then draw.remove(id) end
   end
   drawn, last_draw = now, now_t
+  drawn_for = { me = me, at = at, path = path }
+end
+
+-- Whether anything the drawing shows has moved since it was made.
+local function moved(me)
+  local d = drawn_for
+  if not d or d.path ~= path then return true end
+  return across(d.me, me) > 0.05 or math.abs(d.me.y - me.y) > 0.05 or across(d.at, goal.at) > 0.05
 end
 
 local function guide(now_t)
@@ -265,18 +284,19 @@ local function guide(now_t)
     if next(drawn) then clear_drawing() end
     return
   end
-  if planned_at ~= goal.key or (search.done and stale(me, now_t)) then plan(me, now_t) end
+  -- While fighting, the way you move is no reason to plan again (a new goal is).
+  if planned_at ~= goal.key or (p.status ~= 1 and search.done and stale(me, now_t)) then plan(me, now_t) end
   if search and not search.done then
     local t0 = os.clock()
     repeat
-      route.step(search, 8)
+      route.step(search, 1)
     until search.done or os.clock() - t0 >= SLICE
     if search.done then
-      path = search.path
+      path, floors = search.path, {}
       last_draw = -1
     end
   end
-  if now_t - last_draw >= 0.1 then draw_guide(me, now_t) end
+  if last_draw < 0 or (now_t - last_draw >= 0.1 and moved(me)) then draw_guide(me, now_t) end
 end
 
 local function hint()
@@ -310,7 +330,7 @@ events.on("frame", function(dt)
 end)
 
 events.on("battle_message", function(_, target, message)
-  if DEFEATED[message] then killed[target] = true end
+  if DEFEATED[message] then killed[target] = clock end
 end)
 
 events.on("zone_change", function(z) reset(z) end)

@@ -139,57 +139,45 @@ local function wall_at(env, p, ux, uz)
   return h and h.distance
 end
 
--- The grid route resampled at most a yalm apart, each point on the floor found from the one before.
-local function dense(env, path)
-  local out = { path[1] }
-  for k = 2, #path do
-    local a, b = path[k - 1], path[k]
-    local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
-    for j = 1, n do
-      local t = j / n
-      local q = { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t }
-      if j < n then
-        local f = env.floor(q.x, q.z, out[#out].y)
-        if f and math.abs(f - q.y) <= M.CLIMB then q.y = f end
-      else
-        q.y = b.y
-      end
-      out[#out + 1] = q
+-- Grid leg a..b resampled at most a yalm apart onto `out`, each point on the floor found from the one before.
+local function dense_leg(env, out, a, b)
+  local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+  for j = 1, n do
+    local t = j / n
+    local q = { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t }
+    if j < n then
+      local f = env.floor(q.x, q.z, out[#out].y)
+      if f and math.abs(f - q.y) <= M.CLIMB then q.y = f end
+    else
+      q.y = b.y
     end
+    out[#out + 1] = q
   end
-  return out
 end
 
--- Each inner point moved across the route to the middle between the walls beside it (stairs, streets, doors), or out
+-- Inner point i moved across the route to the middle between the walls beside it (stairs, streets, doors), or out
 -- to KEEP from a wall on one side only; kept where it is when there is no floor near the new place. Also how near a
--- straightened leg must pass each point.
-local function centred(env, path)
-  local out, tol = { path[1] }, { math.huge }
-  for i = 2, #path - 1 do
-    local p, a, b = path[i], path[math.max(1, i - 3)], path[math.min(#path, i + 3)]
-    local dx, dz = b.x - a.x, b.z - a.z
-    local l = math.sqrt(dx * dx + dz * dz)
-    local q, t = p, math.huge
-    if l > 1e-3 then
-      local ux, uz = -dz / l, dx / l
-      local dl, dr = wall_at(env, p, ux, uz), wall_at(env, p, -ux, -uz)
-      local shift, pin = 0, math.huge
-      if dl and dr then
-        shift, pin = (dl - dr) / 2, M.PIN
-      elseif dl and dl < M.KEEP then
-        shift, pin = dl - M.KEEP, M.OFFWALL
-      elseif dr and dr < M.KEEP then
-        shift, pin = M.KEEP - dr, M.OFFWALL
-      end
-      local x, z = p.x + ux * shift, p.z + uz * shift
-      local y = p.y
-      if math.abs(shift) > 0.05 then y = env.floor(x, z, p.y) end
-      if y and math.abs(y - p.y) <= 1 then q, t = { x = x, y = y, z = z }, pin end
-    end
-    out[#out + 1], tol[#tol + 1] = q, t
+-- straightened leg must pass it.
+local function centred_at(env, path, i)
+  local p, a, b = path[i], path[math.max(1, i - 3)], path[math.min(#path, i + 3)]
+  local dx, dz = b.x - a.x, b.z - a.z
+  local l = math.sqrt(dx * dx + dz * dz)
+  if l <= 1e-3 then return p, math.huge end
+  local ux, uz = -dz / l, dx / l
+  local dl, dr = wall_at(env, p, ux, uz), wall_at(env, p, -ux, -uz)
+  local shift, pin = 0, math.huge
+  if dl and dr then
+    shift, pin = (dl - dr) / 2, M.PIN
+  elseif dl and dl < M.KEEP then
+    shift, pin = dl - M.KEEP, M.OFFWALL
+  elseif dr and dr < M.KEEP then
+    shift, pin = M.KEEP - dr, M.OFFWALL
   end
-  if #path > 1 then out[#out + 1], tol[#tol + 1] = path[#path], math.huge end
-  return out, tol
+  local x, z = p.x + ux * shift, p.z + uz * shift
+  local y = p.y
+  if math.abs(shift) > 0.05 then y = env.floor(x, z, p.y) end
+  if y and math.abs(y - p.y) <= 1 then return { x = x, y = y, z = z }, pin end
+  return p, math.huge
 end
 
 -- Whether the leg from raw[i] to raw[j] passes near enough every pinned point between them.
@@ -207,6 +195,8 @@ local function pinned(raw, tol, i, j)
   return true
 end
 
+-- The search is over: the grid route from the start to `last`, then (a step at a time, see refine) resampled and
+-- centred.
 local function finish(s, last, reached)
   local path, n = {}, last
   while n do
@@ -214,9 +204,28 @@ local function finish(s, last, reached)
     n = n.parent
   end
   if reached then path[#path + 1] = { x = s.to.x, y = s.to.y, z = s.to.z } end
-  s.raw, s.tol = centred(s.env, dense(s.env, path))
   s.reached = reached
-  s.path, s.anchor, s.ahead = { path[1] }, 1, 2
+  s.grid, s.leg, s.dense = path, 2, { path[1] }
+end
+
+-- One step of finishing: a grid leg resampled, or one point centred; at the end the straightening starts.
+local function refine(s)
+  if s.leg <= #s.grid then
+    dense_leg(s.env, s.dense, s.grid[s.leg - 1], s.grid[s.leg])
+    s.leg = s.leg + 1
+    return
+  end
+  local d = s.dense
+  if not s.cen then s.cen, s.ctol, s.ci = { d[1] }, { math.huge }, 2 end
+  if s.ci <= #d - 1 then
+    s.cen[s.ci], s.ctol[s.ci] = centred_at(s.env, d, s.ci)
+    s.ci = s.ci + 1
+    return
+  end
+  if #d > 1 then s.cen[#s.cen + 1], s.ctol[#s.ctol + 1] = d[#d], math.huge end
+  s.raw, s.tol = s.cen, s.ctol
+  s.grid, s.dense, s.cen, s.ctol = nil, nil, nil, nil
+  s.path, s.anchor, s.ahead = { s.raw[1] }, 1, 2
 end
 
 -- One test of the straightening: extend the leg from the anchor while it walks clear, else end it at the last point
@@ -317,6 +326,9 @@ function M.step(s, budget)
       pull(s)
       budget = budget - 1
       if s.done then return true end
+    elseif s.grid then
+      refine(s)
+      budget = budget - 1
     elseif #s.heap == 0 then
       finish(s, s.best, false)
     else
