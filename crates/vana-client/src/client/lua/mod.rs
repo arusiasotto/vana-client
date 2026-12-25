@@ -5300,6 +5300,20 @@ impl Host {
         }
     }
 
+    /// The `n` mods taking the most time a frame on average: "id avg / peak ms".
+    pub(super) fn slowest(&self, n: usize) -> Vec<String> {
+        let mut v: Vec<(f32, String)> = self
+            .vms
+            .iter()
+            .map(|v| {
+                let st = v.st.borrow();
+                (st.stats.avg, format!("{} {:.2} / {:.1} ms", v.manifest.id, st.stats.avg, st.stats.peak))
+            })
+            .collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0));
+        v.into_iter().take(n).map(|x| x.1).collect()
+    }
+
     /// F12's lines: each mod's time a frame (average and peak, ms), calls over the soft cap, memory, errors.
     pub(super) fn debug_lines(&self) -> Vec<String> {
         self.vms

@@ -70,6 +70,8 @@ pub struct Perf {
     /// The frame limit and present mode, for the overlay.
     pub limit: String,
     log: bool,
+    /// VR: the busiest frame since [`Perf::take_worst`] (CPU time, the acquire wait left out), its spans and notes.
+    worst_frame: Option<(Duration, String)>,
 }
 
 impl Default for Perf {
@@ -96,6 +98,7 @@ impl Default for Perf {
             counts: Counts::default(),
             limit: String::new(),
             log,
+            worst_frame: None,
         }
     }
 }
@@ -118,8 +121,17 @@ impl Perf {
         self.written += crate::render::WRITTEN.swap(0, Ordering::Relaxed);
         let gap = self.last_start.map_or(Duration::ZERO, |l| start.saturating_duration_since(l));
         self.last_start = Some(start);
-        let notes =
-            if self.log { NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default() } else { Vec::new() };
+        let notes = if ON.load(Ordering::Relaxed) {
+            NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if self.worst_frame.as_ref().is_none_or(|w| busy > w.0) && ON.load(Ordering::Relaxed) {
+            let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+            let spans: Vec<String> = SPANS.iter().zip(this).map(|(s, d)| format!("{s} {:.1}", ms(d))).collect();
+            let what = if notes.is_empty() { String::new() } else { format!("; {}", notes.join("; ")) };
+            self.worst_frame = Some((busy, format!("{:.1} ms busy ({}{what})", ms(busy), spans.join(", "))));
+        }
         self.worst_gap = self.worst_gap.max(gap);
         if self.log && (gap > self.spike || busy > self.spike) {
             self.spikes += 1;
@@ -174,6 +186,16 @@ impl Perf {
             self.spikes = 0;
             self.worst_gap = Duration::ZERO;
         }
+    }
+
+    /// Notes on without FFXI_PERF (VR, for the slow frames' line).
+    pub fn notes_on(&self, on: bool) {
+        ON.store(on || self.log, Ordering::Relaxed);
+    }
+
+    /// VR: the slowest frame since the last call, as a line.
+    pub fn take_worst(&mut self) -> Option<String> {
+        self.worst_frame.take().map(|w| w.1)
     }
 
     /// Overlay lines.

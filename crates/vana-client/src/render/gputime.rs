@@ -39,6 +39,8 @@ pub struct GpuTime {
     /// The first window went to the log; with FFXI_PERF every window does.
     logged: bool,
     log_all: bool,
+    /// The slowest frame since [`GpuTime::take_worst`]: its total and stages.
+    worst: Option<(f32, String)>,
 }
 
 impl GpuTime {
@@ -86,6 +88,7 @@ impl GpuTime {
             total: 0.0,
             logged: false,
             log_all: std::env::var_os("FFXI_PERF").is_some(),
+            worst: None,
         })
     }
 
@@ -154,14 +157,30 @@ impl GpuTime {
         if ticks.len() != labels.len() {
             return;
         }
+        let mut frame: Vec<(&'static str, f32)> = Vec::new();
         for i in 1..ticks.len() {
             let ms = ticks[i].saturating_sub(ticks[i - 1]) as f64 * self.period / 1e6;
             match self.sums.iter_mut().find(|(l, _)| *l == labels[i]) {
                 Some(s) => s.1 += ms,
                 None => self.sums.push((labels[i], ms)),
             }
+            match frame.iter_mut().find(|(l, _)| *l == labels[i]) {
+                Some(s) => s.1 += ms as f32,
+                None => frame.push((labels[i], ms as f32)),
+            }
+        }
+        let total: f32 = frame.iter().map(|(_, v)| v).sum();
+        if self.worst.as_ref().is_none_or(|w| total > w.0) {
+            let parts: Vec<String> =
+                frame.iter().filter(|(_, v)| *v >= 0.05).map(|(l, v)| format!("{l} {v:.2}")).collect();
+            self.worst = Some((total, format!("{total:.2} ms ({})", parts.join(", "))));
         }
         self.frames += 1;
+    }
+
+    /// The slowest frame since the last call, as a line.
+    pub fn take_worst(&mut self) -> Option<String> {
+        self.worst.take().map(|w| w.1)
     }
 
     /// The overlay line: total, then each stage over 0.05 ms.

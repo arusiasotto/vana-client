@@ -20515,6 +20515,7 @@ impl App {
             match xr.begin_frame() {
                 Ok(v) => {
                     let paced = xr.running();
+                    self.perf.notes_on(paced);
                     if let Some((fps, hz, missed)) = xr.rate() {
                         let gpu = self.gpu_time.as_ref().map_or("?".into(), |t| format!("{:.1}", t.total));
                         let (cpu, [update, ui, _, actors, encode, _]) = (self.perf.cpu_ms, self.perf.span_ms);
@@ -20541,6 +20542,30 @@ impl App {
                                 r[5],
                                 r[6],
                                 r[2]
+                            );
+                        }
+                        // Displays missed: the window's busiest CPU frame and slowest GPU frame, the costliest mods
+                        // and the most numerous effects.
+                        let cpu_w = self.perf.take_worst();
+                        let gpu_w = self.gpu_time.as_mut().and_then(|t| t.take_worst());
+                        if missed > 0 {
+                            let (mods, fx) = match &self.phase {
+                                Phase::World(w) => (
+                                    w.lua.slowest(3).join(", "),
+                                    w.effects
+                                        .census()
+                                        .into_iter()
+                                        .take(5)
+                                        .map(|(n, k)| format!("{n} x{k}"))
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                ),
+                                _ => Default::default(),
+                            };
+                            log::info!(
+                                "VR: worst frames: cpu {}; gpu {}; mods: {mods}; effects: {fx}",
+                                cpu_w.unwrap_or_else(|| "?".into()),
+                                gpu_w.unwrap_or_else(|| "?".into())
                             );
                         }
                     }
