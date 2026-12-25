@@ -18,6 +18,11 @@
     Offscreen, file 3249 in the courtyard with the eye on the rampart turned away (2310 x 2356): 49 runs -> 14,
     154 of 266 hazes put off; the court, far, rampart and Fire III checks unchanged pixel for pixel.
   - A hinted-hidden element counts as small whatever its size estimate.
+  - A region over 65536 pixels is not scanned: dist_vis gives each element one workgroup, which walks the region
+    until a pixel passes, so a big hidden region took it through every pixel. In the user's VR run, frames with
+    12..26 hazes (effects about the player, the eye inside them) spent 35..72 ms there. Such an element counts as
+    seen: drawn the usual way (over 128 workgroups), never hinted hidden. Pixel for pixel the same in the Fire
+    III, courtyard, far and rampart checks.
 - dist_lead: a batch first in its run does its leading hidden stretch (copies and kept copies) over 256 workgroups
   of 256 lanes, one 16x16 tile of the stretch's copy rectangles each, instead of in dist_batch's one workgroup.
   - Each workgroup flags the elements whose rectangle meets its tile and whose diamond may cover it (a conservative

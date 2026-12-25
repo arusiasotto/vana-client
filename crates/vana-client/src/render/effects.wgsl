@@ -2476,7 +2476,8 @@ var<workgroup> wseen: atomic<u32>;
 
 // Before a batch, a workgroup an element: its region, and whether its fan passes the depth test anywhere (16.y, and
 // the next frame's hint). One that does not never will in the batch (the fans before it only bring the depth nearer):
-// it draws nothing.
+// it draws nothing. A region over DIST_VIS_SCAN pixels is not scanned (too slow for one workgroup): it counts as seen.
+const DIST_VIS_SCAN: u32 = 65536u;
 @compute @workgroup_size(256)
 fn dist_vis(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let e = dmeta[DIST_LIST + (dbatch.off + wg.x) * 2u];
@@ -2489,13 +2490,14 @@ fn dist_vis(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_inde
     let r = dist_region_at(e);
     let rw = u32(max(r.z - r.x, 0));
     let rn = rw * u32(max(r.w - r.y, 0));
-    for (var i = li; i < rn; i = i + 256u) {
+    let big = rn > DIST_VIS_SCAN;
+    for (var i = li; i < select(rn, 0u, big); i = i + 256u) {
         if (atomicLoad(&wseen) != 0u) { break; }
         if (dist_fan_at(e, dist_region_px(e, vec2<u32>(i % rw, i / rw)).xy).on) { atomicStore(&wseen, 1u); }
     }
     workgroupBarrier();
     if (li == 0u) {
-        let seen = atomicLoad(&wseen);
+        let seen = select(atomicLoad(&wseen), 1u, big);
         dgeo[e * DIST_GEO + 16u].y = f32(seen);
         let serial = dels[e * E_WORDS + E_SERIAL];
         // Hidden: live and off the screen (no region), or on it with no pixel passing the depth test.
