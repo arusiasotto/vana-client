@@ -1700,7 +1700,7 @@ const VR_LOCK_MIN: f32 = 1.0;
 
 /// VR (ours): the lock's eye orbits the player, never passing through or in front of it: it turns toward the retail
 /// cone on the far side from the target (or the nearest yaw to it with room, a wall behind), eased and at most
-/// VR_LOCK_TURN, and looks level over the player (a target above or below never tilts the view).
+/// VR_LOCK_TURN, and looks at the player (a target above or below never tilts the view).
 fn vr_lock_camera(w: &mut World, ticks: f32, turn: f32, rise: f32, me: Vec3, p: Vec3, tpos: Vec3) {
     let mut c = w.cam;
     // A ray from the player (y - 1, as the retail lock's) to the eye: how far out the eye has room at a yaw.
@@ -1781,7 +1781,9 @@ fn vr_lock_eye(
     let reach = r0.clamp(near, far).min(room(at, far, h).max(VR_LOCK_MIN));
     let r = r0 + (reach - r0) * k;
     let dir = Vec3::new(at.cos(), 0.0, at.sin());
-    (p + dir * r + Vec3::new(0.0, h, 0.0), p - dir * (d / 2.0).max(1.0))
+    // The look on the player: VR draws the eye along look -> eye by the zoom, which must close in on the player, not
+    // run through it to a point beyond.
+    (p + dir * r + Vec3::new(0.0, h, 0.0), p)
 }
 
 /// FUN_100a6210: locked movement relative to the target. Side input circles it at the same radius,
@@ -1824,8 +1826,10 @@ mod tests {
             let r = Vec3::new(e.x, 0.0, e.z).length();
             assert!(step <= r * super::VR_LOCK_TURN * tick / 60.0 + 0.05, "frame {k}: moved {step} at r {r}");
             assert!(r > 1.0, "frame {k}: the eye came to the player ({r})");
-            // The look over the player, away from the eye.
-            assert!(toward(look, e) < -0.99, "frame {k}: look {look} eye {e}");
+            // The look on the player, so the zoom (0.5 at the least) draws the eye nearer it, never into it.
+            assert_eq!(look, p, "frame {k}");
+            let drawn = look + (e - look) * 0.5;
+            assert!(Vec3::new(drawn.x, 0.0, drawn.z).length() > 1.0, "frame {k}: zoomed in to {drawn}");
             last = e;
             if toward(new, e) < -0.9 && frames == 0 {
                 frames = k;
