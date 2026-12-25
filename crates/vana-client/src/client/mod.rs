@@ -19861,6 +19861,7 @@ impl App {
             stereo_drawn: false,
             eye_cams: None,
             vr_jitter,
+            late_drawn: [0; 2],
         }
     }
 
@@ -20377,7 +20378,9 @@ impl App {
     ) {
         let (shoot, script_shot, game_shot) = shots;
         let [t0, m_update, m_ui] = times;
-        let FrameGpu { frame, mut encoder, mut gpu_time, m_acquire, m_actors, counts, stereo_drawn, .. } = g;
+        let FrameGpu {
+            frame, mut encoder, mut gpu_time, m_acquire, m_actors, counts, stereo_drawn, late_drawn, ..
+        } = g;
         // VR: a script's shot is the left eye's whole picture, not the window's.
         let eye =
             self.stereo.as_ref().filter(|_| stereo_drawn && !game_shot).and_then(|t| t.frames()).map(|f| f[0].clone());
@@ -20409,6 +20412,12 @@ impl App {
                 buf
             });
         if let Some(t) = gpu_time.as_mut() {
+            let r = self.effects_gpu.as_ref().map_or([0; 7], |e| e.reads);
+            t.tag(format!(
+                "hazes {} in {} runs, {} alone, {} put off; effect scene reads {}; among the effects {} faded and {} \
+                 refracting actors",
+                r[0], r[3], r[5], r[6], r[2], late_drawn[0], late_drawn[1]
+            ));
             t.finish(&mut encoder);
         }
         self.xr_draw(&gfx.gpu, &mut encoder, &frame.texture, stereo_drawn);
@@ -20548,6 +20557,10 @@ impl App {
                         // and the most numerous effects.
                         let cpu_w = self.perf.take_worst();
                         let gpu_w = self.gpu_time.as_mut().and_then(|t| t.take_worst());
+                        #[cfg(target_os = "linux")]
+                        let others = crate::render::gputime::other_users().unwrap_or_else(|| "?".into());
+                        #[cfg(not(target_os = "linux"))]
+                        let others = "?";
                         if missed > 0 {
                             let (mods, fx) = match &self.phase {
                                 Phase::World(w) => (
@@ -20563,7 +20576,7 @@ impl App {
                                 _ => Default::default(),
                             };
                             log::info!(
-                                "VR: worst frames: cpu {}; gpu {}; mods: {mods}; effects: {fx}",
+                                "VR: worst frames: cpu {}; gpu {}; mods: {mods}; effects: {fx}; other GPU users (5 s): {others}",
                                 cpu_w.unwrap_or_else(|| "?".into()),
                                 gpu_w.unwrap_or_else(|| "?".into())
                             );
@@ -20769,6 +20782,8 @@ struct FrameGpu {
     eye_cams: Option<Vec<crate::render::stereo::View>>,
     /// VR Upscaler (temporal): each view's jitter and the upscaler's kind (None: not this frame).
     vr_jitter: Option<([glam::Vec2; crate::render::stereo::MAX_VIEWS], u32)>,
+    /// Faded and refracting actors drawn among the effects this frame (the GPU time's worst frame).
+    late_drawn: [u32; 2],
 }
 
 /// What the world's frame uses of the app besides the world, borrowed beside it: its steps take the world and its
@@ -22530,6 +22545,9 @@ fn draw_effects(
             .map(|(k, a)| (a.sort_key(&cam_view), Late::Refract(a, k))),
     );
     late.sort_by(|x, y| y.0.total_cmp(&x.0));
+    for l in &late {
+        fg.late_drawn[matches!(l.1, Late::Refract(..)) as usize] += 1;
+    }
     let late_one = |r: &mut ZoneRenderer, enc: &mut wgpu::CommandEncoder, l: &Late| match *l {
         Late::Faded(a, k) => r.render_faded_one(&gfx.gpu, enc, &scene_raw, &scene_depth, a, k),
         Late::Refract(a, k) => {
@@ -22676,6 +22694,7 @@ fn draw_effects(
             fog,
             &keys,
             &mut |enc, i| late_one(&mut *r, enc, &late[i].1),
+            &mut |enc, l, keep| fg.gpu_time.as_mut().is_some_and(|t| t.mark_within(enc, l, keep)),
         );
         fg.mark("fx draw");
     }

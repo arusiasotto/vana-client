@@ -1958,12 +1958,26 @@ impl EffectsGpu {
         fog_color: [f32; 3],
         fog: [f32; 2],
     ) {
-        self.draw_with_breaks(gpu, encoder, target, color_tex, fx, cam, clip, fog_color, fog, &[], &mut |_, _| {});
+        self.draw_with_breaks(
+            gpu,
+            encoder,
+            target,
+            color_tex,
+            fx,
+            cam,
+            clip,
+            fog_color,
+            fog,
+            &[],
+            &mut |_, _| {},
+            &mut |_, _, _| false,
+        );
     }
 
     /// As draw, with other transparent things in the sorted list: `breaks` are their keys (view depth, as the
     /// elements', back to front); before the first element nearer than break i, the pass ends, `on_break(encoder, i)`
     /// draws it, and a new pass goes on. Returns how many breaks it ran (the caller draws the rest, all nearer).
+    /// `mark(encoder, stage, keep)` writes a GPU time mark between passes when `keep` more still fit (F12).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_with_breaks(
         &mut self,
@@ -1978,6 +1992,7 @@ impl EffectsGpu {
         fog: [f32; 2],
         breaks: &[f32],
         on_break: &mut dyn FnMut(&mut wgpu::CommandEncoder, usize),
+        mark: &mut dyn FnMut(&mut wgpu::CommandEncoder, &'static str, u32) -> bool,
     ) -> usize {
         if self.draw_group.is_none() || (self.count == 0 && fx.trails.iter().all(|t| t.is_none())) {
             return 0;
@@ -2291,6 +2306,7 @@ impl EffectsGpu {
         }
         // Hazes put off as hidden: their copies at the next run (or after the last element).
         let mut deferred: Vec<u32> = Vec::new();
+        mark(encoder, "fx prep", MARK_KEEP);
         let mut pass = new_pass(encoder);
         // Unknown modes keep the previous element's blend (additive before the first).
         let mut class = 2usize;
@@ -2304,7 +2320,11 @@ impl EffectsGpu {
             // Another transparent thing farther than this item: it goes first, outside the pass.
             while let Some(i) = break_before(breaks, next_break, key) {
                 drop(pass);
+                let timed = mark(encoder, "fx draw", MARK_KEEP);
                 on_break(encoder, i);
+                if timed {
+                    mark(encoder, "fx actors", 0);
+                }
                 next_break = i + 1;
                 pass = new_pass(encoder);
                 bound = None;
@@ -2373,6 +2393,7 @@ impl EffectsGpu {
                         continue;
                     }
                     drop(pass);
+                    let timed = mark(encoder, "fx draw", MARK_KEEP);
                     {
                         let mut cp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                             label: Some("effects dist"),
@@ -2443,6 +2464,9 @@ impl EffectsGpu {
                             }
                         }
                     }
+                    if timed {
+                        mark(encoder, "fx hazes", 0);
+                    }
                     pass = new_pass(encoder);
                     pass.set_bind_group(1, pg, &[]);
                     let it = &self.dist_iter;
@@ -2508,7 +2532,7 @@ impl EffectsGpu {
                     let Some(dc) = self.dist_copy.as_ref() else { continue };
                     self.reads[2] += 1;
                     drop(pass);
-                    if !squeeze(encoder) {
+                    if !timed_step(encoder, mark, "fx scene reads", &squeeze) {
                         pass = new_pass(encoder);
                         bound = None;
                         continue;
@@ -2531,7 +2555,7 @@ impl EffectsGpu {
                     }
                     self.reads[2] += 1;
                     drop(pass);
-                    if !squeeze(encoder) {
+                    if !timed_step(encoder, mark, "fx scene reads", &squeeze) {
                         pass = new_pass(encoder);
                         bound = None;
                         continue;
@@ -2554,7 +2578,7 @@ impl EffectsGpu {
                     let g = &dc.wrap;
                     self.reads[2] += 1;
                     drop(pass);
-                    if !squeeze(encoder) {
+                    if !timed_step(encoder, mark, "fx scene reads", &squeeze) {
                         pass = new_pass(encoder);
                         bound = None;
                         continue;
@@ -2675,6 +2699,7 @@ impl EffectsGpu {
         }
         if let (false, Some([_, ig, _])) = (deferred.is_empty(), dist_groups.as_ref()) {
             drop(pass);
+            let timed = mark(encoder, "fx draw", MARK_KEEP);
             {
                 let mut cp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("effects dist"),
@@ -2682,6 +2707,9 @@ impl EffectsGpu {
                 });
                 cp.set_bind_group(0, group, &[]);
                 self.dist_iter.flush(gpu, &mut cp, ig, &mut deferred);
+            }
+            if timed {
+                mark(encoder, "fx hazes", 0);
             }
             pass = new_pass(encoder);
         }
@@ -2695,6 +2723,24 @@ impl EffectsGpu {
         }
         next_break
     }
+}
+
+/// GPU time marks a paired one leaves for the rest of the frame.
+const MARK_KEEP: u32 = 24;
+
+/// `step` between two GPU time marks, the first ending the plain drawing before it.
+fn timed_step(
+    encoder: &mut wgpu::CommandEncoder,
+    mark: &mut dyn FnMut(&mut wgpu::CommandEncoder, &'static str, u32) -> bool,
+    label: &'static str,
+    step: &dyn Fn(&mut wgpu::CommandEncoder) -> bool,
+) -> bool {
+    let timed = mark(encoder, "fx draw", MARK_KEEP);
+    let r = step(encoder);
+    if timed {
+        mark(encoder, label, 0);
+    }
+    r
 }
 
 /// The next break (from `next`) farther than an item at `key`, if any: breaks are back to front, so it is `next`
