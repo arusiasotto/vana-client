@@ -1267,6 +1267,19 @@ fn on_our_level(w: &World, e: &super::Entity) -> bool {
     (e.server_y - w.pos.y).abs() <= LEVEL_SPAN
 }
 
+/// Ours: a clear line through the zone's collision from our head to the monster's head or middle (no zone loaded
+/// yet: seen).
+fn in_sight(w: &World, id: u32, e: &super::Entity) -> bool {
+    let Some(g) = w.ground.as_ref() else { return true };
+    let top = |id: u32| w.actors.get(&id).map_or(-1.5, |a| a.top);
+    sight_clear(g, w.pos + Vec3::new(0.0, top(w.my_id) * 0.9, 0.0), e.pos, top(id))
+}
+
+/// From `eye` to the head (0.85 of `top`, y down) or the middle of a model standing at `feet`.
+fn sight_clear(g: &super::ground::Ground, eye: Vec3, feet: Vec3, top: f32) -> bool {
+    [0.85, 0.5].iter().any(|k| g.raycast(eye, feet + Vec3::new(0.0, top * k, 0.0)).is_none())
+}
+
 fn asked_lately(w: &World) -> bool {
     w.closest.asked.is_some_and(|t| t.elapsed().as_secs_f32() < ASKED_SECS)
 }
@@ -1301,8 +1314,9 @@ fn closest(w: &World, skip: Option<u32>, why: Option<&str>) -> Option<u32> {
     let ours =
         |e: &super::Entity| ours(e.claim, |c| side.contains(&c), e.face != 0 && faces_us(e.face), e.motion.status);
     let dir = super::event::rad_of(w.net.me.lock().map_or(0, |m| m.dir));
-    let near =
-        w.entities.iter().filter(|&(&id, e)| Some(id) != skip && ours(e) && fightable(w, id, e) && on_our_level(w, e));
+    let near = w.entities.iter().filter(|&(&id, e)| {
+        Some(id) != skip && ours(e) && fightable(w, id, e) && on_our_level(w, e) && in_sight(w, id, e)
+    });
     let pick = front_first(w.pos, dir, near.map(|(&id, e)| (id, e.pos)));
     if let Some(why) = why {
         // Every monster in range, with what the pick looked at.
@@ -1312,7 +1326,7 @@ fn closest(w: &World, skip: Option<u32>, why: Option<&str>) -> Option<u32> {
             .filter(|(_, e)| e.mob && e.pos.distance(w.pos) <= CLOSEST_RANGE)
             .map(|(&id, e)| {
                 format!(
-                    "{id:#x} {:.1}y dy {:.1} claim {:#x} face {} hpp {} flags {} st {} untgt {} off {} model {} skip {} ours {} ok {}",
+                    "{id:#x} {:.1}y dy {:.1} claim {:#x} face {} hpp {} flags {} st {} untgt {} off {} model {} skip {} ours {} ok {} seen {}",
                     e.pos.distance(w.pos),
                     e.server_y - w.pos.y,
                     e.claim,
@@ -1326,6 +1340,7 @@ fn closest(w: &World, skip: Option<u32>, why: Option<&str>) -> Option<u32> {
                     Some(id) == skip,
                     ours(e),
                     fightable(w, id, e),
+                    in_sight(w, id, e),
                 )
             })
             .collect();
@@ -1435,16 +1450,17 @@ pub fn assist(w: &mut World, player: u32, target: u32) {
         closest_attack(w, c, "over the server's pick");
         return;
     }
-    // The server's auto-target on another level, with none on ours: let go rather than chase it.
+    // The server's auto-target on another level or out of sight, with none in sight on ours: let go rather than
+    // chase it.
     if player == w.my_id
         && target != 0
         && closest_on(w)
         && w.my_motion.status == 1
         && !asked_lately(w)
         && !letting_go(w)
-        && w.entities.get(&target).is_some_and(|e| e.mob && !on_our_level(w, e))
+        && w.entities.get(&target).is_some_and(|e| e.mob && !(on_our_level(w, e) && in_sight(w, target, e)))
     {
-        log::info!("0x058 assist {target:#x}: the server's auto-target on another level, let go");
+        log::info!("0x058 assist {target:#x}: the server's auto-target on another level or out of sight, let go");
         super::textcmd::act(w, (w.my_id, w.my_index), super::textcmd::cat::DISENGAGE, 0);
         asked(w);
         return;
@@ -1645,6 +1661,24 @@ pub fn locked_step(pos: Vec3, target: Vec3, fwd: f32, side: f32, dist: f32) -> V
 
 #[cfg(test)]
 mod tests {
+    /// A wall between us and a monster hides it; one beside the line, or a low one it stands above, does not.
+    #[test]
+    fn sight_through_walls() {
+        use glam::Vec3;
+        let wall = |z: f32, top: f32| {
+            ([Vec3::new(-3.0, 0.0, z), Vec3::new(3.0, 0.0, z), Vec3::new(3.0, top, z), Vec3::new(-3.0, top, z)], Vec3::Z)
+        };
+        let eye = Vec3::new(0.0, -1.6, 0.0);
+        let mob = Vec3::new(0.0, 0.0, 8.0);
+        let g = super::super::ground::tests::ground(&[wall(4.0, -4.0)]);
+        assert!(!super::sight_clear(&g, eye, mob, -2.0), "behind a wall");
+        assert!(super::sight_clear(&g, eye, Vec3::new(9.0, 0.0, 8.0), -2.0), "off to the side of the wall");
+        let low = super::super::ground::tests::ground(&[wall(4.0, -0.5)]);
+        assert!(super::sight_clear(&low, eye, mob, -2.0), "over a low wall");
+        let none = super::super::ground::tests::ground(&[]);
+        assert!(super::sight_clear(&none, eye, mob, -2.0), "nothing between");
+    }
+
     #[test]
     fn closest_candidates() {
         let side = |c: u32| c == 7;
