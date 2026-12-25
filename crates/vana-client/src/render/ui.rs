@@ -654,6 +654,15 @@ impl UiBatch {
         self.vertices.len()
     }
 
+    /// Turns the quads pushed from vertex `first` on by `angle` radians (clockwise on screen) about `origin`.
+    pub fn rotate_from(&mut self, first: usize, origin: [f32; 2], angle: f32) {
+        let (s, c) = angle.sin_cos();
+        for v in self.vertices.iter_mut().skip(first) {
+            let (x, y) = (v.pos[0] - origin[0], v.pos[1] - origin[1]);
+            v.pos = [origin[0] + x * c - y * s, origin[1] + x * s + y * c];
+        }
+    }
+
     /// Appends another batch's quads after this one's.
     pub fn append(&mut self, other: UiBatch) {
         let base = self.vertices.len() as u32;

@@ -2024,6 +2024,12 @@ impl GameUi {
         self.batch.vertex_count()
     }
 
+    /// Turns what was pushed since vertex `first` by `angle` radians (clockwise) about `origin` (VR: the marks kept
+    /// upright when the head tilts).
+    pub fn rotate_since(&mut self, first: usize, origin: [f32; 2], angle: f32) {
+        self.batch.rotate_from(first, origin, angle);
+    }
+
     /// Clips what is pushed next to (x, y, w, h); None ends it.
     pub fn clip(&mut self, clip: Option<[f32; 4]>) {
         self.batch.set_clip(clip);

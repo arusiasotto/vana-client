@@ -7,7 +7,7 @@ it, and sends both controllers 50 times a second while the steps run:
 
 Steps: HAND.FIELD=VALUE (hand left / right; fields a, b, trigger, squeeze, click, system: 0 / 1 or a value; stick:
 X,Y; aim: yaw,pitch in degrees, where the controller points; pos: X,Y,Z metres from the head's centre),
-head=X,Y,Z (the head moved that far from where it started, metres; the hands stay put), look=YAW,PITCH (the head
+head=X,Y,Z (the head moved that far from where it started, metres; the hands stay put), look=YAW,PITCH[,ROLL] (the head
 turned, degrees), wait:SECONDS.
 Both controllers are on, held at chest height in front, pointing ahead.
 """
@@ -28,11 +28,14 @@ SIZE = SIZE_HEAD + 2 * SIZE_HAND
 assert SIZE == 376, SIZE
 
 
-def quat(yaw, pitch):
-    """A rotation turning -Z by yaw (left positive) then pitch (up positive), as x, y, z, w."""
+def quat(yaw, pitch, roll=0.0):
+    """A rotation turning -Z by yaw (left positive) then pitch (up positive), then rolling about the view by roll
+    (left ear down positive), as x, y, z, w."""
     cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
     cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
-    return (cy * sp, sy * cp, -sy * sp, cy * cp)
+    x, y, z, w = (cy * sp, sy * cp, -sy * sp, cy * cp)
+    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
+    return (x * cr + y * sr, y * cr - x * sr, z * cr + w * sr, w * cr - z * sr)
 
 
 class Hand:

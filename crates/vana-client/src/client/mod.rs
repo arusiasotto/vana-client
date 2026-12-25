@@ -2448,7 +2448,16 @@ fn self_plate(world: &World) -> plate::Plate {
 }
 
 /// `size_wh`: the width and height plate sizes are a share of (the screen's; VR: the flat UI's, not the eye's).
-fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, size_wh: [f32; 2], view_proj: glam::Mat4) {
+/// `upright` (VR): each plate turned to the world's vertical through the eye, so a tilted head leaves it level.
+fn name_plates(
+    gu: &mut GameUi,
+    world: &World,
+    sw: f32,
+    sh: f32,
+    size_wh: [f32; 2],
+    view_proj: glam::Mat4,
+    upright: bool,
+) {
     let project = |p: Vec3| -> Option<(f32, f32, [f32; 2], f32)> {
         let clip = view_proj * p.extend(1.0);
         let s = plate_scale(clip.w)?;
@@ -2528,6 +2537,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, size_wh: [f32; 
             };
             let p = entity_plate(*id, e);
             let (prefix, icon) = plate::prefix(&p);
+            let first = gu.vertex_count();
             if world.modern {
                 modern::plates::draw(
                     gu,
@@ -2544,6 +2554,9 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, size_wh: [f32; 
                 );
             } else {
                 gu.name_plate(&prefix, &name, x, y, scale, faded(tint), pulse, faded(icon), plate::stars(&p));
+            }
+            if upright && let Some(p) = plate_point(world, *id) {
+                gu.rotate_since(first, [x, y], screen_tilt(p, [sw, sh], view_proj));
             }
         }
     }
@@ -2569,10 +2582,14 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, size_wh: [f32; 
         let name = look.and_then(|l| l.name.as_deref()).unwrap_or_else(|| monstrosity::my_name(world));
         let p = self_plate(world);
         let (prefix, icon) = plate::prefix(&p);
+        let first = gu.vertex_count();
         if world.modern {
             modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
         } else {
             gu.name_plate(&prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p));
+        }
+        if upright && let Some(p) = plate_point(world, world.my_id) {
+            gu.rotate_since(first, [x, y], screen_tilt(p, [sw, sh], view_proj));
         }
     }
     gu.depth(None);
@@ -2604,7 +2621,7 @@ fn draw_eye_marks(gu: &mut GameUi, world: &World, canvas: [f32; 2], layout: [f32
     let [sw, sh] = canvas;
     let marks = &world.eye_marks;
     if marks.plates {
-        name_plates(gu, world, sw, sh, layout, view_proj);
+        name_plates(gu, world, sw, sh, layout, view_proj, true);
     }
     if marks.layout_cursor {
         layout::draw_cursor(gu, world, sw, sh, view_proj);
@@ -2612,8 +2629,24 @@ fn draw_eye_marks(gu: &mut GameUi, world: &World, canvas: [f32; 2], layout: [f32
     let frame = pointer_frame(gu, world);
     for &(p, dy, _, tint) in &marks.pointers {
         if let Some((x, y)) = project(p, sw, sh, view_proj) {
+            let first = gu.vertex_count();
             gu.sprite("anc     anc_l", frame, x.round(), (y + dy).round(), tint);
+            gu.rotate_since(first, [x, y], screen_tilt(p, [sw, sh], view_proj));
         }
+    }
+}
+
+/// VR: the clockwise turn on screen that takes the screen's up to the world's up at `p` through the eye (0 for a level
+/// head); the marks drawn there are turned by it.
+fn screen_tilt(p: Vec3, size: [f32; 2], view_proj: glam::Mat4) -> f32 {
+    let at = |q: Vec3| {
+        let c = view_proj * q.extend(1.0);
+        (c.w > 1e-4).then(|| glam::Vec2::new(c.x / c.w * size[0], -c.y / c.w * size[1]))
+    };
+    // Y is down in the world.
+    match (at(p), at(p - Vec3::Y * 0.5)) {
+        (Some(a), Some(b)) if (b - a).length() > 1e-3 => (b.x - a.x).atan2(a.y - b.y),
+        _ => 0.0,
     }
 }
 
@@ -4413,7 +4446,7 @@ fn world_hud(
     if !world.lua.hides("plates") {
         world.eye_marks.plates = true;
         if !eyes {
-            name_plates(gu, world, sw, sh, [sw, sh], view_proj);
+            name_plates(gu, world, sw, sh, [sw, sh], view_proj, false);
         }
     }
     // FUN_101630e0, first in the UI pass: over the plates (the scene's), under every window.
@@ -5575,7 +5608,7 @@ fn world_hud(
         gu.clear();
         world.eye_marks = EyeMarks { plates: !world.lua.hides("plates"), ..EyeMarks::default() };
         if world.eye_marks.plates && !world.vr_eyes {
-            name_plates(gu, world, sw, sh, [sw, sh], view_proj);
+            name_plates(gu, world, sw, sh, [sw, sh], view_proj, false);
         }
         // The credits roll is drawn before the windows (FUN_1015f6a0), so cinema mode keeps it.
         credits::draw(gu, world, sw, sh);
