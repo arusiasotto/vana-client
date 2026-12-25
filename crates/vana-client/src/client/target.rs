@@ -1691,17 +1691,30 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
 /// VR's locked eye turns toward the far side from the target at most this fast (radians a second), and eases in.
 const VR_LOCK_TURN: f32 = 3.75;
 const VR_LOCK_EASE: f32 = 5.0;
+/// With a wall behind, the eye tries yaws this far apart, up to VR_LOCK_TRIES each side, for one with room.
+const VR_LOCK_STEP: f32 = std::f32::consts::PI / 12.0;
+const VR_LOCK_TRIES: usize = 6;
+/// The eye keeps this far in front of a wall, and never closer to the player than VR_LOCK_MIN on its account.
+const VR_LOCK_MARGIN: f32 = 0.3;
+const VR_LOCK_MIN: f32 = 1.0;
 
 /// VR (ours): the lock's eye orbits the player, never passing through or in front of it: it turns toward the retail
-/// cone on the far side from the target, eased and at most VR_LOCK_TURN, and looks level over the player (a target
-/// above or below never tilts the view).
+/// cone on the far side from the target (or the nearest yaw to it with room, a wall behind), eased and at most
+/// VR_LOCK_TURN, and looks level over the player (a target above or below never tilts the view).
 fn vr_lock_camera(w: &mut World, ticks: f32, turn: f32, rise: f32, me: Vec3, p: Vec3, tpos: Vec3) {
     let mut c = w.cam;
-    let (mut eye, look) = vr_lock_eye(c.eye, me, p, tpos, super::camera::focal(w), ticks, turn, rise);
-    c.look = look;
-    // As the retail lock: a ray from the player (y - 1) to the eye pulls it in front of a wall.
+    // A ray from the player (y - 1, as the retail lock's) to the eye: how far out the eye has room at a yaw.
     let from = me + Vec3::new(0.0, -1.0, 0.0);
-    if let Some(g) = w.ground.as_ref().filter(|g| !g.is_empty()) {
+    let ground = w.ground.as_ref().filter(|g| !g.is_empty());
+    let room = |yaw: f32, reach: f32, h: f32| {
+        let Some(g) = ground else { return reach };
+        let to = p + Vec3::new(yaw.cos(), 0.0, yaw.sin()) * (reach + VR_LOCK_MARGIN) + Vec3::new(0.0, h, 0.0);
+        g.cam_ray(from, to).map_or(reach, |hit| Vec3::new(hit.x - p.x, 0.0, hit.z - p.z).length() - VR_LOCK_MARGIN)
+    };
+    let (mut eye, look) = vr_lock_eye(c.eye, me, p, tpos, super::camera::focal(w), ticks, turn, rise, &room);
+    c.look = look;
+    // As the retail lock: a wall still between pulls the eye in front of it.
+    if let Some(g) = ground {
         if let Some(hit) = g.cam_ray(from, eye) {
             eye = hit + (hit - eye).normalize_or_zero() * 0.2;
         }
@@ -1711,9 +1724,20 @@ fn vr_lock_camera(w: &mut World, ticks: f32, turn: f32, rise: f32, me: Vec3, p: 
     w.cam = c;
 }
 
-/// The VR lock's eye and look before walls: `eye` last frame's, `p` the player's point 13, `f` the focal length.
+/// The VR lock's eye and look: `eye` last frame's, `p` the player's point 13, `f` the focal length, `room(yaw, reach,
+/// h)` how far out (up to reach) the eye fits at that yaw and height before a wall.
 #[allow(clippy::too_many_arguments)]
-fn vr_lock_eye(eye: Vec3, me: Vec3, p: Vec3, tpos: Vec3, f: f32, ticks: f32, turn: f32, rise: f32) -> (Vec3, Vec3) {
+fn vr_lock_eye(
+    eye: Vec3,
+    me: Vec3,
+    p: Vec3,
+    tpos: Vec3,
+    f: f32,
+    ticks: f32,
+    turn: f32,
+    rise: f32,
+    room: &dyn Fn(f32, f32, f32) -> f32,
+) -> (Vec3, Vec3) {
     use std::f32::consts::{PI, TAU};
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
     let yaw = |v: Vec3| v.z.atan2(v.x);
@@ -1721,21 +1745,41 @@ fn vr_lock_eye(eye: Vec3, me: Vec3, p: Vec3, tpos: Vec3, f: f32, ticks: f32, tur
     let d = away.length();
     let from = flat(eye - p);
     let r0 = from.length();
-    let goal = if d > 1e-3 { yaw(away) } else { yaw(from) };
-    let mut at = if r0 > 1e-3 { yaw(from) } else { goal };
+    let behind = if d > 1e-3 { yaw(away) } else { yaw(from) };
+    let mut at = if r0 > 1e-3 { yaw(from) } else { behind };
     // Manual orbit as the retail lock's (Quat::from_rotation_y turns the yaw back).
     at -= turn * 6.0 / r0.max(0.01);
     let near = (7.2 + 0.125 * d) * f * 0.001;
     let far = (8.6 + 0.125 * d) * f * 0.001;
     let allowed = (4.0 / (near + d)).atan();
-    let off = (at - goal + PI).rem_euclid(TAU) - PI;
+    // The eye never below the look (Y down), where the floor would stop it every frame.
+    let h = (eye.y - p.y + rise).min(0.0);
+    let wrap = |a: f32| (a + PI).rem_euclid(TAU) - PI;
+    // The yaw nearest behind with room for the eye at `near`, the eye's side first; else the roomiest tried.
+    let side = if wrap(at - behind) >= 0.0 { 1.0 } else { -1.0 };
+    let mut goal = (behind, f32::MIN);
+    'find: for k in 0..=VR_LOCK_TRIES {
+        for s in [side, -side].into_iter().take(if k == 0 { 1 } else { 2 }) {
+            let y = behind + s * k as f32 * VR_LOCK_STEP;
+            let fits = room(y, near, h);
+            if fits > goal.1 {
+                goal = (y, fits);
+            }
+            if fits >= near {
+                break 'find;
+            }
+        }
+    }
+    // Turned away from a wall, the eye goes to that yaw itself: the cone would let it back toward the wall.
+    let allowed = if goal.0 == behind { allowed } else { 0.0 };
+    let off = wrap(at - goal.0);
     let excess = off - off.clamp(-allowed, allowed);
     let dt = ticks / 60.0;
     at -= (excess * (1.0 - (-dt * VR_LOCK_EASE).exp())).clamp(-VR_LOCK_TURN * dt, VR_LOCK_TURN * dt);
     let k = 1.0 - 0.75f32.powf(ticks);
-    let r = r0 + (r0.clamp(near, far) - r0) * k;
-    // The eye never below the look (Y down), where the floor would stop it every frame.
-    let h = (eye.y - p.y + rise).min(0.0);
+    // Eased in short of a wall where the eye is now, rather than stopped by it.
+    let reach = r0.clamp(near, far).min(room(at, far, h).max(VR_LOCK_MIN));
+    let r = r0 + (reach - r0) * k;
     let dir = Vec3::new(at.cos(), 0.0, at.sin());
     (p + dir * r + Vec3::new(0.0, h, 0.0), p - dir * (d / 2.0).max(1.0))
 }
@@ -1767,14 +1811,14 @@ mod tests {
         let mut eye = Vec3::new(0.0, -1.6, 4.0);
         let tick = 1.5;
         for _ in 0..60 {
-            eye = super::vr_lock_eye(eye, me, p, old, 400.0, tick, 0.0, 0.0).0;
+            eye = super::vr_lock_eye(eye, me, p, old, 400.0, tick, 0.0, 0.0, &|_, r, _| r).0;
         }
         let toward = |t: Vec3, e: Vec3| Vec3::new(e.x, 0.0, e.z).normalize().dot(Vec3::new(t.x, 0.0, t.z).normalize());
         assert!(toward(old, eye) < -0.9, "settled behind us from the old target: {eye}");
         let mut last = eye;
         let mut frames = 0;
         for k in 0..400 {
-            let (e, look) = super::vr_lock_eye(last, me, p, new, 400.0, tick, 0.0, 0.0);
+            let (e, look) = super::vr_lock_eye(last, me, p, new, 400.0, tick, 0.0, 0.0, &|_, r, _| r);
             // Never in front: never on the new target's side beyond the side-on point (allowing the far side start).
             let step = Vec3::new(e.x - last.x, 0.0, e.z - last.z).length();
             let r = Vec3::new(e.x, 0.0, e.z).length();
@@ -1789,6 +1833,30 @@ mod tests {
         }
         assert!(frames > 10, "turned round in {frames} frames: a snap");
         assert!(toward(new, last) < -0.9, "behind us from the new target: {last}");
+    }
+
+    /// A wall straight behind us (0.8 of room within 50 degrees of behind): the eye settles at the nearest yaw with
+    /// room instead of being pulled into the player.
+    #[test]
+    fn vr_lock_finds_room_beside_a_wall() {
+        use glam::Vec3;
+        let me = Vec3::ZERO;
+        let p = Vec3::new(0.0, -1.2, 0.0);
+        let target = Vec3::new(0.0, 0.0, -6.0);
+        let behind = std::f32::consts::FRAC_PI_2;
+        let room = |yaw: f32, r: f32, _: f32| {
+            let off = (yaw - behind + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            if off.abs() < 50f32.to_radians() { r.min(0.8) } else { r }
+        };
+        let mut eye = Vec3::new(-3.0, -1.6, 0.5);
+        for _ in 0..400 {
+            eye = super::vr_lock_eye(eye, me, p, target, 400.0, 1.5, 0.0, 0.0, &room).0;
+        }
+        let yaw = eye.z.atan2(eye.x);
+        let r = Vec3::new(eye.x, 0.0, eye.z).length();
+        assert!(room(yaw, 10.0, 0.0) > 5.0, "settled where the wall is: yaw {yaw}");
+        assert!((yaw - behind).abs() < 70f32.to_radians(), "far from behind: yaw {yaw}");
+        assert!(r > 2.5, "pulled in: r {r}");
     }
 
     /// A wall between us and a monster hides it; one beside the line, or a low one it stands above, does not.

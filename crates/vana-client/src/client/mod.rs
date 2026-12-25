@@ -21987,8 +21987,8 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
                 near_camera_fade(at(&a.bones), eye)
             }
         };
-        // Ours: a fallen actor (any other in VR) fades as the eye nears its box, so the eye is never inside it.
-        let cam_fade = if *id != w.my_id && (matches!(status, 2 | 3) || w.vr_eyes) {
+        // Ours: a fallen actor (any in VR, ours too) fades as the eye nears its box, so the eye is never inside it.
+        let cam_fade = if !self_first && (w.vr_eyes || (*id != w.my_id && matches!(status, 2 | 3))) {
             let bx = ch.skeleton.boxes.get(box_index(status)).or(ch.skeleton.boxes.first()).copied();
             bx.map_or(cam_fade, |b| cam_fade.min(box_eye_fade(model, &box_corners(b), eye, a.scale)))
         } else {
