@@ -1593,16 +1593,16 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
     let me = super::drawn_pos(w);
     // The player's attach point 13, posed, every frame; the target's height snapshot.
     let p = me + Vec3::new(0.0, point_height(w, w.my_id, 13), 0.0);
-    // VR (ours): the lock turns the view to the target but never tilts it, so a target above or below cannot swing
-    // the eye to the floor or the ceiling: the look stays at our height, the eye on the level way to it.
-    let vr = w.vr_eyes;
-    let q = if vr { Vec3::new(tpos.x, p.y, tpos.z) } else { tpos + Vec3::new(0.0, w.lock_height, 0.0) };
+    if w.vr_eyes {
+        vr_lock_camera(w, ticks, turn, rise, me, p, tpos);
+        return;
+    }
+    let q = tpos + Vec3::new(0.0, w.lock_height, 0.0);
     let l = p.lerp(q, 0.5);
     let k = 1.0 - 0.75f32.powf(ticks);
     c.look += (l - c.look) * k;
     let d = (me - tpos).length();
-    let away = if vr { Vec3::new(me.x - tpos.x, 0.0, me.z - tpos.z) } else { me - tpos };
-    let e = away.normalize_or(Vec3::X);
+    let e = (me - tpos).normalize_or(Vec3::X);
     let mut dv = c.eye - c.look;
     // Manual orbit, scaled by 6 / |D| when locked (_DAT_1032a3e8 / max(|eye - look|, 0.01)).
     if turn != 0.0 {
@@ -1628,8 +1628,6 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
     } else {
         dir
     };
-    // VR: the eye never below the look (Y down), where the floor would stop it every frame.
-    let dir = if vr { Vec3::new(dir.x, dir.y.min(0.0), dir.z).normalize_or(e) } else { dir };
     let goal = len.clamp(near + d / 2.0, far + d / 2.0);
     let len = len + (goal - len) * k;
     let mut eye = c.look + dir * len;
@@ -1644,6 +1642,58 @@ pub fn step_camera(w: &mut World, ticks: f32, turn: f32, rise: f32) {
     }
     c.eye = eye;
     w.cam = c;
+}
+
+/// VR's locked eye turns toward the far side from the target at most this fast (radians a second), and eases in.
+const VR_LOCK_TURN: f32 = 3.75;
+const VR_LOCK_EASE: f32 = 5.0;
+
+/// VR (ours): the lock's eye orbits the player, never passing through or in front of it: it turns toward the retail
+/// cone on the far side from the target, eased and at most VR_LOCK_TURN, and looks level over the player (a target
+/// above or below never tilts the view).
+fn vr_lock_camera(w: &mut World, ticks: f32, turn: f32, rise: f32, me: Vec3, p: Vec3, tpos: Vec3) {
+    let mut c = w.cam;
+    let (mut eye, look) = vr_lock_eye(c.eye, me, p, tpos, super::camera::focal(w), ticks, turn, rise);
+    c.look = look;
+    // As the retail lock: a ray from the player (y - 1) to the eye pulls it in front of a wall.
+    let from = me + Vec3::new(0.0, -1.0, 0.0);
+    if let Some(g) = w.ground.as_ref().filter(|g| !g.is_empty()) {
+        if let Some(hit) = g.cam_ray(from, eye) {
+            eye = hit + (hit - eye).normalize_or_zero() * 0.2;
+        }
+        eye = super::camera::tail(g, eye, c.look, c.eye, false, false, ticks);
+    }
+    c.eye = eye;
+    w.cam = c;
+}
+
+/// The VR lock's eye and look before walls: `eye` last frame's, `p` the player's point 13, `f` the focal length.
+#[allow(clippy::too_many_arguments)]
+fn vr_lock_eye(eye: Vec3, me: Vec3, p: Vec3, tpos: Vec3, f: f32, ticks: f32, turn: f32, rise: f32) -> (Vec3, Vec3) {
+    use std::f32::consts::{PI, TAU};
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    let yaw = |v: Vec3| v.z.atan2(v.x);
+    let away = flat(me - tpos);
+    let d = away.length();
+    let from = flat(eye - p);
+    let r0 = from.length();
+    let goal = if d > 1e-3 { yaw(away) } else { yaw(from) };
+    let mut at = if r0 > 1e-3 { yaw(from) } else { goal };
+    // Manual orbit as the retail lock's (Quat::from_rotation_y turns the yaw back).
+    at -= turn * 6.0 / r0.max(0.01);
+    let near = (7.2 + 0.125 * d) * f * 0.001;
+    let far = (8.6 + 0.125 * d) * f * 0.001;
+    let allowed = (4.0 / (near + d)).atan();
+    let off = (at - goal + PI).rem_euclid(TAU) - PI;
+    let excess = off - off.clamp(-allowed, allowed);
+    let dt = ticks / 60.0;
+    at -= (excess * (1.0 - (-dt * VR_LOCK_EASE).exp())).clamp(-VR_LOCK_TURN * dt, VR_LOCK_TURN * dt);
+    let k = 1.0 - 0.75f32.powf(ticks);
+    let r = r0 + (r0.clamp(near, far) - r0) * k;
+    // The eye never below the look (Y down), where the floor would stop it every frame.
+    let h = (eye.y - p.y + rise).min(0.0);
+    let dir = Vec3::new(at.cos(), 0.0, at.sin());
+    (p + dir * r + Vec3::new(0.0, h, 0.0), p - dir * (d / 2.0).max(1.0))
 }
 
 /// FUN_100a6210: locked movement relative to the target. Side input circles it at the same radius,
@@ -1661,6 +1711,42 @@ pub fn locked_step(pos: Vec3, target: Vec3, fwd: f32, side: f32, dist: f32) -> V
 
 #[cfg(test)]
 mod tests {
+    /// The VR lock on a new target behind us: the eye swings round the player at a bounded pace, never in front of it
+    /// (between the player and the target), and ends behind it.
+    #[test]
+    fn vr_lock_turns_round_behind() {
+        use glam::Vec3;
+        let me = Vec3::ZERO;
+        let p = Vec3::new(0.0, -1.2, 0.0);
+        let old = Vec3::new(0.0, 0.0, -6.0);
+        let new = Vec3::new(0.5, 0.0, 6.0);
+        let mut eye = Vec3::new(0.0, -1.6, 4.0);
+        let tick = 1.5;
+        for _ in 0..60 {
+            eye = super::vr_lock_eye(eye, me, p, old, 400.0, tick, 0.0, 0.0).0;
+        }
+        let toward = |t: Vec3, e: Vec3| Vec3::new(e.x, 0.0, e.z).normalize().dot(Vec3::new(t.x, 0.0, t.z).normalize());
+        assert!(toward(old, eye) < -0.9, "settled behind us from the old target: {eye}");
+        let mut last = eye;
+        let mut frames = 0;
+        for k in 0..400 {
+            let (e, look) = super::vr_lock_eye(last, me, p, new, 400.0, tick, 0.0, 0.0);
+            // Never in front: never on the new target's side beyond the side-on point (allowing the far side start).
+            let step = Vec3::new(e.x - last.x, 0.0, e.z - last.z).length();
+            let r = Vec3::new(e.x, 0.0, e.z).length();
+            assert!(step <= r * super::VR_LOCK_TURN * tick / 60.0 + 0.05, "frame {k}: moved {step} at r {r}");
+            assert!(r > 1.0, "frame {k}: the eye came to the player ({r})");
+            // The look over the player, away from the eye.
+            assert!(toward(look, e) < -0.99, "frame {k}: look {look} eye {e}");
+            last = e;
+            if toward(new, e) < -0.9 && frames == 0 {
+                frames = k;
+            }
+        }
+        assert!(frames > 10, "turned round in {frames} frames: a snap");
+        assert!(toward(new, last) < -0.9, "behind us from the new target: {last}");
+    }
+
     /// A wall between us and a monster hides it; one beside the line, or a low one it stands above, does not.
     #[test]
     fn sight_through_walls() {
