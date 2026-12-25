@@ -608,6 +608,10 @@ impl Vm {
         let mut st = self.st.borrow_mut();
         st.frame_no += 1;
         let ms = st.stats.frame.as_secs_f32() * 1000.0;
+        // A slow frame names the mod in the worst-frame line.
+        if ms >= 2.0 {
+            crate::client::perf::note(|| format!("mod {} {ms:.1} ms", self.manifest.id));
+        }
         st.stats.avg = st.stats.avg * 0.95 + ms * 0.05;
         st.stats.peak = st.stats.peak.max(ms);
         st.stats.frame = Duration::ZERO;

@@ -19158,9 +19158,10 @@ impl App {
             perf::timed(|| format!("task {name}"), || self.handle_task(t));
         }
         perf::timed(|| "network".into(), || self.poll_network());
-        self.switch_area();
-        self.update_sub_area();
+        perf::timed(|| "area switch".into(), || self.switch_area());
+        perf::timed(|| "sub-area".into(), || self.update_sub_area());
         if let Phase::World(w) = &mut self.phase {
+            let t = std::time::Instant::now();
             place_mogdoor(w);
             res_rdy(w);
             moogle::update(w);
@@ -19174,11 +19175,15 @@ impl App {
             servmes::frame(w);
             modupdates::frame(w);
             ranking::frame(w);
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            if ms >= 0.5 {
+                perf::note(|| format!("world updates {ms:.1} ms"));
+            }
             // A server's certificate pin that could not be saved: told once a run.
             if let Some(n) = crate::net::tls::take_notice() {
                 w.chat.push_colour(n, lua::ERROR);
             }
-            lua::frame(w, self.game_ui.as_ref());
+            perf::timed(|| "mods frame".into(), || lua::frame(w, self.game_ui.as_ref()));
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {
                 self.synth_key(&k);
@@ -20684,12 +20689,12 @@ impl App {
 
     fn redraw(&mut self) {
         let t0 = Instant::now();
-        self.scene_loads();
+        perf::timed(|| "scene loads".into(), || self.scene_loads());
         self.frame_updates();
         if !self.frame_shown() {
             return;
         }
-        let (shoot, dt) = self.frame_clock();
+        let (shoot, dt) = perf::timed(|| "clock".into(), || self.frame_clock());
         let m_update = Instant::now();
 
         let Some(mut gfx) = self.gfx.take() else { return };
