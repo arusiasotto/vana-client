@@ -237,7 +237,7 @@ const DIST_BATCH_REPEATS: u32 = 4;
 /// Elements in one batch (DIST_BATCH_MAX in the shader).
 const DIST_BATCH_MAX: usize = 256;
 /// dist_chain's workgroups (effects.wgsl DIST_CHAIN_GROUPS).
-const DIST_CHAIN_GROUPS: u32 = 128;
+const DIST_CHAIN_GROUPS: u32 = 1024;
 /// dist_lead's workgroups and most elements (effects.wgsl DIST_LEAD_GROUPS, DIST_LEAD_MAX).
 const DIST_LEAD_GROUPS: u32 = 256;
 const DIST_LEAD_MAX: usize = 1024;

@@ -2743,7 +2743,7 @@ fn dist_batch(@builtin(local_invocation_index) li: u32) {
 // Larger elements of a run with few repeats (ours): a repeat is two dispatches over DIST_CHAIN_GROUPS workgroups,
 // the region way, their regions from dist_vis. Step dbatch.count of the list at dbatch.off. The copy: its covered
 // texels from the scene as it is (the rest as left).
-const DIST_CHAIN_GROUPS: u32 = 128u;
+const DIST_CHAIN_GROUPS: u32 = 1024u;
 @compute @workgroup_size(256)
 fn dist_chain_copy(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let e = dmeta[DIST_LIST + (dbatch.off + dbatch.count) * 2u];
