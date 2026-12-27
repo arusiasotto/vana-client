@@ -20543,7 +20543,10 @@ impl App {
                         let (cpu, [update, ui, _, actors, encode, _]) = (self.perf.cpu_ms, self.perf.span_ms);
                         log::info!(
                             "VR: {fps:.1} frames/s, the headset {hz:.0} Hz, {missed} missed; cpu {cpu:.1} ms (update \
-                             {update:.1}, ui {ui:.1}, actors {actors:.1}, draw {encode:.1}), gpu {gpu} ms"
+                             {update:.1}, ui {ui:.1}, actors {actors:.1}, draw {encode:.1}), gpu {gpu} ms; mods thread \
+                             {:.2} ms (waited {:.2})",
+                            self.perf.mods_ms,
+                            self.perf.mods_wait_ms
                         );
                         // Over the headset's frame time: the GPU by stage, and what was drawn.
                         let budget = 1000.0 / hz.max(90.0);
