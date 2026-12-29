@@ -1,5 +1,8 @@
 # Agent rules for vana-client
 
+> **HARD RULE: Do Not Edit The Client Without Permission.**
+> Never modify Rust client code (`crates/vana-client/src/**`) without explicit permission from the user first.
+
 vana-client is retail-parity first. Read the topic you are working on:
 
 - [Retail parity](docs/agents/retail-parity.md): match retail, cite address and build, the decompile over LSB.
