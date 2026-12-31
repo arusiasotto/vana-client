@@ -1007,12 +1007,16 @@ pub fn part_file(race: u8, slot: usize, id: u16) -> Option<u32> {
     None
 }
 
-/// File ids for a look: skeleton file first, then (slot, model id, file id) per part.
-pub fn file_ids(look: &Look) -> Result<(u32, Vec<(&'static str, u16, u32)>)> {
+/// Resolve `(skeleton_file, parts, warnings, resolved_look)` for a look. When `strict` is false, a part id outside
+/// the race table logs a warning and falls back to model 0 for that slot (matching retail `FUN_100d3050` in
+/// `30261204_0`); weapon slots `6 | 7` still skip loading the empty model-0 mesh while recording `0` in `resolved_look`.
+fn resolve_file_ids(look: &Look, strict: bool) -> Result<(u32, Vec<(&'static str, u16, u32)>, Vec<String>, Look)> {
     let Some(skel) = skeleton_file(look.race) else { bail!("race {} has no model tables (0..8, 29..36)", look.race) };
     let npc = pc_race(look.race).is_none();
+    let mut resolved = *look;
     let ids = [look.face, look.head, look.body, look.hands, look.legs, look.feet, look.main, look.sub, look.range];
     let mut parts = Vec::new();
+    let mut warnings = Vec::new();
     for (slot, &id) in ids.iter().enumerate() {
         // Weapon id 0 is an empty dummy mesh; skip it rather than draw it. The range slot always loads, id 0 too
         // (retail loads all nine; its class byte drives songs). NPC races stop after feet (FUN_100d0ef0), and
@@ -1020,11 +1024,38 @@ pub fn file_ids(look: &Look) -> Result<(u32, Vec<(&'static str, u16, u32)>)> {
         if (matches!(slot, 6 | 7) && id == 0) || (npc && (slot >= 6 || (slot == 0 && look.race >= 32))) {
             continue;
         }
-        match part_file(look.race, slot, id) {
-            Some(f) => parts.push((SLOTS[slot], id, f)),
-            None => bail!("{} model id {id} is outside the race {} table", SLOTS[slot], look.race),
+        if let Some(f) = part_file(look.race, slot, id) {
+            parts.push((SLOTS[slot], id, f));
+        } else if strict {
+            bail!("{} model id {id} is outside the race {} table", SLOTS[slot], look.race);
+        } else {
+            warnings.push(format!("{} model id {id} is outside the race {} table", SLOTS[slot], look.race));
+            match slot {
+                0 => resolved.face = 0,
+                1 => resolved.head = 0,
+                2 => resolved.body = 0,
+                3 => resolved.hands = 0,
+                4 => resolved.legs = 0,
+                5 => resolved.feet = 0,
+                6 => resolved.main = 0,
+                7 => resolved.sub = 0,
+                8 => resolved.range = 0,
+                _ => {}
+            }
+            if !matches!(slot, 6 | 7)
+                && id != 0
+                && let Some(f) = part_file(look.race, slot, 0)
+            {
+                parts.push((SLOTS[slot], 0, f));
+            }
         }
     }
+    Ok((skel, parts, warnings, resolved))
+}
+
+/// File ids for a look: skeleton file first, then (slot, model id, file id) per part.
+pub fn file_ids(look: &Look) -> Result<(u32, Vec<(&'static str, u16, u32)>)> {
+    let (skel, parts, _, _) = resolve_file_ids(look, true)?;
     Ok((skel, parts))
 }
 
@@ -1221,7 +1252,7 @@ pub fn load_character(index: &DatIndex, look: &Look) -> Result<Character> {
 }
 
 fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
-    let (skel_id, part_ids) = file_ids(look)?;
+    let (skel_id, part_ids, part_warnings, look) = resolve_file_ids(look, false)?;
     let base = match pc_race(look.race) {
         Some(_) => race_file(index, skel_id)?.as_ref().clone(),
         None => load_file(&index.read(skel_id)?)?,
@@ -1230,6 +1261,7 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
     let mut log =
         vec![format!("skeleton {skel_id}: {} bones, {} animations", skeleton.bones.len(), base.animations.len())];
     log.extend(base.warnings);
+    log.extend(part_warnings);
     let mut ch = Character {
         skeleton,
         parts: base.parts,
@@ -1487,5 +1519,30 @@ mod tests {
         assert_eq!(parts(look(0, 17, 8)), [0, 1, 3, 4, 7, 8]);
         // Legs 3 (0x22): the feet's part 7.
         assert_eq!(parts(look(0, 8, 3)), [0, 1, 3, 4, 5, 8]);
+    }
+
+    #[test]
+    fn out_of_range_parts_fall_back_when_not_strict() {
+        let hume = super::Look { race: 1, face: 99, main: 9999, sub: 4000, ..Default::default() };
+        assert!(super::file_ids(&hume).is_err());
+        let (skel, parts, warnings, resolved) = super::resolve_file_ids(&hume, false).unwrap();
+        assert_eq!(skel, 7072);
+        assert_eq!(warnings.len(), 3);
+        assert_eq!((resolved.face, resolved.main, resolved.sub), (0, 0, 0));
+        assert!(parts.contains(&("face", 0, 7080)));
+        assert!(!parts.iter().any(|&(slot, _, _)| slot == "main" || slot == "sub"));
+
+        // Kind 7 race 34 chocobo with "Warkinator" written over 0x34..0x44: all five slots fall back to model 0.
+        let choco =
+            super::Look { race: 34, head: 343, body: 2930, hands: 3689, legs: 1121, feet: 623, ..Default::default() };
+        assert!(super::file_ids(&choco).is_err());
+        let (skel, parts, warnings, resolved) = super::resolve_file_ids(&choco, false).unwrap();
+        assert_eq!(skel, 55363);
+        assert_eq!(warnings.len(), 5);
+        assert_eq!((resolved.head, resolved.body, resolved.hands, resolved.legs, resolved.feet), (0, 0, 0, 0, 0));
+        assert_eq!(
+            parts,
+            vec![("head", 0, 55381), ("body", 0, 55365), ("hands", 0, 55389), ("legs", 0, 55393), ("feet", 0, 55373),]
+        );
     }
 }
