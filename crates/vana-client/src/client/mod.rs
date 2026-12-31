@@ -22597,6 +22597,7 @@ fn minus_pressed(events: &[egui::Event]) -> bool {
 
 pub fn run(cfg: Config, drive: Drive) -> Result<()> {
     if desktop::supported()
+        && !firstrun::needed(&cfg.main_ffxi_dir())
         && let Err(e) = desktop::settle()
     {
         log::warn!("installing the client copy: {e:#}");

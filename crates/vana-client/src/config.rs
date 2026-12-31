@@ -2,7 +2,8 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 
 /// `base`/vana-client, moved there from the project's old name (ffxi-linux) the first time.
 fn app_dir(base: Option<PathBuf>) -> PathBuf {
@@ -15,8 +16,54 @@ fn app_dir(base: Option<PathBuf>) -> PathBuf {
     dir
 }
 
+fn data_dir_override_file() -> PathBuf {
+    app_dir(dirs::config_dir()).join("data_dir")
+}
+
+fn data_dir_cache() -> &'static RwLock<Option<PathBuf>> {
+    static CACHE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let env = std::env::var_os("VANA_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+        let file = env.or_else(|| {
+            std::fs::read_to_string(data_dir_override_file())
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        });
+        RwLock::new(file)
+    })
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(p) = data_dir_cache().read().ok().and_then(|g| g.clone()) {
+        return p;
+    }
     app_dir(dirs::data_dir())
+}
+
+/// Persists a custom data directory (or clears the override when `dir` is the platform default).
+pub fn set_data_dir(dir: &Path) -> Result<()> {
+    let default = app_dir(dirs::data_dir());
+    let pointer = data_dir_override_file();
+    if dir == default {
+        if pointer.exists() {
+            let _ = std::fs::remove_file(&pointer);
+        }
+        if let Ok(mut g) = data_dir_cache().write() {
+            *g = None;
+        }
+    } else {
+        if let Some(parent) = pointer.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&pointer, dir.to_string_lossy().as_bytes())?;
+        std::fs::create_dir_all(dir)?;
+        if let Ok(mut g) = data_dir_cache().write() {
+            *g = Some(dir.to_path_buf());
+        }
+    }
+    Ok(())
 }
 
 /// The PlayOnline Viewer's files, kept as its update leaves them (never run): its patch.ver gates a PlayOnline log-in.

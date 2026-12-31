@@ -86,6 +86,7 @@ pub enum Action {
 }
 
 pub struct FirstRun {
+    data_dir: PathBuf,
     game_dir: PathBuf,
     stage: Arc<Mutex<Stage>>,
     progress: Arc<Progress>,
@@ -95,7 +96,7 @@ pub struct FirstRun {
     picking: Option<Pick>,
     /// The game files were found in place rather than downloaded.
     found: bool,
-    /// The finish page's choices (Linux): an application menu entry, a desktop shortcut.
+    /// The finish page's choices: an application / Start Menu entry, a desktop shortcut.
     menu: bool,
     shortcut: bool,
     note: String,
@@ -103,6 +104,8 @@ pub struct FirstRun {
 
 #[derive(Clone, Copy)]
 enum Pick {
+    /// Where to keep vana-client data (exe copy, mods, etc.).
+    Data,
     /// Where to download and install.
     Install,
     /// An install already on disk.
@@ -112,6 +115,7 @@ enum Pick {
 impl FirstRun {
     pub fn new(game_dir: PathBuf) -> Self {
         Self {
+            data_dir: crate::config::data_dir(),
             game_dir,
             stage: Arc::new(Mutex::new(Stage::Ask)),
             progress: Arc::new(Progress::default()),
@@ -131,11 +135,12 @@ impl FirstRun {
 
     fn pick(&mut self, what: Pick) {
         self.picking = Some(what);
-        let (start, out) = (self.game_dir.clone(), self.picked.clone());
-        let title = match what {
-            Pick::Install => "Install the game files in",
-            Pick::Existing => "The FINAL FANTASY XI folder",
+        let (start, title) = match what {
+            Pick::Data => (self.data_dir.clone(), "Install vana-client data in"),
+            Pick::Install => (self.game_dir.clone(), "Install the game files in"),
+            Pick::Existing => (self.game_dir.clone(), "The FINAL FANTASY XI folder"),
         };
+        let out = self.picked.clone();
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new().set_title(title);
             if let Some(dir) = start.ancestors().find(|d| d.is_dir()) {
@@ -178,6 +183,15 @@ impl FirstRun {
         {
             self.note.clear();
             match what {
+                Pick::Data => {
+                    if self.game_dir == self.data_dir.join("game") {
+                        self.game_dir = dir.join("game");
+                    }
+                    self.data_dir = dir;
+                    if let Err(e) = crate::config::set_data_dir(&self.data_dir) {
+                        self.note = format!("{e:#}");
+                    }
+                }
                 Pick::Install => self.game_dir = dir,
                 Pick::Existing => match existing(&dir) {
                     Ok(game_dir) => {
@@ -232,6 +246,21 @@ impl FirstRun {
                             ui.add_space(10.0);
                             match stage {
                                 0 => {
+                                    let picking = self.picking.is_some();
+                                    if super::desktop::supported() {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Client data (vana-client, mods, and logs) goes in\n\n{}",
+                                                self.data_dir.display()
+                                            ))
+                                            .size(17.0),
+                                        );
+                                        ui.add_space(6.0);
+                                        if button(ui, m, "Change data folder...", 15.0, !picking) {
+                                            self.pick(Pick::Data);
+                                        }
+                                        ui.add_space(12.0);
+                                    }
                                     ui.label(egui::RichText::new(format!(
                                         "vana-client uses the game files of the free FINAL FANTASY XI client. Download it from Square Enix \
                                          (about 7.7 GB) and install its game files to\n\n{}\n\nThe download is deleted once the game \
@@ -239,7 +268,6 @@ impl FirstRun {
                                         self.game_dir.display()
                                     )).size(17.0));
                                     ui.add_space(6.0);
-                                    let picking = self.picking.is_some();
                                     ui.horizontal(|ui| {
                                         if button(ui, m, "Change install folder...", 15.0, !picking) {
                                             self.pick(Pick::Install);
@@ -254,6 +282,7 @@ impl FirstRun {
                                     ui.add_space(16.0);
                                     ui.horizontal(|ui| {
                                         if button(ui, m, "Download and install", 19.0, !picking) {
+                                            let _ = crate::config::set_data_dir(&self.data_dir);
                                             self.start();
                                             action = Action::Begin(self.game_dir.clone());
                                         }
@@ -273,14 +302,22 @@ impl FirstRun {
                                         ui.label(egui::RichText::new("The game files are installed and up to date.").size(17.0));
                                     }
                                     ui.add_space(12.0);
-                                    check(ui, m, &mut self.menu, "Add vana-client to the application menu", 16.0);
+                                    let menu_label = if cfg!(windows) {
+                                        "Add vana-client to the Start Menu"
+                                    } else {
+                                        "Add vana-client to the application menu"
+                                    };
+                                    check(ui, m, &mut self.menu, menu_label, 16.0);
                                     check(ui, m, &mut self.shortcut, "Add a shortcut to the desktop", 16.0);
                                     if !self.note.is_empty() {
                                         ui.label(egui::RichText::new(&self.note).weak());
                                     }
                                     ui.add_space(16.0);
                                     if button(ui, m, "Continue", 19.0, true) {
-                                        let r = super::desktop::install(self.menu).and_then(|()| if self.shortcut { super::desktop::desktop_shortcut() } else { Ok(()) });
+                                        let r = crate::config::set_data_dir(&self.data_dir)
+                                            .and_then(|()| super::desktop::settle())
+                                            .and_then(|()| super::desktop::install(self.menu))
+                                            .and_then(|()| if self.shortcut { super::desktop::desktop_shortcut() } else { Ok(()) });
                                         match r {
                                             Ok(()) => action = Action::Ready,
                                             Err(e) => self.note = format!("Could not add it: {e:#}"),
