@@ -173,13 +173,48 @@ pub fn earth_parts(unix: i64) -> Option<[i32; 6]> {
 
 /// FUN_101c8fd0(unix, flags): the Earth date in local time (flags & 1 the long form with the month's name, & 4 its
 /// other name list), the time (flags & 8 without seconds), joined unless flags & 2 (date only) / & 0x18 (time only).
+#[cfg(windows)]
+fn windows_local_ymdhms(unix: i64) -> Option<(i32, i32, i32, i32, i32, i32)> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let secs = unix.checked_add(11_644_473_600)?;
+    let ticks = u64::try_from(secs).ok()?.checked_mul(10_000_000)?;
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: `ft`, `utc`, and `local` are valid stack structs; null TZ uses the active system timezone.
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+        {
+            return None;
+        }
+    }
+    Some((
+        local.wYear as i32,
+        local.wMonth as i32,
+        local.wDay as i32,
+        local.wHour as i32,
+        local.wMinute as i32,
+        local.wSecond as i32,
+    ))
+}
+
+fn local_ymdhms(unix: i64) -> Option<(i32, i32, i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    if let Some(parts) = windows_local_ymdhms(unix) {
+        return Some(parts);
+    }
+    let ts = jiff::Timestamp::from_second(unix).ok()?;
+    let z = ts.to_zoned(jiff::tz::TimeZone::system());
+    Some((z.year() as i32, z.month() as i32, z.day() as i32, z.hour() as i32, z.minute() as i32, z.second() as i32))
+}
+
 pub fn earth_datetime(g: &Group<'_>, unix: i64, flags: u32, date_key: usize, h12: bool) -> Vec<u8> {
-    let (Some(row), Ok(ts)) = (DATE_ROWS.get(date_key), jiff::Timestamp::from_second(unix)) else {
+    let (Some(row), Some((year, month, day, hour, minute, second))) = (DATE_ROWS.get(date_key), local_ymdhms(unix))
+    else {
         return if flags & 1 != 0 { b"----/--/-- --:--:--".to_vec() } else { b"--/--/-- --:--:--".to_vec() };
     };
-    let z = ts.to_zoned(jiff::tz::TimeZone::system());
-    let (year, month, day) = (z.year() as i32, z.month() as i32, z.day() as i32);
-    let (hour, minute, second) = (z.hour() as i32, z.minute() as i32, z.second() as i32);
     let hour12 = if hour % 12 == 0 { 12 } else { hour % 12 };
     let date = if flags & 1 != 0 {
         let name = fmt(g, if flags & 4 != 0 { 0x61 } else { 0x60 }, &[], &[month]);
