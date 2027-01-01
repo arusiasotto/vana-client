@@ -1,16 +1,18 @@
-//! Desktop integration on Linux (not retail): the client's copy in the data dir, the icon and the .desktop entry.
-//! Wayland ignores window icons; the compositor finds ours through the app id ("vana-client") and an entry of that
-//! name, so the entry is always written, hidden from menus (NoDisplay) unless a menu entry was asked for.
+//! Desktop integration on Linux and Windows (not retail): the client's copy in the data dir, and menu/desktop
+//! shortcuts. On Linux, Wayland ignores window icons; the compositor finds ours through the app id ("vana-client")
+//! and an entry of that name, so the entry is always written, hidden from menus (NoDisplay) unless asked for.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
+#[cfg(not(windows))]
 const ICON_512: &[u8] = include_bytes!("../../../../assets/vana-client-512.png");
+#[cfg(not(windows))]
 const ICON_256: &[u8] = include_bytes!("../../assets/icon-256.png");
 
-/// Whether this platform gets the menu / desktop questions.
+/// Whether this platform gets the copy-to-data-dir and menu / desktop shortcut integration.
 pub fn supported() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "windows"))
 }
 
 fn data_home() -> Result<PathBuf> {
@@ -19,7 +21,8 @@ fn data_home() -> Result<PathBuf> {
 
 /// The client's copy, which the entries start.
 fn home_exe() -> PathBuf {
-    crate::config::data_dir().join("vana-client")
+    let name = if cfg!(windows) { "vana-client.exe" } else { "vana-client" };
+    crate::config::data_dir().join(name)
 }
 
 /// The version of the build at home_exe, written whenever one is put there.
@@ -75,17 +78,36 @@ pub fn settle() -> Result<()> {
     }
     std::fs::create_dir_all(home.parent().context("no data directory")?)?;
     put(&exe, &home)?;
-    let menu = std::fs::read_to_string(data_home()?.join("applications/vana-client.desktop"))
-        .map_or(true, |t| !t.contains("NoDisplay=true"));
-    install(menu)?;
-    if dirs::desktop_dir().is_some_and(|d| d.join("vana-client.desktop").exists()) {
-        desktop_shortcut()?;
+    #[cfg(not(windows))]
+    {
+        let menu = std::fs::read_to_string(data_home()?.join("applications/vana-client.desktop"))
+            .map_or(true, |t| !t.contains("NoDisplay=true"));
+        install(menu)?;
+        if dirs::desktop_dir().is_some_and(|d| d.join("vana-client.desktop").exists()) {
+            desktop_shortcut()?;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let menu = start_menu_shortcut()?.exists();
+        if menu {
+            install(true)?;
+        }
+        if dirs::desktop_dir().is_some_and(|d| d.join("vana-client.lnk").exists()) {
+            desktop_shortcut()?;
+        }
     }
     log::info!("installed {} from {}", home.display(), exe.display());
     Ok(())
 }
 
+fn target_exe() -> Result<PathBuf> {
+    let home = home_exe();
+    if home.is_file() { Ok(home) } else { Ok(std::env::current_exe()?) }
+}
+
 /// A path as a quoted Exec argument (the desktop entry spec's escapes: `\\\\` is one backslash).
+#[cfg(any(not(windows), test))]
 fn quoted(p: &Path) -> String {
     let mut s = String::from("\"");
     for c in p.to_string_lossy().chars() {
@@ -100,9 +122,9 @@ fn quoted(p: &Path) -> String {
     s
 }
 
+#[cfg(any(not(windows), test))]
 fn entry(menu: bool) -> Result<String> {
-    let home = home_exe();
-    let exe = if home.is_file() { home } else { std::env::current_exe()? };
+    let exe = target_exe()?;
     Ok(format!(
         "[Desktop Entry]\nType=Application\nName=vana-client\nGenericName=FINAL FANTASY XI client\nComment=Native FINAL FANTASY XI client \
          for LandSandBoat servers\nExec={}\nIcon=vana-client\nTerminal=false\nCategories=Game;RolePlaying;\nStartupWMClass=vana-client\n{}",
@@ -111,17 +133,63 @@ fn entry(menu: bool) -> Result<String> {
     ))
 }
 
-/// The icons (256 and 512) and the application entry, shown in menus when `menu`.
-pub fn install(menu: bool) -> Result<()> {
-    let data = data_home()?;
-    for (size, png) in [(256, ICON_256), (512, ICON_512)] {
-        let dir = data.join(format!("icons/hicolor/{size}x{size}/apps"));
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("vana-client.png"), png)?;
+#[cfg(windows)]
+fn start_menu_shortcut() -> Result<PathBuf> {
+    Ok(data_home()?.join("Microsoft/Windows/Start Menu/Programs/vana-client.lnk"))
+}
+
+#[cfg(windows)]
+fn write_shortcut(lnk: &Path, target: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if let Some(parent) = lnk.parent() {
+        std::fs::create_dir_all(parent)?;
     }
-    let apps = data.join("applications");
-    std::fs::create_dir_all(&apps)?;
-    std::fs::write(apps.join("vana-client.desktop"), entry(menu)?)?;
+    let work = target.parent().unwrap_or_else(|| Path::new("."));
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:VANA_LNK); \
+             $s.TargetPath = $env:VANA_EXE; \
+             $s.WorkingDirectory = $env:VANA_DIR; \
+             $s.IconLocation = $env:VANA_EXE; \
+             $s.Save()",
+        ])
+        .env("VANA_LNK", lnk)
+        .env("VANA_EXE", target)
+        .env("VANA_DIR", work)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .context("running powershell to create shortcut")?;
+    anyhow::ensure!(status.success(), "shortcut creation failed ({status})");
+    Ok(())
+}
+
+/// The icons and the application / Start Menu entry, shown in menus when `menu`.
+pub fn install(menu: bool) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        let data = data_home()?;
+        for (size, png) in [(256, ICON_256), (512, ICON_512)] {
+            let dir = data.join(format!("icons/hicolor/{size}x{size}/apps"));
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join("vana-client.png"), png)?;
+        }
+        let apps = data.join("applications");
+        std::fs::create_dir_all(&apps)?;
+        std::fs::write(apps.join("vana-client.desktop"), entry(menu)?)?;
+    }
+    #[cfg(windows)]
+    {
+        let lnk = start_menu_shortcut()?;
+        if menu {
+            write_shortcut(&lnk, &target_exe()?)?;
+        } else if lnk.exists() {
+            let _ = std::fs::remove_file(&lnk);
+        }
+    }
     Ok(())
 }
 
@@ -129,14 +197,21 @@ pub fn install(menu: bool) -> Result<()> {
 pub fn desktop_shortcut() -> Result<()> {
     let dir = dirs::desktop_dir().context("no desktop directory")?;
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join("vana-client.desktop");
-    std::fs::write(&path, entry(true)?)?;
-    #[cfg(unix)]
+    #[cfg(not(windows))]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        let path = dir.join("vana-client.desktop");
+        std::fs::write(&path, entry(true)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+        let _ = std::process::Command::new("gio").arg("set").arg(&path).arg("metadata::trusted").arg("true").output();
     }
-    let _ = std::process::Command::new("gio").arg("set").arg(&path).arg("metadata::trusted").arg("true").output();
+    #[cfg(windows)]
+    {
+        write_shortcut(&dir.join("vana-client.lnk"), &target_exe()?)?;
+    }
     Ok(())
 }
 
