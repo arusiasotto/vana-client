@@ -1870,7 +1870,7 @@ fn browse_list(
     open: bool,
     follow: bool,
 ) -> Option<usize> {
-    ui.label(egui::RichText::new(b.dir.display().to_string()).size(m.theme.small).color(m.theme.color("gold")));
+    ui.label(egui::RichText::new(b.location()).size(m.theme.small).color(m.theme.color("gold")));
     ui.add_space(4.0);
     let tall = ui.ctx().content_rect().height() * 0.5;
     let out = kit::list(

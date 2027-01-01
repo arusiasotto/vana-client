@@ -755,7 +755,18 @@ impl Browse {
         b
     }
 
+    /// The folder shown at the top of the picker (or "Drives" at the Windows drive list).
+    pub fn location(&self) -> String {
+        if self.dir.as_os_str().is_empty() { "Drives".to_string() } else { self.dir.display().to_string() }
+    }
+
     fn read(&mut self) {
+        #[cfg(windows)]
+        if self.dir.as_os_str().is_empty() {
+            self.entries = windows_drives().into_iter().map(|d| (d, Pick::Folder)).collect();
+            self.cursor = 0;
+            return;
+        }
         let mut dirs = Vec::new();
         let mut files = Vec::new();
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
@@ -779,8 +790,9 @@ impl Browse {
         }
         dirs.sort_by_key(|n| n.0.to_lowercase());
         files.sort_by_key(|n| n.0.to_lowercase());
+        let has_parent = self.dir.parent().is_some() || (cfg!(windows) && !self.dir.as_os_str().is_empty());
         self.entries =
-            self.dir.parent().map(|_| ("..".to_string(), Pick::Folder)).into_iter().chain(dirs).chain(files).collect();
+            has_parent.then(|| ("..".to_string(), Pick::Folder)).into_iter().chain(dirs).chain(files).collect();
         self.cursor = 0;
     }
 
@@ -790,8 +802,22 @@ impl Browse {
         if pick != Pick::Folder {
             return Some(self.dir.join(name));
         }
-        let from = self.dir.file_name().map(|f| f.to_string_lossy().into_owned());
-        self.dir = if name == ".." { self.dir.parent()?.to_path_buf() } else { self.dir.join(&name) };
+        #[cfg(windows)]
+        if self.dir.as_os_str().is_empty() {
+            self.dir = PathBuf::from(format!("{name}\\"));
+            self.read();
+            return None;
+        }
+        let from = self.dir.file_name().map(|f| f.to_string_lossy().into_owned()).or_else(|| drive_name(&self.dir));
+        self.dir = if name == ".." {
+            match self.dir.parent() {
+                Some(p) => p.to_path_buf(),
+                None if cfg!(windows) => PathBuf::new(),
+                None => return None,
+            }
+        } else {
+            self.dir.join(&name)
+        };
         self.read();
         // Back up a level onto the folder left.
         if name == ".."
@@ -800,6 +826,28 @@ impl Browse {
             self.cursor = self.entries.iter().position(|e| e.0 == f).unwrap_or(0);
         }
         None
+    }
+}
+
+/// Drive labels (`"C:"`, ...) from a `GetLogicalDrives` bitmask.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drives_from_mask(mask: u32) -> Vec<String> {
+    (0..26u32).filter(|i| (mask & (1 << i)) != 0).map(|i| format!("{}:", (b'A' + i as u8) as char)).collect()
+}
+
+#[cfg(windows)]
+fn windows_drives() -> Vec<String> {
+    // SAFETY: GetLogicalDrives takes no pointers and returns a bitmask of mounted drive letters.
+    drives_from_mask(unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() })
+}
+
+fn drive_name(dir: &std::path::Path) -> Option<String> {
+    match dir.components().next()? {
+        std::path::Component::Prefix(p) => match p.kind() {
+            std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => Some(format!("{}:", d as char)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -837,5 +885,35 @@ mod tests {
         assert!(m.update("a"));
         assert_eq!(m.queue, ["a"]);
         assert!(!m.update("b"));
+    }
+
+    #[test]
+    fn drives_from_mask_lists_set_letters() {
+        assert_eq!(drives_from_mask(0), Vec::<String>::new());
+        // Bits 2 (C), 3 (D), 25 (Z)
+        assert_eq!(drives_from_mask((1 << 2) | (1 << 3) | (1 << 25)), ["C:", "D:", "Z:"]);
+    }
+
+    #[test]
+    fn browse_location_reports_drives_when_empty() {
+        let mut b = Browse { dir: PathBuf::new(), entries: Vec::new(), cursor: 0, mods: false, dll: false };
+        assert_eq!(b.location(), "Drives");
+        b.dir = PathBuf::from("/tmp");
+        assert_eq!(b.location(), "/tmp");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn browse_windows_drive_root_goes_up_to_drives() {
+        let mut b = Browse { dir: PathBuf::from(r"C:\"), entries: Vec::new(), cursor: 0, mods: false, dll: false };
+        b.read();
+        assert_eq!(b.entries.first().map(|e| e.0.as_str()), Some(".."));
+        b.cursor = 0;
+        assert_eq!(b.enter(), None);
+        assert!(b.dir.as_os_str().is_empty());
+        assert_eq!(b.location(), "Drives");
+        assert_eq!(b.entries.get(b.cursor).map(|e| e.0.as_str()), Some("C:"));
+        assert_eq!(b.enter(), None);
+        assert_eq!(b.dir, PathBuf::from(r"C:\"));
     }
 }
