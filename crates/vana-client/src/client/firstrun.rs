@@ -98,6 +98,7 @@ pub struct FirstRun {
     /// The finish page's choices (Linux): an application menu entry, a desktop shortcut.
     menu: bool,
     shortcut: bool,
+    modern_ui: bool,
     note: String,
 }
 
@@ -110,7 +111,7 @@ enum Pick {
 }
 
 impl FirstRun {
-    pub fn new(game_dir: PathBuf) -> Self {
+    pub fn new(game_dir: PathBuf, modern_ui: bool) -> Self {
         Self {
             game_dir,
             stage: Arc::new(Mutex::new(Stage::Ask)),
@@ -120,8 +121,14 @@ impl FirstRun {
             found: false,
             menu: true,
             shortcut: false,
+            modern_ui,
             note: String::new(),
         }
+    }
+
+    /// Whether the user chose Modern UI.
+    pub fn modern_ui(&self) -> bool {
+        self.modern_ui
     }
 
     /// Where the game files go (the config default, or the folder picked).
@@ -251,7 +258,9 @@ impl FirstRun {
                                     if !self.note.is_empty() {
                                         ui.label(egui::RichText::new(&self.note).color(alert));
                                     }
-                                    ui.add_space(16.0);
+                                    ui.add_space(10.0);
+                                    check(ui, m, &mut self.modern_ui, "Use Modern UI (uncheck for classic)", 16.0);
+                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if button(ui, m, "Download and install", 19.0, !picking) {
                                             self.start();
@@ -275,6 +284,7 @@ impl FirstRun {
                                     ui.add_space(12.0);
                                     check(ui, m, &mut self.menu, "Add vana-client to the application menu", 16.0);
                                     check(ui, m, &mut self.shortcut, "Add a shortcut to the desktop", 16.0);
+                                    check(ui, m, &mut self.modern_ui, "Use Modern UI (uncheck for classic)", 16.0);
                                     if !self.note.is_empty() {
                                         ui.label(egui::RichText::new(&self.note).weak());
                                     }
