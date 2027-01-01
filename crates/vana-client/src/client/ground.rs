@@ -292,6 +292,11 @@ pub fn map_key_of(flags: u32) -> u8 {
 }
 
 impl Ground {
+    /// Identity of the underlying zone/sub-area geometry, so callers can detect ground swaps.
+    pub(crate) fn geometry_key(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.geometry) as usize
+    }
+
     /// The furniture boxes of the pieces standing on the floor (FUN_1016e930: pos.y >= -0.1), and every piece's mesh
     /// triangles (world space) for the camera.
     pub fn set_furniture(&mut self, boxes: Vec<(glam::Mat4, Vec3)>, meshes: Vec<Vec<[Vec3; 3]>>) {

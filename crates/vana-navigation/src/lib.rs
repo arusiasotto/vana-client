@@ -46,6 +46,7 @@ pub struct Search {
     open: BinaryHeap<Edge>,
     closed: HashSet<(i32, i32, i32)>,
     nodes: Vec<Node>,
+    total_nodes: usize,
     step: f32,
     rejoining: bool,
     best: Option<(f32, usize, Vec3)>,
@@ -69,6 +70,7 @@ impl Search {
             open: BinaryHeap::new(),
             closed: HashSet::new(),
             nodes: Vec::new(),
+            total_nodes: 0,
             rejoining: false,
             best: None,
             step: if near { 2.0 } else { 3. },
@@ -126,7 +128,7 @@ impl Search {
     pub fn advance(&mut self, ground: &impl Terrain, budget: Duration) -> Progress {
         let deadline = Instant::now() + budget;
         loop {
-            let limit = self.nodes.len() >= 48_000 || self.open.len() > 96_000;
+            let limit = self.nodes.len() >= 48_000 || self.total_nodes >= 48_000 || self.open.len() > 96_000;
             if let Some((cost, index, at)) = self.best
                 && (limit || self.open.peek().is_none_or(|edge| edge.1 >= cost))
             {
@@ -137,7 +139,11 @@ impl Search {
                 // grid. Retry small exhausted components with the same finer
                 // search used on long legs. Keep the full search cap and
                 // off-route connector costs unchanged.
-                if self.step > 2. || (self.step == 2. && !self.rejoining && !limit && self.nodes.len() <= 4096) {
+                if !limit
+                    && self.total_nodes < 48_000
+                    && self.nodes.len() <= 4096
+                    && (self.step > 2. || (self.step == 2. && !self.rejoining))
+                {
                     self.step = 1.5;
                     self.seed();
                 } else {
@@ -178,6 +184,7 @@ impl Search {
             let p = node.p;
             let index = self.nodes.len();
             self.nodes.push(node);
+            self.total_nodes += 1;
             for g in &self.goals {
                 let gap = distance(p, g.centre);
                 let cost = node.cost + gap;
