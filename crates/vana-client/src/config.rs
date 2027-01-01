@@ -62,8 +62,23 @@ pub fn set_data_dir(dir: &Path) -> Result<()> {
         if let Ok(mut g) = data_dir_cache().write() {
             *g = Some(dir.to_path_buf());
         }
+        cleanup_default_logs();
     }
     Ok(())
+}
+
+/// Removes leftover log files from the default `data_dir` when a custom `data_dir` is active.
+pub fn cleanup_default_logs() {
+    let default = app_dir(dirs::data_dir());
+    if data_dir() == default {
+        return;
+    }
+    for name in ["vana-client.log", "vana-client.prev.log"] {
+        let p = default.join(name);
+        if p.is_file() {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
 }
 
 /// The PlayOnline Viewer's files, kept as its update leaves them (never run): its patch.ver gates a PlayOnline log-in.

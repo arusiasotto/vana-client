@@ -1331,6 +1331,7 @@ fn main() -> Result<()> {
     }));
     log.format_timestamp_millis();
     let path = config::log_path();
+    config::cleanup_default_logs();
     if (client || cfg!(windows))
         && let Ok(file) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| {
             let _ = std::fs::rename(&path, path.with_extension("prev.log"));

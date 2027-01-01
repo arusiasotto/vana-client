@@ -99,6 +99,7 @@ pub struct FirstRun {
     /// The finish page's choices: an application / Start Menu entry, a desktop shortcut.
     menu: bool,
     shortcut: bool,
+    modern_ui: bool,
     note: String,
 }
 
@@ -113,7 +114,7 @@ enum Pick {
 }
 
 impl FirstRun {
-    pub fn new(game_dir: PathBuf) -> Self {
+    pub fn new(game_dir: PathBuf, modern_ui: bool) -> Self {
         Self {
             data_dir: crate::config::data_dir(),
             game_dir,
@@ -124,8 +125,14 @@ impl FirstRun {
             found: false,
             menu: true,
             shortcut: false,
+            modern_ui,
             note: String::new(),
         }
+    }
+
+    /// Whether the user chose Modern UI.
+    pub fn modern_ui(&self) -> bool {
+        self.modern_ui
     }
 
     /// Where the game files go (the config default, or the folder picked).
@@ -279,7 +286,9 @@ impl FirstRun {
                                     if !self.note.is_empty() {
                                         ui.label(egui::RichText::new(&self.note).color(alert));
                                     }
-                                    ui.add_space(16.0);
+                                    ui.add_space(10.0);
+                                    check(ui, m, &mut self.modern_ui, "Use Modern UI (uncheck for classic)", 16.0);
+                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if button(ui, m, "Download and install", 19.0, !picking) {
                                             let _ = crate::config::set_data_dir(&self.data_dir);
@@ -309,20 +318,28 @@ impl FirstRun {
                                     };
                                     check(ui, m, &mut self.menu, menu_label, 16.0);
                                     check(ui, m, &mut self.shortcut, "Add a shortcut to the desktop", 16.0);
+                                    check(ui, m, &mut self.modern_ui, "Use Modern UI (uncheck for classic)", 16.0);
                                     if !self.note.is_empty() {
                                         ui.label(egui::RichText::new(&self.note).weak());
                                     }
                                     ui.add_space(16.0);
-                                    if button(ui, m, "Continue", 19.0, true) {
-                                        let r = crate::config::set_data_dir(&self.data_dir)
-                                            .and_then(|()| super::desktop::settle())
-                                            .and_then(|()| super::desktop::install(self.menu))
-                                            .and_then(|()| if self.shortcut { super::desktop::desktop_shortcut() } else { Ok(()) });
-                                        match r {
-                                            Ok(()) => action = Action::Ready,
-                                            Err(e) => self.note = format!("Could not add it: {e:#}"),
+                                    ui.horizontal(|ui| {
+                                        if button(ui, m, "Continue", 19.0, true) {
+                                            let r = crate::config::set_data_dir(&self.data_dir)
+                                                .and_then(|()| super::desktop::settle())
+                                                .and_then(|()| super::desktop::install(self.menu))
+                                                .and_then(|()| if self.shortcut { super::desktop::desktop_shortcut() } else { Ok(()) });
+                                            match r {
+                                                Ok(()) => action = Action::Ready,
+                                                Err(e) => self.note = format!("Could not add it: {e:#}"),
+                                            }
                                         }
-                                    }
+                                        if button(ui, m, "Back", 19.0, true) {
+                                            *self.stage.lock().unwrap() = Stage::Ask;
+                                            self.found = false;
+                                            self.note.clear();
+                                        }
+                                    });
                                 }
                                 1 => {
                                     let p = &self.progress;

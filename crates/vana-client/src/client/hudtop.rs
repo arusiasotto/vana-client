@@ -726,6 +726,7 @@ pub fn topbar_shot(
         let mut combo = (config == Some("logincombo")).then_some((1, 1));
         // loginupdate: Update offered (something out of date).
         let update = config == Some("loginupdate");
+        let mut modern_ui = cfg.modern_ui;
         super::login_window(
             &mut gu,
             &input,
@@ -735,6 +736,7 @@ pub fn topbar_shot(
             &mut combo,
             &mut remember,
             (!pol).then_some(&mut trust),
+            &mut modern_ui,
             &mut 0,
             false,
             update,

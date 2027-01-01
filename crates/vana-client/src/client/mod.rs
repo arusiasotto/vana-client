@@ -928,6 +928,8 @@ pub struct LoginView {
     pub check: ([f32; 4], &'static str, bool),
     /// Trust this computer (focus n + 6), right of the one-time code; none for PlayOnline.
     pub trust: Option<([f32; 4], &'static str, bool)>,
+    /// Modern UI (focus n + 8), under Remember password.
+    pub modern_ui: ([f32; 4], &'static str, bool),
     pub buttons: Vec<([f32; 4], &'static str, bool)>,
     /// Two-factor (the focus after Exit), left of the box; none for PlayOnline.
     pub twofa: Option<([f32; 4], &'static str, bool)>,
@@ -1015,6 +1017,7 @@ fn login_window(
     combo: &mut Option<(usize, usize)>,
     remember: &mut bool,
     mut trust: Option<&mut bool>,
+    modern_ui: &mut bool,
     focus: &mut usize,
     busy: bool,
     update: bool,
@@ -1033,15 +1036,17 @@ fn login_window(
     let upd = n + 5;
     let trust_at = n + 6;
     let cat = n + 7;
+    let ui_at = n + 8;
     let trusting = trust.is_some();
     if (*focus == upd && !update) || (*focus == trust_at && !trusting) || (*focus == cat && playonline) {
         *focus = check;
     }
     let was = *focus;
-    // Tab's order: the fields (Trust this computer after the code), the box, the actions, then Two-factor and Update.
+    // Tab's order: the fields (Trust this computer after the code), Remember, Modern UI, the actions, then Two-factor and Update.
     let order: Vec<usize> = (0..n)
         .chain(trusting.then_some(trust_at))
-        .chain(n..first + 3)
+        .chain([check, ui_at])
+        .chain(first..first + 3)
         .chain((!playonline).then_some(twofa))
         .chain((!playonline).then_some(cat))
         .chain(update.then_some(upd))
@@ -1049,14 +1054,16 @@ fn login_window(
     let (sw, sh) = (size[0] as f32, size[1] as f32);
     // Rows 22 px apart, 20 with more than four fields so the form stays between the logo and the copyright line.
     let pitch = if n > 4 { 20.0 } else { 22.0 };
-    let base_h = 52.0 + (n + 1) as f32 * pitch;
+    let base_h = 52.0 + (n + 2) as f32 * pitch;
     // The modern layer's form is half again as large (its text sized to the fields), times the monitor's scale, up to
     // what fits.
     let f = if modern.is_some() { (1.5 * monitor_scale).min(0.4 * sh / base_h).max(1.5) } else { 1.0 };
     const CAPTION: &str = "Remember password";
     const TRUST: &str = "Trust this computer";
+    const UI_MOD: &str = "Modern UI";
     const UPD: &str = "Update";
     let check_w = lu.text_width(&format!("\u{25a1} {CAPTION}")) + 4.0;
+    let ui_w = lu.text_width(&format!("\u{25a1} {UI_MOD}")) + 4.0;
     let trust_w = lu.text_width(&format!("\u{25a1} {TRUST}")) + 4.0;
     // The one-time code beside Trust this computer: as wide as a code or its hint.
     let code_w = lu.text_width("00000000").max(lu.text_width(fields[n - 1].hint)) + 12.0;
@@ -1076,8 +1083,9 @@ fn login_window(
     };
     // Remember password: the game font's box (filled when on) and its caption under the fields.
     let check_rect = [wx + 148.0 * f, row(check), check_w * f, 18.0 * f];
+    let ui_rect = [wx + 148.0 * f, row(check + 1), ui_w * f, 18.0 * f];
     let trust_rect = [wx + (148.0 + code_w + 16.0) * f, row(n - 1), trust_w * f, 18.0 * f];
-    let ay = row(n + 1) + 6.0 * f;
+    let ay = row(n + 2) + 6.0 * f;
     // Config-page buttons (88 px, wider for a longer caption), centred 24 px apart.
     const ACTIONS: [&str; 3] = ["Log in", "Create account", "Exit"];
     let widths = ACTIONS.map(|a| ((lu.label_width(a) + 14.0).max(88.0) * f).round());
@@ -1156,6 +1164,12 @@ fn login_window(
             *focus = check;
         }
     }
+    if input.pointer.is_some_and(|p| inside(&ui_rect, p)) {
+        lu.hover.set(true);
+        if input.moved {
+            *focus = ui_at;
+        }
+    }
     if trusting && input.pointer.is_some_and(|p| inside(&trust_rect, p)) {
         lu.hover.set(true);
         if input.moved {
@@ -1172,7 +1186,7 @@ fn login_window(
             }
         }
     }
-    let (mut toggled, mut trust_toggled) = (false, false);
+    let (mut toggled, mut trust_toggled, mut ui_toggled) = (false, false, false);
     if input.clicked
         && !list_click
         && let Some(p) = input.pointer
@@ -1188,6 +1202,10 @@ fn login_window(
         if inside(&check_rect, p) && !busy {
             *focus = check;
             toggled = true;
+        }
+        if inside(&ui_rect, p) && !busy {
+            *focus = ui_at;
+            ui_toggled = true;
         }
         if trusting && inside(&trust_rect, p) && !busy {
             *focus = trust_at;
@@ -1308,6 +1326,7 @@ fn login_window(
                 egui::Key::ArrowLeft if (first + 1..=first + 2).contains(&*focus) => *focus -= 1,
                 egui::Key::ArrowRight if (first..first + 2).contains(&*focus) => *focus += 1,
                 egui::Key::Enter | egui::Key::Space if *focus == check && !busy => toggled = true,
+                egui::Key::Enter | egui::Key::Space if *focus == ui_at && !busy => ui_toggled = true,
                 egui::Key::Backspace if *focus < n && !fields[*focus].read_only => {
                     fields[*focus].text.pop();
                 }
@@ -1345,6 +1364,9 @@ fn login_window(
 
     if toggled {
         *remember = !*remember;
+        sounds.push(crate::audio::Ui::Select);
+    } else if ui_toggled {
+        *modern_ui = !*modern_ui;
         sounds.push(crate::audio::Ui::Select);
     } else if let Some(t) = trust.as_deref_mut().filter(|_| trust_toggled) {
         *t = !*t;
@@ -1393,6 +1415,7 @@ fn login_window(
     } else {
         match *focus {
             f if f == check => "Keep the passwords on this computer, encrypted, and fill them in next time.",
+            f if f == ui_at => "Use the Modern UI (uncheck for classic retail UI).",
             f if f == twofa => {
                 "Change this account's password, or turn two-factor sign-in (a code from an authenticator app) on or off."
             }
@@ -1428,6 +1451,7 @@ fn login_window(
             }),
             check: (check_rect, CAPTION, *remember),
             trust: trust.as_deref().map(|t| (trust_rect, TRUST, *t)),
+            modern_ui: (ui_rect, UI_MOD, *modern_ui),
             buttons: (0..3).map(|k| (arects[k], ACTIONS[k], enabled[k])).collect(),
             twofa: tf_rect.map(|r| (r, TF, filled)),
             catalogue: cat_rect.map(|r| (r, CAT)),
@@ -1459,12 +1483,16 @@ fn login_window(
     }
     let boxed = |on: bool, caption: &str| format!("{} {caption}", if on { '\u{25a0}' } else { '\u{25a1}' });
     lu.text(&boxed(*remember, CAPTION), check_rect[0], check_rect[1] + 1.0, 0, if busy { GREY } else { WHITE });
+    lu.text(&boxed(*modern_ui, UI_MOD), ui_rect[0], ui_rect[1] + 1.0, 0, if busy { GREY } else { WHITE });
     if let Some(t) = trust.as_deref() {
         lu.text(&boxed(*t, TRUST), trust_rect[0], trust_rect[1] + 1.0, 0, if busy { GREY } else { WHITE });
     }
     // As the Config pages' buttons: the selected one gold (0x80805020) one pixel up-left, the hand over it last;
     // disabled grey.
     let mut hand = (*focus == check && !busy).then_some((check_rect[0], check_rect[1]));
+    if *focus == ui_at && !busy {
+        hand = Some((ui_rect[0], ui_rect[1]));
+    }
     if *focus == trust_at && trusting && !busy {
         hand = Some((trust_rect[0], trust_rect[1]));
     }
@@ -14560,13 +14588,18 @@ impl App {
         // the camera keeps its offset, its keys and Q / E are off and the heading stays. Q / E turn the player (0xaa /
         // 0xa9, FUN_10253a60 / FUN_102539f0) while the camera axes are idle.
         let type2 = world.game.get(0x42) == 2 && !world.locked;
-        let face_cam = type2 && !world.camst.first && self.input.test(0x9c, input::mode::HELD);
+        let strafe_held = self.input.test(0x9c, input::mode::HELD);
+        let face_cam = type2 && !world.camst.first && strafe_held;
         // First person, free (FUN_100a6240 from 0x100a70ae, every control type): tank controls. Stick X turns the
         // heading 2 degrees a tick at full tilt, Y moves along it (back is the same speed, still facing forward); 0x9c
         // held with |X| > 0.01 (vt+0x344(1)) moves X sideways instead and the heading stays. Not with /follow, which
         // steers the heading itself. Ours: a mouse drag's look stands for the heading.
         let tank = world.camst.first && !world.locked && world.follow.is_none();
-        let fp_side = tank && self.input.test(0x9c, input::mode::HELD) && ax.abs() > 0.01;
+        if tank && type2 && strafe_held && ax == 0.0 {
+            ax = self.input.test(0xa9, input::mode::HELD) as i32 as f32
+                - self.input.test(0xaa, input::mode::HELD) as i32 as f32;
+        }
+        let fp_side = tank && strafe_held && ax.abs() > 0.01;
         let mut heading = if tank {
             camera::fp_mouse_yaw(world).unwrap_or_else(|| {
                 let dir = world.net.me.lock().map_or(0, |m| m.dir);
@@ -14580,7 +14613,7 @@ impl App {
             let f = Vec3::new(h.sin(), 0.0, h.cos());
             -f * ay + if fp_side { f.cross(Vec3::NEG_Y) * ax } else { Vec3::ZERO }
         };
-        let turn = if type2 && !face_cam && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
+        let turn = if type2 && !strafe_held && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
             self.input.test(0xaa, input::mode::HELD) as i32 as f32
                 - self.input.test(0xa9, input::mode::HELD) as i32 as f32
         } else {
@@ -16148,6 +16181,10 @@ impl App {
                 firstrun::Action::Ready => {
                     // The folder may have been changed in the window: the config keeps it.
                     self.cfg.game_dir = fr.game_dir().to_path_buf();
+                    self.cfg.modern_ui = fr.modern_ui();
+                    if self.cfg.modern_ui {
+                        self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    }
                     self.first_run = None;
                     // Audio opened on the empty folder (and the title music failed): open it on the new files.
                     self.audio = None;
@@ -16328,6 +16365,7 @@ impl App {
                         .or_else(|| self.twofa.as_ref().map(|t| t.help()));
                     // Not retail: Update while something is out of date.
                     let update = self.updates.as_ref().is_some_and(|s| s.lock().unwrap().any());
+                    let was_modern = self.cfg.modern_ui;
                     let chosen = login_window(
                         lu,
                         shown,
@@ -16337,6 +16375,7 @@ impl App {
                         combo,
                         &mut self.cfg.remember_password,
                         (!playonline).then_some(&mut self.cfg.trust_computer),
+                        &mut self.cfg.modern_ui,
                         focus,
                         busy,
                         update,
@@ -16348,6 +16387,13 @@ impl App {
                         ctx.native_pixels_per_point().unwrap_or(1.0),
                     );
                     drop(fields);
+                    if self.cfg.modern_ui != was_modern {
+                        if self.cfg.modern_ui {
+                            self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                        }
+                        self.window_dirty = true;
+                        save |= self.drive.login.is_none() || crate::config::is_copy();
+                    }
                     // Trust this computer is the account's: unticked, its token goes at once.
                     if trusted != self.cfg.trust_computer {
                         let (server, user, on) =
@@ -18368,7 +18414,7 @@ impl App {
     fn load_game_ui(&mut self) {
         self.game_ui_state = LoadState::Loading;
         if firstrun::needed(&self.cfg.main_ffxi_dir()) {
-            self.first_run = Some(firstrun::FirstRun::new(self.cfg.game_dir.clone()));
+            self.first_run = Some(firstrun::FirstRun::new(self.cfg.game_dir.clone(), self.cfg.modern_ui));
             self.game_ui_state = LoadState::Failed;
             return;
         }

@@ -134,8 +134,10 @@ impl Modern {
             }
         }
         let n = v.fields.len();
-        // Remember password (focus n) and Trust this computer (n + 6): the box art and its caption, gold with the focus.
-        let boxes = std::iter::once((v.check, n)).chain(v.trust.map(|t| (t, n + 6)));
+        // Remember password (focus n), Trust this computer (n + 6), Modern UI (n + 8): the box art and its caption, gold with the focus.
+        let boxes = std::iter::once((v.check, n))
+            .chain(v.trust.map(|t| (t, n + 6)))
+            .chain(std::iter::once((v.modern_ui, n + 8)));
         for ((cr, caption, onv), at) in boxes {
             let cr = pt(cr);
             let lit = v.focus == at && !v.busy;
