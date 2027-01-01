@@ -389,6 +389,8 @@ pub struct ConfigUi {
     pub owned: u32,
     /// Our Settings / Extras page is open over the windows (none of them has the hand).
     pub covered: bool,
+    /// Opened from the main menu's System -> Config row (Escape steps back to the menu).
+    pub from_menu: bool,
     /// Opened in Monstrosity: Misc. 3's style lock rows are off.
     pub mon: bool,
     /// Ours: the camera keys' Y / X sense (Act::CamKeys values), from the client's config.

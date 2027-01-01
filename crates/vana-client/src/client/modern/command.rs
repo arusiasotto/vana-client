@@ -160,7 +160,10 @@ pub fn key(w: &mut World, key: egui::Key) {
             c.sub = None;
             w.sounds.push(Se::Cancel as u32);
         }
-        (None, K::Escape) => w.menu = None,
+        (None, K::Escape) => {
+            w.menu = None;
+            c = CmdMenu { left: c.left, ..Default::default() };
+        }
         _ => {}
     }
     w.cmd = c;

@@ -686,6 +686,11 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
     // A line without a command goes to the chat mode (/chatmode).
     let line = if line.starts_with('/') { line.to_string() } else { format!("{}{line}", w.chat_prefix) };
     let first = line.split([' ', '\t']).next().unwrap_or("");
+    // Ours (not retail): /exit saves state and closes the client immediately.
+    if first.eq_ignore_ascii_case("/exit") {
+        w.exit_now = true;
+        return;
+    }
     // Ours (Extras, not retail): /timers [in | out] slides the timers window's drawer; alone it toggles.
     if first.eq_ignore_ascii_case("/timers") && w.lua.has_timers() {
         match line.split_whitespace().nth(1).map(str::to_ascii_lowercase).as_deref() {

@@ -756,7 +756,8 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     let wrap = wrap_width(room);
     let row = p.ctx.fonts_mut(|f| f.row_height(&font));
     let mut rule = w.log_rule;
-    rule.cfg.max = (room.y / row).floor().clamp(1.0, 24.0);
+    let room_max = (room.y / row).floor().clamp(1.0, 24.0);
+    rule.cfg.max = rule.cfg.max.min(room_max);
     rule.cfg.min = rule.cfg.min.min(rule.cfg.max);
     rule.focused |= m.arranging.replace(false);
     // The settings popup holds the window as it is (it went with the window when that folded away), and so do the

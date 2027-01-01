@@ -20,11 +20,19 @@ fn data_dir_override_file() -> PathBuf {
     app_dir(dirs::config_dir()).join("data_dir")
 }
 
+const BIN_NAME: &str = if cfg!(windows) { "vana-client.exe" } else { "vana-client" };
+
+fn exe_data_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    (dir.join("config.json").is_file() && dir.join(BIN_NAME).is_file()).then(|| dir.to_path_buf())
+}
+
 fn data_dir_cache() -> &'static RwLock<Option<PathBuf>> {
     static CACHE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
     CACHE.get_or_init(|| {
         let env = std::env::var_os("VANA_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
-        let file = env.or_else(|| {
+        let file = env.or_else(exe_data_dir).or_else(|| {
             std::fs::read_to_string(data_dir_override_file())
                 .ok()
                 .map(|s| s.trim().to_string())
@@ -59,6 +67,11 @@ pub fn set_data_dir(dir: &Path) -> Result<()> {
         }
         std::fs::write(&pointer, dir.to_string_lossy().as_bytes())?;
         std::fs::create_dir_all(dir)?;
+        let old_cfg = app_dir(dirs::config_dir()).join("config.json");
+        let new_cfg = dir.join("config.json");
+        if old_cfg.is_file() && !new_cfg.exists() {
+            let _ = std::fs::copy(&old_cfg, &new_cfg);
+        }
         if let Ok(mut g) = data_dir_cache().write() {
             *g = Some(dir.to_path_buf());
         }
@@ -67,10 +80,11 @@ pub fn set_data_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes leftover log files from the default `data_dir` when a custom `data_dir` is active.
+/// Removes leftover log/config/pointer files from default directories once a custom `data_dir` is self-contained.
 pub fn cleanup_default_logs() {
     let default = app_dir(dirs::data_dir());
-    if data_dir() == default {
+    let cur = data_dir();
+    if cur == default {
         return;
     }
     for name in ["vana-client.log", "vana-client.prev.log"] {
@@ -78,6 +92,21 @@ pub fn cleanup_default_logs() {
         if p.is_file() {
             let _ = std::fs::remove_file(&p);
         }
+    }
+    if cur.join("config.json").is_file() && cur.join(BIN_NAME).is_file() {
+        let cfg_dir = app_dir(dirs::config_dir());
+        if cfg_dir != cur {
+            let old_cfg = cfg_dir.join("config.json");
+            if old_cfg.is_file() {
+                let _ = std::fs::remove_file(&old_cfg);
+            }
+            let ptr = data_dir_override_file();
+            if ptr.is_file() {
+                let _ = std::fs::remove_file(&ptr);
+            }
+            let _ = std::fs::remove_dir(&cfg_dir);
+        }
+        let _ = std::fs::remove_dir(&default);
     }
 }
 
@@ -341,9 +370,14 @@ pub fn is_copy() -> bool {
 
 /// FFXI_CONFIG points test runs at a copy, so they never write the user's file.
 pub(crate) fn config_path() -> PathBuf {
-    std::env::var_os("FFXI_CONFIG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app_dir(dirs::config_dir()).join("config.json"))
+    std::env::var_os("FFXI_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
+        let cur = data_dir();
+        if cur != app_dir(dirs::data_dir()) {
+            cur.join("config.json")
+        } else {
+            app_dir(dirs::config_dir()).join("config.json")
+        }
+    })
 }
 
 /// Interface Size's range in percent (Settings steps it by 5). The low end is for scaled desktops: egui multiplies

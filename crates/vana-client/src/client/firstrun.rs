@@ -195,9 +195,6 @@ impl FirstRun {
                         self.game_dir = dir.join("game");
                     }
                     self.data_dir = dir;
-                    if let Err(e) = crate::config::set_data_dir(&self.data_dir) {
-                        self.note = format!("{e:#}");
-                    }
                 }
                 Pick::Install => self.game_dir = dir,
                 Pick::Existing => match existing(&dir) {
@@ -330,7 +327,10 @@ impl FirstRun {
                                                 .and_then(|()| super::desktop::install(self.menu))
                                                 .and_then(|()| if self.shortcut { super::desktop::desktop_shortcut() } else { Ok(()) });
                                             match r {
-                                                Ok(()) => action = Action::Ready,
+                                                Ok(()) => {
+                                                    crate::config::cleanup_default_logs();
+                                                    action = Action::Ready;
+                                                }
                                                 Err(e) => self.note = format!("Could not add it: {e:#}"),
                                             }
                                         }
