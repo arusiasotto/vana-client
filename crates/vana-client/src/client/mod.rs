@@ -14560,13 +14560,18 @@ impl App {
         // the camera keeps its offset, its keys and Q / E are off and the heading stays. Q / E turn the player (0xaa /
         // 0xa9, FUN_10253a60 / FUN_102539f0) while the camera axes are idle.
         let type2 = world.game.get(0x42) == 2 && !world.locked;
-        let face_cam = type2 && !world.camst.first && self.input.test(0x9c, input::mode::HELD);
+        let strafe_held = self.input.test(0x9c, input::mode::HELD);
+        let face_cam = type2 && !world.camst.first && strafe_held;
         // First person, free (FUN_100a6240 from 0x100a70ae, every control type): tank controls. Stick X turns the
         // heading 2 degrees a tick at full tilt, Y moves along it (back is the same speed, still facing forward); 0x9c
         // held with |X| > 0.01 (vt+0x344(1)) moves X sideways instead and the heading stays. Not with /follow, which
         // steers the heading itself. Ours: a mouse drag's look stands for the heading.
         let tank = world.camst.first && !world.locked && world.follow.is_none();
-        let fp_side = tank && self.input.test(0x9c, input::mode::HELD) && ax.abs() > 0.01;
+        if tank && type2 && strafe_held && ax == 0.0 {
+            ax = self.input.test(0xa9, input::mode::HELD) as i32 as f32
+                - self.input.test(0xaa, input::mode::HELD) as i32 as f32;
+        }
+        let fp_side = tank && strafe_held && ax.abs() > 0.01;
         let mut heading = if tank {
             camera::fp_mouse_yaw(world).unwrap_or_else(|| {
                 let dir = world.net.me.lock().map_or(0, |m| m.dir);
@@ -14580,7 +14585,7 @@ impl App {
             let f = Vec3::new(h.sin(), 0.0, h.cos());
             -f * ay + if fp_side { f.cross(Vec3::NEG_Y) * ax } else { Vec3::ZERO }
         };
-        let turn = if type2 && !face_cam && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
+        let turn = if type2 && !strafe_held && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
             self.input.test(0xaa, input::mode::HELD) as i32 as f32
                 - self.input.test(0xa9, input::mode::HELD) as i32 as f32
         } else {
