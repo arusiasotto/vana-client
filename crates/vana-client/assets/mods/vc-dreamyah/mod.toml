@@ -1,5 +1,5 @@
 name = "vc-dreamyah"
-version = "1.0.0"
+version = "1.1.0"
 description = "Searchable VanaDreams Auction House (0x120) with category caching, item comparison, price graphs, watchlist, selling, relisting, and activity ledger."
 permissions = ["packets.read", "packets.write", "actions"]
 
@@ -8,6 +8,12 @@ type = "bool"
 default = true
 label = "DreamyAH"
 help = "Enables the //dreamyah (//ahsearch) Auction House window and background 0x120 catalog/inspect handling."
+
+[settings.buy_orders]
+type = "bool"
+default = false
+label = "VanaDreams Buy Orders"
+help = "Enables Wanted category (27), placing buy orders when stock is 0, and buy-order status display. Keep off on retail servers."
 
 [settings.scan_rate]
 type = "int"

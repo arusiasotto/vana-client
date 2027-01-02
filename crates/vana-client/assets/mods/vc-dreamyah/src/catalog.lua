@@ -19,7 +19,7 @@ M.CATEGORIES = {
   { 13, "Ranged" }, { 14, "Instruments" }, { 15, "Ammunition" },
   { 16, "Shields" }, { 17, "Head" }, { 18, "Neck" }, { 19, "Body" },
   { 20, "Hands" }, { 21, "Waist" }, { 22, "Legs" }, { 23, "Feet" },
-  { 24, "Back" }, { 25, "Earrings" }, { 26, "Rings" },
+  { 24, "Back" }, { 25, "Earrings" }, { 26, "Rings" }, { 27, "Wanted" }, { 27, "Wanted" },
   { 28, "White Magic" }, { 29, "Black Magic" }, { 30, "Summoning" },
   { 31, "Ninjutsu" }, { 32, "Songs" }, { 60, "Dice" }, { 64, "Geomancy" },
   { 33, "Medicines" }, { 34, "Furnishings" }, { 35, "Crystals" },
@@ -37,6 +37,26 @@ M.CATEGORIES = {
 local CAT_NAME = {}
 for _, c in ipairs(M.CATEGORIES) do CAT_NAME[c[1]] = c[2] end
 function M.category_name(id) return CAT_NAME[id] or ("Category " .. tostring(id)) end
+
+function M.visible_categories(include_wanted)
+  local out = {}
+  for _, c in ipairs(M.CATEGORIES) do
+    if include_wanted or c[1] ~= 27 then
+      out[#out + 1] = c
+    end
+  end
+  return out
+end
+
+function M.visible_categories(include_wanted)
+  local out = {}
+  for _, c in ipairs(M.CATEGORIES) do
+    if include_wanted or c[1] ~= 27 then
+      out[#out + 1] = c
+    end
+  end
+  return out
+end
 
 function M.normalize(value)
   local out = tostring(value or ""):lower():gsub("[%s_]+", " ")

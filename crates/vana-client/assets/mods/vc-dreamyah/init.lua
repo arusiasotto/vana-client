@@ -32,14 +32,28 @@ local function submit_bid(item_id, form, amount)
   local name = entry and entry.name or ("Item #" .. item_id)
   local stack_sz = entry and entry.stack_size or 1
   local is_stack = (form == protocol.ItemForm.Stack and stack_sz > 1)
+  local st = prices.stock(item_id)
+  local cur_stock = st and (is_stack and st.stack or st.single) or nil
+  local buy_orders = (settings.get("buy_orders") == true)
+  local is_order = (buy_orders and cur_stock == 0)
+
+  if cur_stock == 0 and not buy_orders then
+    window.set_status("Out of stock. Enable VanaDreams Buy Orders in mod settings to place buy orders.")
+    return
+  end
+
   local function send()
     local req_id = protocol.send_request(Op.BidRequest, item_id, is_stack and protocol.ItemForm.Stack or protocol.ItemForm.Single, amount)
-    pending_bid = { req_id = req_id, id = item_id, stack = is_stack, price = amount, name = name }
-    window.set_status("Submitting bid...")
+    pending_bid = { req_id = req_id, id = item_id, stack = is_stack, price = amount, name = name, is_order = is_order }
+    window.set_status(is_order and "Submitting buy order..." or "Submitting bid...")
   end
   if settings.get("confirm_bid") ~= false then
-    ui.prompt(string.format("Bid %s gil on %s (%s)?", prices.fmt_gil(amount), name, is_stack and "Stack" or "Single"),
-      { "Bid", "Cancel" }, function(ans)
+    local prompt_text = is_order
+      and string.format("Place buy order of %s gil on %s (%s)? Your gil is held until someone sells you this.", prices.fmt_gil(amount), name, is_stack and "Stack" or "Single")
+      or string.format("Bid %s gil on %s (%s)?", prices.fmt_gil(amount), name, is_stack and "Stack" or "Single")
+    local ok_label = is_order and "Place Order" or "Bid"
+    ui.prompt(prompt_text,
+      { ok_label, "Cancel" }, function(ans)
         if ans == 1 then send() end
       end)
   else

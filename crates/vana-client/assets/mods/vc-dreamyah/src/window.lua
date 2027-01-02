@@ -178,12 +178,18 @@ local function build_buy(els, catalog)
     form_items[#form_items + 1] = "Re-inspect"
     els[#els + 1] = pg({ type = "buttons", id = "b_form_btns", items = form_items }, TAB_BUY)
 
+    local cur_stock = st and (is_stack and k_cnt or s_cnt) or nil
+    local buy_orders = (settings.get("buy_orders") == true)
+    local bid_label = "Submit Bid"
+    if cur_stock == 0 then
+      bid_label = buy_orders and "Place Buy Order" or "Out of Stock"
+    end
     els[#els + 1] = pg({
       type = "input", id = "b_bid_in", label = "Bid (gil)", text = state.bid_text, max = 16,
     }, TAB_BUY)
     els[#els + 1] = pg({
       type = "buttons", id = "b_bid_go",
-      items = { "Submit Bid", sum and ("Use Last (" .. prices.fmt_gil(sum.last) .. ")") or "Use 1" },
+      items = { bid_label, sum and ("Use Last (" .. prices.fmt_gil(sum.last) .. ")") or "Use 1" },
     }, TAB_BUY)
   end
 end
@@ -316,16 +322,19 @@ local function build_listings(els)
     els[#els + 1] = pg({ type = "text", id = "l_empty", text = "No active listings.", dim = true }, TAB_LISTINGS)
     return
   end
+  local buy_orders = (settings.get("buy_orders") == true)
   local rows = {}
   for _, s in ipairs(slots) do
     local r = res.item and res.item(s.item)
+    local is_order = buy_orders and (s.category == 3 or s.state == "buy_order" or s.state == "wanted")
     rows[#rows + 1] = {
       tostring(s.slot),
       r and r.name or ("Item #" .. s.item),
       "x" .. s.count,
       prices.fmt_gil(s.price),
-      s.state,
+      is_order and "Buy Order" or s.state,
       icon = { kind = "item", id = s.item },
+      colour = is_order and { 128, 160, 224, 255 } or nil,
     }
   end
   els[#els + 1] = pg({
@@ -423,14 +432,15 @@ function M.install(catalog, on_bid, on_refresh)
       M.redraw()
     elseif e.id == "b_top" and e.kind == "press" then
       if e.index == 1 then
+        local cats = catalog_mod.visible_categories(settings.get("buy_orders") == true)
         local labels = {}
-        for i, c in ipairs(catalog_mod.CATEGORIES) do
+        for i, c in ipairs(cats) do
           local cnt = (c[1] == 0) and catalog:size() or (catalog.counts[c[1]] or 0)
           labels[i] = string.format("%s (%d)", c[2], cnt)
         end
         ui.menu(labels, function(idx)
           if idx then
-            state.category = catalog_mod.CATEGORIES[idx][1]
+            state.category = cats[idx][1]
             M.redraw()
           end
         end)

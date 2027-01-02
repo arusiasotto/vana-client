@@ -57,6 +57,13 @@ local hist_entry = string.pack("<I4I4c16c16", 50000, 1700000000, "Seller\0\0\0\0
 local h, ents = protocol.decode_response(fake_hdr .. resp_hdr .. hist_entry)
 assert(h and h.item_id == 16555 and #ents == 1 and ents[1].price == 50000 and ents[1].seller == "Seller")
 
+local cats_retail = require("src.catalog").visible_categories(false)
+local cats_vd = require("src.catalog").visible_categories(true)
+local has_wanted_retail, has_wanted_vd = false, false
+for _, c in ipairs(cats_retail) do if c[1] == 27 then has_wanted_retail = true end end
+for _, c in ipairs(cats_vd) do if c[1] == 27 and c[2] == "Wanted" then has_wanted_vd = true end end
+assert(not has_wanted_retail and has_wanted_vd, "Wanted (27) only visible when buy_orders is enabled")
+
 -- 2. Catalog load_shipped + search + filters
 local catalog = require("src.catalog").new()
 assert(catalog:load_shipped() and catalog:size() > 1000, "shipped catalog loads")
