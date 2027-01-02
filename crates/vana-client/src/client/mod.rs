@@ -20284,6 +20284,7 @@ impl App {
                         None
                     };
                     if let Phase::World(w) = &mut self.phase {
+                        lua::mobile_picker::tools(w, &mut self.cfg.mods, &mut self.touch_pad);
                         lua::mobile_picker::journal_button(ui.ctx(), w);
                     }
                     self.touch_pad.set_mini_frame(frame);

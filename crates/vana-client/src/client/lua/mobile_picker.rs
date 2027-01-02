@@ -65,11 +65,7 @@ pub(in crate::client) fn panel(w: &World) -> Option<&Lua> {
 }
 
 pub(in crate::client) fn open(w: &World) -> bool {
-    if w.ui_hidden || super::super::event::cinema(w) || !presenting(w) {
-        return false;
-    }
-    let frame = w.lua.info.borrow();
-    super::android_navigator::can_take_input(&frame.hud_rects, frame.window)
+    !w.ui_hidden && !super::super::event::cinema(w) && presenting(w)
 }
 
 // The first draw must go to the foreground before the host has its hit rectangles.
@@ -77,11 +73,10 @@ pub(super) fn presenting(w: &World) -> bool {
     panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.visible))
 }
 
-/// Keep all three copies of the Mods list in sync, then let the normal mod change handler
-/// load or unload the VM. Opening the map never dispatches a line to chat or the server.
+/// Wire the Tools drawer's Navigator toggle and button to the built-in guidance-only `/gps` panel.
 pub(in crate::client) fn tools(
     w: &mut World,
-    mods: &mut [crate::config::ModRef],
+    _mods: &mut [crate::config::ModRef],
     pad: &mut vana_touch_pad::Overlay,
 ) -> Option<bool> {
     use vana_touch_pad::ToolRequest;
@@ -89,36 +84,24 @@ pub(in crate::client) fn tools(
     if request.is_none() && !pad.drawer_open() {
         return None;
     }
-    let (name, job) = super::super::uiconf::at(w);
-    let job = job.as_deref();
-    let state = mods.iter().find(|m| m.name == "navigator").and_then(|m| m.active(Some(&name), job));
-    let ready = !w.ui_hidden
-        && !super::super::event::cinema(w)
-        && panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.available));
-    pad.navigator(state, ready);
+    let ready = !w.ui_hidden && !super::super::event::cinema(w);
+    let active = w.nav.panel.open || w.nav.guide.is_some();
+    pad.navigator(Some(active), ready);
     match request? {
         ToolRequest::OpenNavigator => {
-            if state == Some(true)
-                && ready
-                && let Some(mut p) = panel(w)?.app_data_mut::<Panel>()
-            {
-                log::info!("Navigator drawer requested map");
-                p.requested = Some(std::time::Instant::now());
+            if ready {
+                w.nav.panel.open = !w.nav.panel.open;
             }
             None
         }
         ToolRequest::NavigatorEnabled(on) => {
-            let switch = |list: &mut [crate::config::ModRef]| super::android_navigator::switch(list, &name, job, on);
-            if !switch(mods) {
-                return None;
+            if on {
+                w.nav.panel.open = true;
+            } else {
+                w.nav.clear();
+                w.nav.panel.open = false;
             }
-            if let Some(s) = w.settings.as_mut() {
-                switch(&mut s.s.mods);
-            }
-            if let Some(mm) = w.modmgr.as_mut() {
-                switch(&mut mm.s.s.mods);
-            }
-            Some(on)
+            None
         }
     }
 }

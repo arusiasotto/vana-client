@@ -21,7 +21,6 @@ mod manifest;
 #[cfg(target_os = "android")]
 pub(super) mod mobile_picker;
 mod native;
-mod navigation;
 mod net;
 mod pattern;
 mod process;
@@ -2598,7 +2597,6 @@ fn install_stubs(root: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    mod navigator;
 
     /// The repository's mods (assets/mods), each a folder.
     fn repo_mods() -> Vec<PathBuf> {

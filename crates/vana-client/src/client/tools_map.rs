@@ -166,6 +166,26 @@ impl ToolsMap {
         }
         if let Some(trace) = navigator.and_then(|lua| lua.app_data_ref::<Trace>()) {
             trace.apply(&mut frame, w.pos_zone, img.region.num, offset);
+        } else {
+            for p in &w.nav.pins {
+                if p.zone == w.pos_zone {
+                    frame.dots.push((offset([p.x, p.z]), Marker::Pin));
+                }
+            }
+            if let Some(guide) = w.nav.guide.as_ref()
+                && guide.zone == w.pos_zone
+            {
+                if guide.pin.zone == w.pos_zone {
+                    frame.dots.push((offset([guide.pin.x, guide.pin.z]), Marker::Destination));
+                }
+                if let Some(path) = guide.path.as_ref() {
+                    let start = guide.index.saturating_sub(1).min(path.len());
+                    if start < path.len() {
+                        frame.route.push(Vec2::ZERO);
+                        frame.route.extend(path[start..].iter().map(|pt| offset([pt.x, pt.z])));
+                    }
+                }
+            }
         }
         Some(frame)
     }

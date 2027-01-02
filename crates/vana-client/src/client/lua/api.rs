@@ -242,7 +242,6 @@ pub(super) fn install(
 ) -> mlua::Result<()> {
     let g = lua.globals();
     let m = &vm.manifest;
-    super::navigation::install(lua)?;
 
     let me = lua.create_table()?;
     me.set("id", m.id.as_str())?;
