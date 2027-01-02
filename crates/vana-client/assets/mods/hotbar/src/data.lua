@@ -160,12 +160,17 @@ local function last_picks() return storage and storage.character and storage.cha
 -- either cannot be written, all f changed (both tables and the groups' last picks) is put back, a file already written
 -- is written back, and it returns nil and why. Without fs.lock (older clients) f runs unlocked.
 local held = false
-local function with_sticky(f)
+local db_dirty = false
+local function with_sticky(f, touches_world)
   if held then return f() end
   local lock = deps.lock or function(_, g) return g() end
   return lock(STICKY_FILE .. ".lock", function()
     held = true
     local ok, r, why = pcall(function()
+      if touches_world and not db_dirty then
+        local parsed = read_json(FILE, deps.read(FILE))
+        if parsed then db = parsed end
+      end
       local st = read_json(STICKY_FILE, deps.read(STICKY_FILE))
       if st then
         sticky = st
@@ -174,12 +179,16 @@ local function with_sticky(f)
       local was = { db = deep_copy(db), sticky = deep_copy(sticky), last = deep_copy(last_picks()) }
       local out = f()
       local saved, err = save_sticky()
-      if saved then
+      if saved and touches_world then
         saved, err = M.save()
         if not saved then
           sticky = was.sticky
           save_sticky()
+        else
+          db_dirty = false
         end
+      elseif saved and db_dirty then
+        if M.save() then db_dirty = false end
       end
       if saved then
         if last_picks() then pcall(storage.save) end
@@ -561,9 +570,7 @@ end
 
 local function uses_in(main, id)
   local n = 0
-  local paired = next(job_part(main, "sets", false) or {}) ~= nil or next(job_part(main, "pads", false) or {}) ~= nil
-  each_set(main, function(set, old)
-    if old and paired then return end
+  each_set(main, function(set)
     for _, row in pairs(set) do
       if is_table(row) then
         for _, v in pairs(row) do
@@ -629,7 +636,7 @@ function M.set_sticky(main, id, on)
       sticky.library[id] = nil
     end
     return nid
-  end)
+  end, true)
 end
 
 -- Whether two group members are the same action (an older group's trusts are spells).
@@ -697,13 +704,17 @@ function M.save_entry(main, id, entry, want, was)
       follow(new)
       return new
     end)
-    nid = nid or (id ~= nil and tostring(id) or nil)
   else
     nid = put()
     -- The edit stays in memory when the file cannot be written (a later save writes it), so its picks follow it.
     if follow(nid) then pcall(storage.save) end
     local ok, err = M.save()
-    if not ok then why = tostring(err) end
+    if not ok then
+      db_dirty = true
+      why = tostring(err)
+    else
+      db_dirty = false
+    end
   end
   if why or want == nil or want == M.is_sticky(nid) then return nid, why end
   local moved, mwhy = M.set_sticky(main, nid, want)

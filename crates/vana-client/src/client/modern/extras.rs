@@ -774,7 +774,8 @@ fn as_panel(
     let (host, tabbed) = (p.host(key), p.tabbed(key));
     let folded = folded && !tabbed;
     let sized = host.map_or(place.clone(), |h| p.place(&h));
-    let width = if resize && sized.w > 0.0 { sized.w } else { width };
+    let width = if resize && sized.w > 0.0 { sized.w.clamp(MIN_W, screen.width() * 0.95) } else { width };
+    let width = width.min(screen.width() * 0.95);
     let (resize, fixed) = (resize && !folded, resize && !folded && sized.h > 0.0);
     let mut toggle = false;
     let held = Held { side, panel: true, tab: tabbed };

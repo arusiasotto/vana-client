@@ -23911,7 +23911,8 @@ fn walk_sends(
 
 /// A test's egui pass, its texture deltas cleared (epaint debug-asserts on a dropped unapplied one).
 #[cfg(test)]
-pub(crate) fn egui_pass(ctx: &egui::Context, raw: egui::RawInput, ui: impl FnMut(&mut egui::Ui)) {
+pub(crate) fn egui_pass(ctx: &egui::Context, mut raw: egui::RawInput, ui: impl FnMut(&mut egui::Ui)) {
+    raw.max_texture_side.get_or_insert(16384);
     ctx.run_ui(raw, ui).textures_delta.clear();
 }
 
