@@ -1,8 +1,10 @@
 -- Character snapshot for porting to Vanadreams (vanadreams-launcher addons/charcapture).
 -- //capture writes shared/charcapture/<Name>.json (mod-data/.shared/charcapture/).
 
-local VERSION = "0.1.10"
+local VERSION = "0.2.0"
 local currencies = require("data.currencies")
+local importer = require("src.importer")
+local window = require("src.window")
 local JOB_COUNT = 22
 local PUP_JOB = 18
 local CONTAINERS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
@@ -467,18 +469,88 @@ local function capture()
     say(("Open %s once from the main menu (wardrobes you have not opened this session can leave worn gear blank), then //capture again.")
       :format(table.concat(names, ", ")))
   end
-  say("Snapshots are under mod-data/.shared/charcapture/ — send them from the Vanadreams Launcher (Capture > Send to Vanadreams).")
+  say("Snapshots are under mod-data/.shared/charcapture/ — run //capture ui to send/import in-game, or use the Vanadreams Launcher.")
+  window.refresh(me.name)
   return path
 end
 
-commands.register("capture", function(arg)
-  if (arg or ""):lower() == "show" then
-    say(last_summary or "nothing captured yet; //capture to take a snapshot")
-    return
+local function current_char_name()
+  local me = game.player()
+  if me and type(me.name) == "string" and me.name ~= "" then
+    return me.name
   end
-  capture()
+  return nil
+end
+
+local function resolve_login(arg_login)
+  local login = importer.trim(arg_login)
+  if login ~= "" then
+    window.set_login(login)
+    return login
+  end
+  return window.get_login()
+end
+
+commands.register("capture", function(arg)
+  local trimmed = importer.trim(arg)
+  local sub, rest = trimmed:match("^(%S+)%s*(.*)$")
+  sub = (sub or ""):lower()
+
+  if sub == "" then
+    capture()
+  elseif sub == "ui" or sub == "gui" then
+    window.open()
+  elseif sub == "show" then
+    say(last_summary or "nothing captured yet; //capture to take a snapshot")
+  elseif sub == "send" then
+    local name = current_char_name()
+    if not name then
+      say("Not logged in on a character.")
+      return
+    end
+    local safe = name:gsub("[^%w]", "")
+    local path = ("shared/charcapture/%s.json"):format(safe)
+    local ok, text = pcall(fs.read, path)
+    local snap = ok and importer.parse_summary(path, text) or nil
+    if not snap then
+      say("No snapshot found for " .. name .. "; run //capture first.")
+      return
+    end
+    local login = resolve_login(rest)
+    say("Sending " .. snap.name .. "...")
+    importer.send(window.get_url(), snap, login, function(res)
+      say(res.message)
+    end)
+  elseif sub == "import" then
+    local name = current_char_name()
+    if not name then
+      say("Not logged in on a character.")
+      return
+    end
+    local login = resolve_login(rest)
+    say("Requesting import for " .. name .. "...")
+    importer.request_import(window.get_url(), name, login, function(res)
+      say(res.message)
+    end)
+  elseif sub == "status" then
+    local name = current_char_name()
+    if not name then
+      say("Not logged in on a character.")
+      return
+    end
+    local login = resolve_login(rest)
+    say("Checking import status for " .. name .. "...")
+    importer.status(window.get_url(), name, login, function(res)
+      say(res.message)
+    end)
+  else
+    say("Usage: //capture | //capture ui | //capture show | //capture send [login] | //capture import [login] | //capture status [login]")
+  end
 end)
 
+events.on("settings_changed", window.on_settings_changed)
+
 events.on("load", function()
-  say("Loaded. Zone once, open Merit Points, Job Points and both Currencies tabs, then //capture writes your snapshot. Switch jobs in your Mog House so every job's skills are kept.")
+  window.init(capture)
+  say("Loaded. Zone once, open Merit Points, Job Points and both Currencies tabs, then //capture writes your snapshot (or //capture ui for the window).")
 end)

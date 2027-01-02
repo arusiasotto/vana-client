@@ -1,11 +1,27 @@
 name = "Character Capture"
-version = "0.1.10"
-description = "Captures a character snapshot for porting to Vanadreams: jobs, skills, bags, gear, currencies, quests and missions (the charcapture addon). Reads only; sends nothing."
-permissions = ["packets.read", "files.shared"]
+version = "0.2.0"
+description = "Captures a character snapshot for porting to Vanadreams and lets you send it, request import, and check import status from a GUI or chat commands."
+permissions = ["packets.read", "files.shared", "net"]
+
+[settings.vanadreams_user]
+type = "string"
+default = ""
+label = "VanaDreams Login"
+help = "Your VanaDreams account login; snapshots are filed under it."
+
+[settings.capture_url]
+type = "string"
+default = "https://vanadreams.org/api/public/vanadreams/capture"
+label = "Capture URL"
+help = "VanaDreams capture endpoint (leave default unless testing)."
 
 [commands.capture]
 help = "Writes a Vanadreams character snapshot JSON and prints a summary."
 args = ""
 forms = [
+  { args = "ui", help = "Opens the Character Capture window." },
   { args = "show", help = "Prints the last capture summary again." },
+  { args = "send [login]", help = "Sends the current character's snapshot to VanaDreams." },
+  { args = "import [login]", help = "Requests import of the last sent snapshot." },
+  { args = "status [login]", help = "Checks the import status for the current character." },
 ]
