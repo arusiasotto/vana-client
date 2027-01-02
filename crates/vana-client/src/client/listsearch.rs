@@ -739,18 +739,28 @@ pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
         w.command_palette = false;
         return false;
     }
-    // Ctrl+F stars or unstars the row under the cursor (favs.rs).
-    let star = events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. } if modifiers.command || modifiers.ctrl));
+    // Ctrl+D stars or unstars the row under the cursor (favs.rs); Ctrl+F opens panel search.
+    let star = events.iter().any(|e| {
+        matches!(e, egui::Event::Key { key: egui::Key::D, pressed: true, modifiers, .. } if modifiers.command || modifiers.ctrl)
+    });
     if star && super::favs::toggle_current(w) {
+        return true;
+    }
+    let find = events.iter().any(|e| {
+        matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. } if modifiers.command || modifiers.ctrl)
+    });
+    if find {
+        if w.list_search.is_none() {
+            w.list_search = Some(ListSearch::default());
+        } else if !w.command_palette {
+            w.list_search = None;
+        }
         return true;
     }
     if w.command_palette && w.list_search.is_none() {
         w.list_search = Some(ListSearch::default());
     }
-    let starts = events
-        .iter()
-        .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())));
-    if w.list_search.is_none() && !starts {
+    if w.list_search.is_none() {
         return false;
     }
     for e in events {

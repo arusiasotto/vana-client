@@ -97,6 +97,11 @@ const PAGES: [(&str, &str, &[Item]); 15] = [
         "Game",
         "Chat & Log",
         &[
+            Head("Log Window"),
+            Retail("conf5w1", 1),
+            Retail("conf5w1", 3),
+            Retail("conf5w1", 4),
+            Retail("conf5w1", 6),
             Head("Filters"),
             Open(SUB_CHAT),
             Retail("conf13wi", 4),

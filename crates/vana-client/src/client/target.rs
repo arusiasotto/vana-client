@@ -1018,7 +1018,9 @@ pub fn click(w: &mut World, picked: Option<u32>, left: bool, drag: bool, double:
 /// >= 0) within 50 units (distance^2 < 2500), optionally of some kinds.
 fn nearest(w: &World, keep: impl Fn(u32, &super::Entity) -> bool) -> Option<u32> {
     let hidden = super::event::hidden(w);
-    let forward = Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos());
+    let c = super::camera::view(w);
+    let cam_fwd = Vec3::new(c.target.x - c.eye.x, 0.0, c.target.z - c.eye.z);
+    let forward = if cam_fwd.length_squared() > 1e-6 { cam_fwd } else { Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()) };
     w.entities
         .iter()
         .filter(|(id, e)| candidate(w, &hidden, **id, e) && keep(**id, e))
@@ -1062,23 +1064,26 @@ pub fn pad_step(w: &mut World, view: glam::Mat4, right: bool) {
     }
 }
 
+/// Screen X key for `p` in camera view space, `None` when behind the camera (`v.z >= 0`) or >= 50 yalms away.
+fn screen_key(view: glam::Mat4, focal: f32, p: Vec3) -> Option<f32> {
+    let v = view.transform_point3(p);
+    (v.z < 0.0 && v.length() < 50.0).then(|| v.x / (-v.z).max(1.0) * focal)
+}
+
 /// The actor after `from` in screen order (FUN_10083d00 / FUN_10083b40), wrapping or not.
 fn screen_next(w: &World, view: glam::Mat4, from: u32, right: bool, wrap: bool) -> Option<u32> {
     let at = if from == w.my_id { Some(w.pos) } else { w.entities.get(&from).map(|e| e.pos) }?;
     let focal = super::camera::focal(w);
-    let raw = |p: Vec3| {
-        let v = view.transform_point3(p);
-        (v.x / v.z.abs().max(1.0) * focal, v.length())
-    };
-    let key = |p: Vec3| Some(raw(p)).filter(|k| k.1 < 50.0).map(|k| k.0);
+    let from_v = view.transform_point3(at);
+    let from_x = from_v.x / from_v.z.abs().max(1.0) * focal;
     let hidden = super::event::hidden(w);
     let keys: Vec<(u32, f32)> = w
         .entities
         .iter()
         .filter(|(id, e)| **id != from && candidate(w, &hidden, **id, e))
-        .filter_map(|(id, e)| key(e.pos).map(|k| (*id, k)))
+        .filter_map(|(id, e)| screen_key(view, focal, e.pos).map(|k| (*id, k)))
         .collect();
-    screen_step(&keys, raw(at).0, right, wrap)
+    screen_step(&keys, from_x, right, wrap)
 }
 
 fn step_screen(w: &mut World, view: glam::Mat4, right: bool, wrap: bool) {
@@ -1771,5 +1776,13 @@ mod tests {
         assert!((q - p).length() > 0.4);
         let r = locked_step(p, t, 1.0, 0.0, 10.0);
         assert!(((r - t).length() - 0.8).abs() < 1e-4);
+    }
+
+    #[test]
+    fn screen_key_culls_behind_camera_and_far() {
+        let view = glam::Mat4::IDENTITY;
+        assert!(screen_key(view, 500.0, Vec3::new(2.0, 0.0, -10.0)).is_some());
+        assert_eq!(screen_key(view, 500.0, Vec3::new(2.0, 0.0, 10.0)), None);
+        assert_eq!(screen_key(view, 500.0, Vec3::new(0.0, 0.0, -55.0)), None);
     }
 }

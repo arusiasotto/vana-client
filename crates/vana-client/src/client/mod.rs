@@ -3844,7 +3844,10 @@ fn world_hud(
                 {
                     modern::command_key(world, *key)
                 }
-                egui::Key::Escape if world.menu.is_some() => world.menu = None,
+                egui::Key::Escape if world.menu.is_some() => {
+                    world.menu = None;
+                    world.cmd = modern::CmdMenu { left: world.cmd.left, ..Default::default() };
+                }
                 // FUN_102110c0: the raise prompt refuses Escape (+0x39 = 0: SE 0004) and keeps the key.
                 egui::Key::Escape if dead && world.ko_offer == 2 && world.confirm.is_none() => {
                     world.sounds.push(crate::audio::Ui::Error as u32)
@@ -4047,6 +4050,7 @@ fn world_hud(
                 let mut c = configui::ConfigUi::open("configwi");
                 c.mon = monstrosity::active(world);
                 c.cam_keys = world.cam_keys;
+                c.from_menu = true;
                 c.recall(world.cursor_recall(configui::CONFIGWI_MENU));
                 config_anon(Some(&mut c), world.self_flags);
                 world.config = Some(c);
@@ -5913,8 +5917,16 @@ fn config_out(world: &mut World, out: configui::Out) {
         cfgapply::server_conf(world, id);
     }
     if out.closed {
-        world.config = None;
+        let from_menu = world.config.take().is_some_and(|c| c.from_menu);
         world.game_save = true;
+        if from_menu {
+            if world.modern {
+                world.menu = Some(0);
+            } else {
+                world.menu_page = 1;
+                world.menu = Some(6);
+            }
+        }
     }
     if out.open_settings {
         world.want_settings = Some(settings::Kind::Settings);
@@ -8810,6 +8822,8 @@ struct World {
     confirm_click: Option<bool>,
     /// Close the window once the server has logged us out.
     shutdown: bool,
+    /// Immediate client exit requested by `/exit`.
+    exit_now: bool,
     /// Zone music slots (0x00A / 0x05F) and the choice among them.
     music: crate::audio::ZoneMusic,
     /// Game data for event, dialogue and scheduler files.
@@ -11707,6 +11721,7 @@ impl App {
                             ui_wh: (1.0, 1.0),
                             confirm: None,
                             shutdown: false,
+                            exit_now: false,
                             music: Default::default(),
                             index: None,
                             event: None,
@@ -15859,9 +15874,8 @@ impl App {
         if let Phase::World(w) = &self.phase {
             self.input.assign(&w.game);
             self.input.context = key_context(w);
-            // Not with the UI hidden: the search gets no events then. Ours: the Settings window's search opens the same way.
-            f.typing = text_field_open(w)
-                || (!w.ui_hidden && starts_search && (listsearch::can_run(w) || modern::config_find_open(w)));
+            // Not with the UI hidden: the search gets no events then. Ours: the Settings window's search opens on typing.
+            f.typing = text_field_open(w) || (!w.ui_hidden && starts_search && modern::config_find_open(w));
             f.keyboard = w.game.get(0x42);
             // A window has the keys: arrows go to it, not to the camera (the window-active state, MODLOG "Input
             // layer"). The log counts only while focused: Escape or another window unfocuses it and leaves the 0x78
@@ -21150,6 +21164,13 @@ impl App {
         let t0 = Instant::now();
         self.scene_loads();
         self.frame_updates();
+        if let Phase::World(w) = &self.phase
+            && w.exit_now
+        {
+            self.back_to_login(false);
+            self.exit_requested = true;
+            return;
+        }
         if !self.frame_shown() {
             return;
         }
