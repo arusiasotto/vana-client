@@ -61,22 +61,26 @@ end
 function M.new()
   local obj = { items = {}, by_id = {}, counts = {} }
 
+  local function enrich_one(entry)
+    if entry.name then return end
+    local r = M.H.item(entry.id)
+    local name = (r and r.name and r.name ~= "") and r.name or ("Item #" .. entry.id)
+    entry.name = name
+    entry.normalized = M.normalize(name)
+    entry.level = r and r.level or 0
+    entry.slots = r and r.slots or 0
+    entry.kind = r and r.kind or ""
+  end
+
   function obj:set_entries(raw_entries)
     table.sort(raw_entries, function(a, b) return a.id < b.id end)
     local unique, by_id, counts = {}, {}, {}
     for _, e in ipairs(raw_entries) do
       if #unique == 0 or unique[#unique].id ~= e.id then
-        local r = M.H.item(e.id)
-        local name = (r and r.name and r.name ~= "") and r.name or ("Item #" .. e.id)
         local entry = {
           id = e.id,
           category = e.category,
-          stack_size = e.stack_size or (r and r.stack) or 1,
-          name = name,
-          normalized = M.normalize(name),
-          level = r and r.level or 0,
-          slots = r and r.slots or 0,
-          kind = r and r.kind or "",
+          stack_size = e.stack_size or 1,
         }
         unique[#unique + 1] = entry
         by_id[entry.id] = entry
@@ -86,21 +90,46 @@ function M.new()
     self.items = unique
     self.by_id = by_id
     self.counts = counts
+    self.enriched = false
   end
 
   function obj:load_shipped()
     local ok, flat = pcall(require, "data.catalog")
     if not ok or type(flat) ~= "table" or #flat == 0 then return false end
-    local entries = {}
+    local entries, by_id, counts = {}, {}, {}
     for i = 1, #flat - 2, 3 do
-      entries[#entries + 1] = { id = flat[i], category = flat[i + 1], stack_size = flat[i + 2] }
+      local id, cat, stack_sz = flat[i], flat[i + 1], flat[i + 2]
+      local entry = { id = id, category = cat, stack_size = stack_sz }
+      entries[#entries + 1] = entry
+      by_id[id] = entry
+      counts[cat] = (counts[cat] or 0) + 1
     end
-    self:set_entries(entries)
+    self.items = entries
+    self.by_id = by_id
+    self.counts = counts
+    self.enriched = false
     return true
   end
 
+  function obj:enrich_step(batch_size, yield_fn)
+    batch_size = batch_size or 300
+    local n = 0
+    for _, entry in ipairs(self.items) do
+      if not entry.name then
+        enrich_one(entry)
+        n = n + 1
+        if yield_fn and n % batch_size == 0 then yield_fn() end
+      end
+    end
+    self.enriched = true
+  end
+
   function obj:size() return #self.items end
-  function obj:get(id) return self.by_id[id] end
+  function obj:get(id)
+    local e = self.by_id[id]
+    if e then enrich_one(e) end
+    return e
+  end
 
   -- Checks whether an item is usable (gear wearable by current job/race/level, or scroll learnable)
   -- and whether a scroll is already learned.
@@ -138,11 +167,26 @@ function M.new()
     local unlearned_only = opts.unlearned_only == true
     local in_stock_only = opts.in_stock_only == true
     local prices = opts.prices
-    local limit = opts.limit or 250
+    local limit = opts.limit or 80
+
+    -- Fast path: browsing without search or filters takes up to `limit` items without sorting 10k entries.
+    if query == "" and not usable_only and not unlearned_only and not in_stock_only then
+      local out = {}
+      local total = (cat == 0) and #self.items or (self.counts[cat] or 0)
+      for _, item in ipairs(self.items) do
+        if cat == 0 or item.category == cat then
+          enrich_one(item)
+          out[#out + 1] = item
+          if #out >= limit then break end
+        end
+      end
+      return out, total
+    end
 
     local matches = {}
     for _, item in ipairs(self.items) do
       if cat == 0 or item.category == cat then
+        enrich_one(item)
         local rank = 2
         local ok = true
         if query ~= "" then

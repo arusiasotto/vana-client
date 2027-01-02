@@ -13,6 +13,9 @@ local Status = protocol.Status
 
 local catalog = catalog_mod.new()
 catalog:load_shipped()
+timer.after(0, function()
+  catalog:enrich_step(250, function() sleep_frames(1) end)
+end)
 
 local cat_req_id = nil
 local cat_frags, cat_seen = {}, {}
@@ -73,6 +76,9 @@ packets.read(protocol.PacketId, function(pkt)
       end
       catalog:set_entries(all)
       cat_req_id = nil
+      timer.after(0, function()
+        catalog:enrich_step(250, function() sleep_frames(1) end)
+      end)
       window.set_status(string.format("Catalog synchronized: %d AH items.", catalog:size()))
     end
   elseif header.operation == Op.InspectSummary then

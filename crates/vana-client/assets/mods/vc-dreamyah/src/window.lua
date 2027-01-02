@@ -90,7 +90,7 @@ local function build_buy(els, catalog)
     usable_only = state.usable,
     unlearned_only = state.unlearned,
     prices = prices,
-    limit = 150,
+    limit = 80,
   })
   last_matches = matches
 
@@ -113,7 +113,6 @@ local function build_buy(els, catalog)
       stock_txt,
       last_txt,
       icon = { kind = "item", id = it.id },
-      hover = { title = it.name, text = compare.format_hover(it.id) or "", icon = { kind = "item", id = it.id } },
     }
   end
 
@@ -150,6 +149,11 @@ local function build_buy(els, catalog)
       text = string.format("%s  |  Single: %d%s", name, s_cnt, stack_sz > 1 and ("  |  Stack (" .. stack_sz .. "): " .. k_cnt) or ""),
       colour = { 240, 190, 70, 255 },
     }, TAB_BUY)
+
+    local cmp = compare.format_hover(state.selected_id)
+    if cmp and cmp ~= "" then
+      els[#els + 1] = pg({ type = "text", id = "b_det_cmp", text = cmp, dim = true }, TAB_BUY)
+    end
 
     local sum = prices.summary(state.selected_id, is_stack)
     if sum then
