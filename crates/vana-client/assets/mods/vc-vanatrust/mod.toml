@@ -1,6 +1,6 @@
 name = "vc-vanatrust"
-version = "0.4.3"
-description = "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), server auto gear, and local nuanced set builder when auto gear is off."
+version = "0.8.1"
+description = "Vanadreams server (0.8.1): Trust lineups, orders (!trustorder), FFXII-style gambit lists (!trustlist), server gear picker (!trustwear), action/category toggles (!trustuse), diagnostics (!truststatus), and local nuanced set builder when auto gear is off."
 permissions = ["packets.read", "packets.write", "automation"]
 
 [settings.on]
@@ -24,6 +24,8 @@ forms = [
   { args = "", help = "Opens the trust window." },
   { args = "help", help = "Lists commands and each trust's status." },
   { args = "window", help = "Opens the trust window." },
+  { args = "show", help = "Shows the trust window." },
+  { args = "hide", help = "Hides the trust window." },
   { args = "auto on|off", help = "Tells the server to pick Trust gear from what you carry (!trustgear auto on|off)." },
   { args = "on", help = "Starts querying summoned Trusts." },
   { args = "off", help = "Stops querying summoned Trusts." },

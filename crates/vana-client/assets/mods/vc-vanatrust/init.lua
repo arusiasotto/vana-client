@@ -11,12 +11,12 @@ local bags = require("src.bags")
 local pick = require("src.build.pick")
 
 trusts.window = trust_window.toggle
+trusts.window_show = trust_window.show
+trusts.window_hide = trust_window.hide
 trusts.bind_builder(bridge)
 trusts.install()
 control.H.say = function(line)
-  local key = line:match("^/say !(%S+%s+%S+)") or line:match("^/say !(%S+)") or line
-  trusts.enqueue_front("ctrl:" .. key, line)
-  trusts.flush_queue()
+  trusts.send_now(line)
 end
 lineups.install()
 trust_window.install()

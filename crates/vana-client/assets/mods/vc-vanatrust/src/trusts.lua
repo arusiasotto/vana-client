@@ -2,8 +2,21 @@
 
 local party = require("src.party")
 local control = require("src.control")
+local gambitlist = require("src.gambitlist")
+local gearwindow = require("src.gearwindow")
 
 local M = {}
+
+local function default_transmit(line)
+  local clean = line:gsub("^/say ", "")
+  if packets and packets.inject_out then
+    local pad = math.ceil((2 + #clean + 1) / 4) * 4 - (2 + #clean)
+    local body = "\0\0" .. clean .. string.rep("\0", pad)
+    if pcall(packets.inject_out, 0xB5, body) then return true end
+  end
+  M.H.say(line)
+  return false
+end
 
 M.H = {
   party = function() return game.party() end,
@@ -13,6 +26,7 @@ M.H = {
   item = function(id) return res.item and res.item(id) or nil end,
   items = function(bag) return game.items and game.items(bag) or {} end,
   say = function(line) commands.run(line) end,
+  transmit = default_transmit,
   now = function() return clock() end,
   print = function(text) chat.add(text) end,
 }
@@ -71,9 +85,128 @@ local versioned, attempted, legacy_at = false, false, nil
 local pending_save = {}
 local pending_gear_save = {}
 local gambits, pending_gambits, gambit_error = {}, {}, {}
-local gambit_version = false
+local gambit_version, list_version, wear_version = false, false, false
 local USE_RETRY = 8
 local ROSTER_INTERVAL = 10
+
+local function now_fn() return M.H.now() end
+M.lists = gambitlist.new(function(cmd) M.enqueue("list:" .. cmd, "/say " .. cmd) end, now_fn)
+M.wear = gearwindow.new(function(cmd) M.enqueue("wear:" .. cmd, "/say " .. cmd) end, now_fn)
+
+-- Server-confirmed order / option state (contracts/orders.json).
+local LEADS_MODE = { defend = true, camp = true, hunt = true }
+local orders_state = { known = {}, pressed = {}, asked = {}, quiet = {}, notice = nil }
+M.orders = {}
+
+function M.orders.reset(same_player)
+  orders_state.pressed, orders_state.asked, orders_state.quiet, orders_state.notice = {}, {}, {}, nil
+  orders_state.known.order, orders_state.known.leader, orders_state.known.why = nil, nil, nil
+  if not same_player then orders_state.known = {} end
+end
+
+function M.orders.press(kind, value, cmd, seconds)
+  orders_state.pressed[kind] = { value = value, expires = M.H.now() + (seconds or 8) }
+  orders_state.notice = nil
+  M.send_now("/say " .. cmd)
+end
+
+function M.orders.current(kind)
+  local p = orders_state.pressed[kind]
+  if p then return p.value end
+  return orders_state.known[kind]
+end
+
+function M.orders.notice() return orders_state.notice end
+function M.orders.clear_notice() orders_state.notice = nil end
+function M.orders.set_known(kind, value) orders_state.known[kind] = value end
+
+local function orders_learn(kind, value)
+  orders_state.known[kind], orders_state.pressed[kind] = value, nil
+end
+
+function M.orders.question(kind, cmd)
+  if orders_state.known[kind] ~= nil or orders_state.pressed[kind] then return end
+  local a = orders_state.asked[kind] or { count = 0, at = 0 }
+  local t = M.H.now()
+  if a.count >= 2 or t < a.at then return end
+  orders_state.asked[kind] = { count = a.count + 1, at = t + 30 }
+  orders_state.quiet[kind] = true
+  M.enqueue("q:" .. kind, "/say " .. cmd)
+end
+
+function M.orders.roster(trusts_map)
+  local order, leader, auto, why = nil, nil, nil, false
+  for id, t in pairs(trusts_map) do
+    order = t.order
+    if ("," .. (t.roles or "") .. ","):find(",puller,", 1, true) then leader = id end
+    if t.gear == "auto" or t.gear == "mixed" then auto = true
+    elseif t.gear == "off" then auto = false end
+    if t.decision and t.decision ~= "diagnostics off" then why = true end
+  end
+  if not orders_state.pressed.order then orders_state.known.order = order end
+  if not orders_state.pressed.leader then orders_state.known.leader = leader end
+  if auto ~= nil and not orders_state.pressed.gear then orders_state.known.gear = auto end
+  if why and not orders_state.pressed.why then orders_state.known.why = true end
+end
+
+function M.orders.tick()
+  local t = M.H.now()
+  for kind, p in pairs(orders_state.pressed) do
+    if t >= p.expires then
+      orders_state.pressed[kind] = nil
+      orders_state.notice = "The server did not answer. Please press it again."
+      info_version = info_version + 1
+    end
+  end
+end
+
+function M.orders.read(text)
+  local clean = text:gsub("[\30\31].", ""):gsub("^%s*%[?%d%d?:%d%d[:%d]*%s*[AaPp]?[Mm]?%]?%s*", "")
+  local order = clean:match("^Trust order: (%a+)")
+  if order then orders_learn("order", order); info_version = info_version + 1; return false end
+  local pull, who = clean:match("^Aggro order: (%a+); defend (%w+)%.")
+  if pull then
+    orders_learn("protect", who == "me" and "me" or tonumber(who))
+    if pull ~= "defend" then
+      orders_learn("pull", pull)
+    else
+      if orders_state.known.order == "hunt" then orders_state.known.pull = nil end
+      if LEADS_MODE[orders_state.known.order] then orders_state.known.order = "defend" end
+    end
+    info_version = info_version + 1
+    return false
+  end
+  if clean:find("^Aggro: ") then
+    if orders_state.pressed.leader then orders_learn("leader", orders_state.pressed.leader.value); info_version = info_version + 1 end
+    return false
+  end
+  if clean:find("^You have no trust called ") or clean:find("^Protected player must be ") then
+    orders_state.pressed.leader, orders_state.pressed.protect, orders_state.pressed.pull = nil, nil, nil
+    info_version = info_version + 1
+    return false
+  end
+  local team = clean:match("^Trust coordination: (%a+)")
+  if team then
+    orders_learn("team", team == "on")
+    info_version = info_version + 1
+    local hide = orders_state.quiet.team
+    orders_state.quiet.team = nil
+    return hide == true
+  end
+  local auto = clean:match("^Trust gear auto%-pick is (%a+)")
+  if auto then
+    if not orders_state.pressed.gear then orders_state.known.gear = (auto == "on") end
+    info_version = info_version + 1
+    local hide = orders_state.quiet.gear
+    orders_state.quiet.gear = nil
+    return hide == true
+  end
+  if clean:find("^Trust gear: the server picks sets") then orders_learn("gear", true); info_version = info_version + 1
+  elseif clean:find("^Trust gear: the server will not pick") then orders_learn("gear", false); info_version = info_version + 1
+  elseif clean:find("^Trust diagnostics enabled") then orders_learn("why", true); info_version = info_version + 1
+  elseif clean:find("^Trust diagnostics disabled") then orders_learn("why", false); info_version = info_version + 1 end
+  return false
+end
 
 local function trust_store()
   local st = storage.character
@@ -128,6 +261,13 @@ function M.enqueue(key, line)
   queue[#queue + 1] = { key = key, line = line }
 end
 
+function M.send_now(line)
+  local now = M.H.now()
+  if not M.H.transmit(line) then
+    local echo = line:gsub("^/say ", "")
+    echoes[echo] = now + 8
+  end
+end
 function M.enqueue_front(key, line)
   for i, q in ipairs(queue) do
     if q.key == key then
@@ -154,6 +294,8 @@ end
 
 local function clear_gambits(id)
   gambits[id], pending_gambits[id], gambit_error[id] = nil, nil, nil
+  M.lists.forget(id)
+  M.wear.forget(id)
 end
 
 local function reconcile(order, now)
@@ -179,9 +321,14 @@ local function reconcile(order, now)
     end
   end
   if owner ~= player or zone_id ~= zone then
+    local same_player = (owner == player)
     confirmed, pending_roster, info, asked, use_ask_at, pending_uses = {}, {}, {}, {}, {}, {}
     pending_save, pending_gear_save, queue = {}, {}, {}
-    gambits, pending_gambits, gambit_error, gambit_version = {}, {}, {}, false
+    gambits, pending_gambits, gambit_error = {}, {}, {}
+    gambit_version, list_version, wear_version = false, false, false
+    M.lists.reset()
+    M.wear.reset()
+    M.orders.reset(same_player)
     request, next_roster, versioned, attempted, legacy_at = nil, 0, false, false, nil
   elseif changed and (versioned or not legacy_at or now < legacy_at) then
     request, next_roster, pending_roster, attempted, legacy_at = nil, 0, {}, false, nil
@@ -199,9 +346,10 @@ local function writable(id, now)
   return legacy_at ~= nil and now >= legacy_at
 end
 
-local function ask_trust(id)
-  if asked[id] then return end
-  asked[id] = true
+local function ask_trust(id, now)
+  now = now or M.H.now()
+  if asked[id] and (info[id] or now < asked[id] + 20) then return end
+  asked[id] = now
   M.enqueue(id .. " info", string.format("/say !trustgear %d info", id))
   M.enqueue(id .. " off", string.format("/say !trustuse %d info", id))
 end
@@ -246,8 +394,37 @@ local function apply_uses(id, list)
   info_version = info_version + 1
 end
 
+local function server_line(text)
+  local at = text:find("[V", 1, true)
+  if not at then return nil end
+  local before = text:sub(1, at - 1):gsub("[\30\31].", ""):gsub("[AaPp][Mm]", "")
+  if before:find("%a") then return nil end
+  return text:sub(at)
+end
+
 function M.filter(text)
   local now = M.H.now()
+  local line = server_line(text)
+  if not line then
+    if M.orders.read(text) then return false end
+    if next(echoes) and (
+      text:find("!trustgear ", 1, true)
+      or text:find("!trustuse ", 1, true)
+      or text:find("!trustroster ", 1, true)
+      or text:find("!trustgambit ", 1, true)
+    ) then
+      for echo_line, expires in pairs(echoes) do
+        if expires < now then
+          echoes[echo_line] = nil
+        elseif text:find(echo_line, 1, true) then
+          echoes[echo_line] = nil
+          return false
+        end
+      end
+    end
+    return nil
+  end
+  text = line
 
   local nonce, player, entity, master_id, level, name, owner_level, roles, order_mode, gear, decision =
     text:match("%[VT 1%] (%d+)|(%d+)|(%d+)|(%d+)|(%d+)|([^|]*)|(%d+)|([^|]*)|([^|]*)|([^|]*)|([^\r\n]*)")
@@ -269,7 +446,12 @@ function M.filter(text)
     return false
   end
 
-  local done, who, feature = text:match("%[VT end%] (%d+)|(%d+)|?(%w*)")
+  if M.lists.read(text) or M.wear.read(text) then
+    info_version = info_version + 1
+    return false
+  end
+
+  local done, who, feature, extra, more = text:match("%[VT end%] (%d+)|(%d+)|?(%w*)|?(%w*)|?(%w*)")
   if done then
     local who_ok = owner == nil or tonumber(who) == owner
     if done == request and who_ok then
@@ -282,6 +464,9 @@ function M.filter(text)
       pending_roster = {}
       versioned = true
       gambit_version = (feature == "gambit1")
+      list_version = (extra == "list1")
+      wear_version = (more == "gear1")
+      M.orders.roster(confirmed)
       if not gambit_version then
         gambits, pending_gambits, gambit_error = {}, {}, {}
       end
@@ -291,10 +476,38 @@ function M.filter(text)
         end
       end
       for id in pairs(confirmed) do
-        if M.enabled() then ask_trust(id) end
+        if M.enabled() then ask_trust(id, now) end
       end
       info_version = info_version + 1
     end
+    return false
+  end
+
+  local vn, ve, vs, vk, vc, vcond, varg, vtarget, vorig, vprio, venabled, veditable, vaction =
+    text:match("%[VT g2%] (%d+)|(%d+)|(%d+)|([0-9a-f]+)|([01])|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|([01])|([01])|([^\r\n]*)")
+  if vn then
+    local op = matching_gambit(vn, ve, vs)
+    if op and #vk == 16 then
+      local rule = {
+        key = vk, copy = (vc == "1"), condition = tonumber(vcond), argument = tonumber(varg),
+        target = tonumber(vtarget), original_target = tonumber(vorig), priority = tonumber(vprio),
+        enabled = (venabled == "1"), editable = (veditable == "1"), action = vaction,
+      }
+      local ident = rule_identity(rule)
+      if not op.rules[ident] then
+        op.count = (op.count or 0) + 1
+        rule.sequence = op.count
+        op.rules[ident] = rule
+      end
+    end
+    return false
+  end
+
+  local wn, we, ws, wk, wc, when_txt = text:match("%[VT g2w%] (%d+)|(%d+)|(%d+)|([0-9a-f]+)|([01])|([^\r\n]*)")
+  if wn then
+    local op = matching_gambit(wn, we, ws)
+    local rule = op and op.rules[wk .. (wc == "1" and ":copy" or ":base")]
+    if rule then rule.when = when_txt end
     return false
   end
 
@@ -312,6 +525,7 @@ function M.filter(text)
         original_target = tonumber(orig_tgt),
         priority = tonumber(prio),
         enabled = (en == "1"),
+        editable = true,
         action = act,
       }
       local ident = rule_identity(rule)
@@ -476,8 +690,8 @@ function M.tick()
   end
 
   for _, t in ipairs(order) do
-    if t.level > 0 and writable(t.id, now) and not asked[t.id] then
-      ask_trust(t.id)
+    if t.level > 0 and writable(t.id, now) then
+      ask_trust(t.id, now)
     end
     local i = info[t.id]
     if i and not i.uses_ready and now > (use_ask_at[t.id] or 0) then
@@ -509,12 +723,16 @@ function M.tick()
     end
   end
 
+  M.lists.tick()
+  M.wear.tick()
+  M.orders.tick()
   M.flush_queue(now)
 end
 
 function M.flush_queue(now)
   now = now or M.H.now()
-  if #queue > 0 and now >= send_at then
+  while #queue > 0 do
+    if now < send_at then return end
     local q = table.remove(queue, 1)
     if q.line:find("^/say !trustroster ") and not versioned then
       legacy_at = now + 5
@@ -530,6 +748,7 @@ function M.flush_queue(now)
       gsave.expires = now + 10
     end
     local gid, gspell, gnonce = q.line:match("^/say !trustgambit (%d+) (%d+) (%d+) ")
+    local dropped = false
     if gid then
       local num_id = tonumber(gid)
       local op = pending_gambits[num_id]
@@ -537,14 +756,19 @@ function M.flush_queue(now)
       if not op or op.nonce ~= gnonce or op.owner ~= owner or op.zone ~= zone_id
         or not status or status.spell ~= tonumber(gspell) or (next(roster) and not roster[num_id])
       then
+        dropped = true
+      else
+        op.expires = now + 15
+      end
+    end
+    if not dropped then
+      if not M.H.transmit(q.line) then
+        local echo = q.line:gsub("^/say ", "")
+        echoes[echo] = now + 8
+        send_at = now + 1.2
         return
       end
-      op.expires = now + 15
     end
-    local echo = q.line:gsub("^/say ", "")
-    echoes[echo] = now + 8
-    M.H.say(q.line)
-    send_at = now + 1.2
   end
 end
 
@@ -572,6 +796,8 @@ function M.gear_save_pending(t) return t and pending_gear_save[t.id] ~= nil end
 function M.queued() return #queue end
 function M.is_versioned() return versioned end
 function M.gambit_supported() return versioned and gambit_version end
+function M.list_supported() return versioned and list_version end
+function M.wear_supported() return versioned and wear_version end
 function M.gambits_loaded(t) return t and gambits[t.id] ~= nil end
 function M.gambit_pending(t) return t and pending_gambits[t.id] ~= nil end
 function M.gambit_error(t) return t and gambit_error[t.id] end
@@ -615,7 +841,7 @@ local function queue_gambit(t, cmd)
     rules = {},
   }
   gambit_error[t.id] = nil
-  M.enqueue(t.id .. " gambit", string.format("/say !trustgambit %d %d %s %s", t.id, status.spell, nonce, cmd))
+  M.enqueue(t.id .. " gambit", string.format("/say !trustgambit %d %d %s %s v2", t.id, status.spell, nonce, cmd))
   info_version = info_version + 1
   return true
 end
@@ -1040,6 +1266,14 @@ function M.command(args)
   local s = trust_store()
   if cmd == "" or cmd == "window" then
     if M.window then M.window() end
+    return
+  end
+  if cmd == "show" then
+    if M.window_show then M.window_show() elseif M.window then M.window() end
+    return
+  end
+  if cmd == "hide" then
+    if M.window_hide then M.window_hide() end
     return
   end
   if cmd == "help" or cmd == "commands" then

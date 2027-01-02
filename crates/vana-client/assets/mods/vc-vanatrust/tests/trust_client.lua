@@ -128,7 +128,7 @@ assert(not trusts.save_pending(ayame) and trusts.category_off(ayame, "weaponskil
 assert(trusts.gambit_list(ayame))
 drain()
 local g_cmd = sent[#sent]
-local g_nonce = g_cmd:match("^/say !trustgambit 16777728 902 (%d+) list$")
+local g_nonce = g_cmd:match("^/say !trustgambit 16777728 902 (%d+) list v2$")
 assert(g_nonce, "gambit list command queued: " .. tostring(g_cmd))
 assert(trusts.filter(string.format(
   "[VT gambit] %s|16777728|902|0123456789abcdef|0|6|1000|2|2|10|1|Tachi_Gekko", g_nonce)) == false)
