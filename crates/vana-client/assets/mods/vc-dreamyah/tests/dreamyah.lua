@@ -104,3 +104,26 @@ local window = require("src.window")
 window.install(catalog, function() end, function() end)
 window.draw(catalog)
 assert(last_win and #last_win.elements > 10, "window draws all 5 tabs cleanly")
+
+
+-- 6. Standard AH packets (0x04E / 0x04C): intercept Open, AskCommit fee, and active listings
+local ah_packets = require("src.ah_packets")
+local ask_body = ah_packets.encode_body(ah_packets.CMD.AskCommit, -1, {
+  { at = 0x08, u32 = 15000 },
+  { at = 0x0C, u16 = 3 },
+  { at = 0x0E, u16 = 4096 },
+  { at = 0x10, u32 = 0 },
+})
+assert(#ask_body == 56 and ask_body:byte(1) == 0x04 and ask_body:byte(2) == 255)
+
+local opened_by_ah = false
+ah_packets.callbacks.on_open = function() opened_by_ah = true; return false end
+local open_pkt = "\x4C\x1E\x00\x00\x02\x00\x00\x00"
+assert(ah_packets.on_packet(open_pkt) == false and opened_by_ah, "0x04C Open intercepted and blocked")
+
+local got_fee
+ah_packets.callbacks.on_fee = function(ok, fee) got_fee = ok and fee or nil end
+ah_packets.pending_ask = { slot = 3, item_id = 4096, price = 15000, stack = true }
+local fee_pkt = "\x4C\x1E\x00\x00\x04\xFF\x01\x02" .. string.pack("<I4HHI4", 350, 3, 4096, 0)
+ah_packets.on_packet(fee_pkt)
+assert(got_fee == 350, "0x04C AskCommit parses listing fee")

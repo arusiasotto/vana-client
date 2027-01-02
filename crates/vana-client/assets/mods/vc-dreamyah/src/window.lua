@@ -7,6 +7,7 @@ local prices = require("src.prices")
 local ledger = require("src.ledger")
 local watch = require("src.watch")
 local scanner = require("src.scanner")
+local ah_packets = require("src.ah_packets")
 
 local M = {}
 M.WIN = "vc-dreamyah"
@@ -28,6 +29,7 @@ local state = {
   sell_stack = false,
   sell_price = "1",
   watch_idx = nil,
+  list_idx = nil,
   act_filter = "all",
   act_page = 1,
   status = "Select an item to inspect stock and price history.",
@@ -303,18 +305,21 @@ local function build_sell(els)
     end
     els[#els + 1] = pg({ type = "buttons", id = "s_form", items = btns }, TAB_SELL)
     els[#els + 1] = pg({ type = "input", id = "s_price", label = "Ask (gil)", text = state.sell_price, max = 16 }, TAB_SELL)
-    els[#els + 1] = pg({ type = "buttons", id = "s_go", items = { "List for Sale (at AH)" } }, TAB_SELL)
+    els[#els + 1] = pg({ type = "buttons", id = "s_go", items = { "List for Sale" } }, TAB_SELL)
   end
 end
 
 local function build_listings(els)
-  local ah = game.auction and game.auction()
-  local slots = ah and ah.slots or {}
+  local slots, zone_ok = ah_packets.active_listings()
   last_listings = slots
-  if not ah then
+  els[#els + 1] = pg({
+    type = "buttons", id = "l_top",
+    items = { "Refresh Listings" },
+  }, TAB_LISTINGS)
+  if not zone_ok and #slots == 0 then
     els[#els + 1] = pg({
       type = "text", id = "l_closed",
-      text = "Open the Auction House counter to view and manage your active listings.", dim = true,
+      text = "Click an Auction House counter (or press Refresh Listings near one) to view and manage your active listings.", dim = true,
     }, TAB_LISTINGS)
     return
   end
@@ -330,15 +335,16 @@ local function build_listings(els)
     rows[#rows + 1] = {
       tostring(s.slot),
       r and r.name or ("Item #" .. s.item),
-      "x" .. s.count,
+      "x" .. (s.count or 1),
       prices.fmt_gil(s.price),
-      is_order and "Buy Order" or s.state,
+      is_order and "Buy Order" or (s.state or "listed"),
       icon = { kind = "item", id = s.item },
       colour = is_order and { 128, 160, 224, 255 } or nil,
     }
   end
+  if state.list_idx and state.list_idx > #slots then state.list_idx = nil end
   els[#els + 1] = pg({
-    type = "list", id = "l_list", height = 10,
+    type = "list", id = "l_list", height = 9, at = state.list_idx,
     columns = {
       { title = "#", width = 32 },
       { title = "Item", width = 190 },
@@ -348,6 +354,12 @@ local function build_listings(els)
     },
     rows = rows,
   }, TAB_LISTINGS)
+  if state.list_idx and slots[state.list_idx] then
+    els[#els + 1] = pg({
+      type = "buttons", id = "l_ops",
+      items = { "Take Down", "Inspect Market" },
+    }, TAB_LISTINGS)
+  end
 end
 
 local function build_activity(els)
@@ -540,23 +552,40 @@ function M.install(catalog, on_bid, on_refresh)
     elseif e.id == "s_price" and (e.kind == "change" or e.kind == "set") then
       state.sell_price = e.text or ""
     elseif e.id == "s_go" and e.kind == "press" then
-      if not (game.auction and game.auction()) then
-        state.status = "Open the Auction House counter first to list items."
-        M.redraw()
-        return
-      end
       local g = parse_gil(state.sell_price)
       if not g or not state.sell_slot then
         state.status = "Select an item and enter a valid price."
         M.redraw()
         return
       end
-      actions.auction_sell(state.sell_slot, g, state.sell_stack)
       local b
       for _, row in ipairs(last_bag) do if row.slot == state.sell_slot then b = row break end end
-      ledger.add({ kind = "listed", id = b and b.id, stack = state.sell_stack, price = g, name = b and b.name })
-      state.status = "Submitted listing for " .. prices.fmt_gil(g) .. " gil."
+      if not b then return end
+      local use_stack = state.sell_stack and b.stack > 1 and b.count >= b.stack
+      ah_packets.send_ask_commit(b.slot, b.id, g, use_stack)
+      state.status = "Asking Auction House for listing fee..."
       M.redraw()
+    elseif e.id == "l_top" and e.kind == "press" then
+      ah_packets.send_info()
+      state.status = "Refreshing active listings..."
+      M.redraw()
+    elseif e.id == "l_list" and (e.kind == "set" or e.kind == "press") then
+      state.list_idx = e.index or e.at
+      M.redraw()
+    elseif e.id == "l_ops" and e.kind == "press" then
+      local s = state.list_idx and last_listings[state.list_idx]
+      if not s then return end
+      if e.index == 1 then
+        ah_packets.send_cancel(s.slot)
+        state.list_idx = nil
+        state.status = "Taking down listing..."
+        M.redraw()
+      elseif e.index == 2 then
+        state.tab = TAB_BUY
+        state.form = s.stack and protocol.ItemForm.Stack or protocol.ItemForm.Single
+        request_inspect(s.item)
+        M.redraw()
+      end
     elseif e.id == "a_filter" and e.kind == "press" then
       local kinds = { "all", "bought", "sold", "listed", "taken" }
       state.act_filter = kinds[e.index] or "all"

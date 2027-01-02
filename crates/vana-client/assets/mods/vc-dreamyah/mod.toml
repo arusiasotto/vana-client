@@ -9,6 +9,12 @@ default = true
 label = "DreamyAH"
 help = "Enables the //dreamyah (//ahsearch) Auction House window and background 0x120 catalog/inspect handling."
 
+[settings.replace_ah]
+type = "bool"
+default = true
+label = "Replace Native AH"
+help = "Clicking an Auction House counter opens DreamyAH instead of the game's Auction House menu. Off: keep the game's menu."
+
 [settings.buy_orders]
 type = "bool"
 default = false

@@ -6,6 +6,7 @@ local prices = require("src.prices")
 local ledger = require("src.ledger")
 local watch = require("src.watch")
 local scanner = require("src.scanner")
+local ah_packets = require("src.ah_packets")
 local window = require("src.window")
 
 local Op = protocol.Operation
@@ -62,6 +63,71 @@ local function submit_bid(item_id, form, amount)
 end
 
 window.install(catalog, submit_bid, refresh_catalog)
+
+ah_packets.callbacks.on_open = function()
+  if settings.get("on") == false or settings.get("replace_ah") == false then return nil end
+  window.open("buy")
+  ah_packets.send_info()
+  return false
+end
+
+ah_packets.callbacks.on_fee = function(ok, fee, ask)
+  if not ok or not ask then
+    window.set_status("The house refused that item (used, locked, or not for auction).")
+    return
+  end
+  local r = res.item and res.item(ask.item_id)
+  local name = (r and r.name) or ("Item #" .. ask.item_id)
+  ui.prompt(
+    string.format("List %s (%s) for %s gil?\nListing fee: %s gil",
+      name, ask.stack and "Stack" or "Single", prices.fmt_gil(ask.price), prices.fmt_gil(fee)),
+    { "List it", "Cancel" },
+    function(ans)
+      if ans == 1 then
+        ah_packets.send_lot_in(ask.slot, ask.price, ask.stack)
+        window.set_status("Listing " .. name .. "...")
+      else
+        ah_packets.pending_ask = nil
+        window.set_status("Listing cancelled.")
+      end
+    end
+  )
+end
+
+ah_packets.callbacks.on_lot_in = function(ok, ask)
+  if ok then
+    if ask then
+      local r = res.item and res.item(ask.item_id)
+      ledger.add({ kind = "listed", id = ask.item_id, stack = ask.stack, price = ask.price, name = r and r.name })
+    end
+    ah_packets.send_info()
+    window.set_status("Up for sale!")
+  else
+    window.set_status("Couldn't list item (not enough gil for fee, slots full, or item changed).")
+  end
+end
+
+ah_packets.callbacks.on_cancel = function(ok, slot)
+  if ok then
+    window.set_status("Listing returned to your bag.")
+  else
+    window.set_status("Couldn't take down listing (inventory full or already sold).")
+  end
+end
+
+ah_packets.callbacks.on_sales_update = function()
+  window.redraw()
+end
+
+packets.read(ah_packets.PKT_INC, function(pkt)
+  if settings.get("on") == false then return end
+  return ah_packets.on_packet(pkt.data)
+end)
+
+events.on("zone_change", function()
+  ah_packets.ah_zone_ok = false
+  ah_packets.sales = {}
+end)
 
 packets.read(protocol.PacketId, function(pkt)
   if settings.get("on") == false then return end
