@@ -44,7 +44,7 @@ ui = {
 timer = { after = function() end, every = function() end }
 chat = { add = function() end }
 commands = { register = function() end }
-packets = { read = function() end }
+packets = { on_in = function() end }
 
 -- 1. Protocol encode/decode
 local protocol = require("src.protocol")

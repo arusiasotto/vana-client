@@ -119,7 +119,7 @@ ah_packets.callbacks.on_sales_update = function()
   window.redraw()
 end
 
-packets.read(ah_packets.PKT_INC, function(pkt)
+packets.on_in(ah_packets.PKT_INC, function(pkt)
   if settings.get("on") == false then return end
   return ah_packets.on_packet(pkt.data)
 end)
@@ -129,7 +129,7 @@ events.on("zone_change", function()
   ah_packets.sales = {}
 end)
 
-packets.read(protocol.PacketId, function(pkt)
+packets.on_in(protocol.PacketId, function(pkt)
   if settings.get("on") == false then return end
   local header, entries = protocol.decode_response(pkt.data)
   if not header then return end
