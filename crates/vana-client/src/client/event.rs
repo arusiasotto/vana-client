@@ -885,11 +885,10 @@ impl LiveHost<'_> {
         if a == PLAYER { self.w.my_id } else { a }
     }
 
-    /// Op 0xb6 (FUN_100b1150) on the event actor's look (0x16: the player's): 0 face (a model NPC's model), 1 race (its
-    /// race code), 2..0xa slot sub - 2
-    /// (face head body hands legs feet main sub range), 0xb race and slots 0..7, 0xc the fixed model val@2 (type 7),
-    /// 0x16 race, face and slots 1..8 of the player. 0xd / 0xe (race and slots with flags) and the scales 0xf / 0x17
-    /// are not applied yet.
+    /// Op 0xb6 (FUN_100b1240, 30261204_0) on the event actor's look (0x16: the player's): 0 face (a model NPC's
+    /// model), 1 race (its race code), 2..0xa slot sub - 2 (face head body hands legs feet main sub range), 0xb race
+    /// and slots 0..7, 0xc the fixed model val@2 (type 7), 0x16 race, face and slots 1..8 of the player, 0xd / 0xe a
+    /// chocobo look (race and four or five slots), 0xf / 0x17 the event actor's / player's scale.
     fn event_look(&mut self, sub: u8, actor: u32, args: &[Arg]) {
         use crate::dat::npc::NpcLook;
         let id = if matches!(sub, 0x16 | 0x17) { self.w.my_id } else { self.wid(actor) };
@@ -936,20 +935,7 @@ impl LiveHost<'_> {
             Some(super::Source::Pc(l)) | Some(super::Source::Npc(NpcLook::Equipped(l))) => l,
             _ => crate::dat::character::Look::default(),
         };
-        let set = |l: &mut crate::dat::character::Look, slot: usize, val: u16| {
-            let val = val & 0x0fff;
-            match slot {
-                0 => l.face = val,
-                1 => l.head = val,
-                2 => l.body = val,
-                3 => l.hands = val,
-                4 => l.legs = val,
-                5 => l.feet = val,
-                6 => l.main = val,
-                7 => l.sub = val,
-                _ => {}
-            }
-        };
+        let set = set_look_slot;
         let source = match sub {
             0 => {
                 set(&mut look, 0, v(0));
@@ -1164,6 +1150,12 @@ impl Host for LiveHost<'_> {
                     (p, Some(l)) if p > 1 && total > 0.0 => l / total,
                     _ => 1.0,
                 };
+                // The effects task plays at the same speed (one task in the retail client, FUN_100574e0,
+                // 30261204_0), so op 0x55's wait on it ends with the runner's copy.
+                if speed != 1.0 {
+                    let n = u32::from_le_bytes(crate::dat::generator::fourcc(&tag));
+                    self.w.effects.set_event_scheduler_speed(file, n, who[0], who[1], speed);
+                }
                 let sc = &mut self.w.screen;
                 let now = sc.tick;
                 sc.scheds.retain(|x| !(x.file == file && x.tag == tag && x.actor == actor && x.target == target));
@@ -1328,18 +1320,24 @@ impl Host for LiveHost<'_> {
                     a.play = None;
                 }
             }
-            // FUN_100b53b0 also clears the model's default name (+0x7d8), so the default comes back now.
-            // Both first stop the scheduler the last motion op started on the actor (FUN_10087d40: vtable +0x29c on
-            // +0x1ec / +0x1f4, as op 0x50), so its later motions never start: the memorandoll's 'bru0' (Sparks
-            // intro) would go on to its looping 'br10' shake after op 0x6b set 'idl0'.
+            // Ops 0x5e / 0x6b (FUN_100b72d0 / FUN_100b7160, 30261204_0) on an actor with a skeleton model: the idle
+            // name (+0x7c8), the model's current status name blanked (+0x7d8 = "    "), so FUN_100c84b0 queues the
+            // idle now, over a looping scheduler motion too (the player's wind 'pfi' in Reisenjima Sanctorium event
+            // 0xc ends at op 0x6b 'idl0'), and the op 0xba lock off (FUN_100d5520(0)). Both first stop the scheduler
+            // the last motion op started on the actor (FUN_10087e30, as op 0x50), so its later motions never start:
+            // the memorandoll's 'bru0' (Sparks intro) would go on to its looping 'br10' shake after op 0x6b set 'idl0'.
             Effect::IdleMotion { actor, name } => {
                 let id = self.wid(actor);
                 if let Some((sched, target)) = self.st.event_sched.get(&id).cloned() {
                     self.stop_scheduler(id, target, &sched);
                 }
                 self.st.idle.insert(id, name);
+                unlock(self.w, id);
                 if let Some(p) = self.w.actors.get_mut(&id).and_then(|a| a.play.as_mut()) {
                     p.cut();
+                }
+                if let Some(a) = self.w.actors.get_mut(&id).filter(|a| a.character.is_some()) {
+                    a.status_blank();
                 }
             }
             Effect::Send(p) => match p {
@@ -2259,12 +2257,33 @@ impl Host for LiveHost<'_> {
             return self.w.credits.as_ref().is_some_and(|c| !c.done);
         }
         match b {
-            Busy::Scheduler { file, tag, actor, target } => self
-                .w
-                .screen
-                .scheds
-                .iter()
-                .any(|s| s.file == *file && &s.tag == tag && s.actor == *actor && s.target == *target),
+            // Op 0x55 (FUN_100b4a40 -> FUN_100b4be0 -> FUN_10062fc0, 30261204_0) holds while the scheduler's file is
+            // listed but not ready (FUN_10073e70, FUN_10071150), or while a task of it on (actor, target) is in the
+            // effect task list (FUN_10057110). Op 0x45 made that task at once (FUN_10062f10 -> FUN_10056d70;
+            // FUN_100732a0 reads a file not in yet before it returns), so the wait outlasts its first ops. Ours has two
+            // halves: the camera runner's copy (`screen.scheds`) and the effects task, which starts at the next
+            // effects tick (`on_event_scheduler`'s pending entry). Both count: with only the runner's, a scheduler with
+            // no waits ended at once, and the op 0x52 after the wait dropped the effects task before its ops ran (zone
+            // 230 event 0x3a7's '0000' and its op 0x0e that turns the blur off, so the blur stayed on).
+            Busy::Scheduler { file, tag, actor, target } => {
+                let runner = self
+                    .w
+                    .screen
+                    .scheds
+                    .iter()
+                    .any(|s| s.file == *file && &s.tag == tag && s.actor == *actor && s.target == *target);
+                let who = |a: u32| {
+                    if a == 0 { crate::fx::sched::Who::None } else { crate::fx::sched::Who::Actor(self.wid(a)) }
+                };
+                let (a, t) = (who(*actor), who(*target));
+                runner
+                    || self.w.effects.event_scheduler_running(
+                        *file,
+                        u32::from_le_bytes(crate::dat::generator::fourcc(tag)),
+                        a,
+                        t,
+                    )
+            }
             // Done turning: FUN_10089810 stops the step schedulers.
             Busy::Turning { actor } => {
                 let id = self.wid(*actor);
@@ -2380,8 +2399,32 @@ impl Host for LiveHost<'_> {
         id == self.w.my_id || self.w.entities.contains_key(&id)
     }
 
+    /// +0x120 bit 9: the actor has its model object. FUN_1008f830 (30261204_0) sets the bit as it makes the model
+    /// (+0xa0), before the model's files are in, and clears it when the model object can't be made; FUN_100929f0
+    /// clears it as it frees the model. Ours: a character model loaded, or one on its way (a look queued for the
+    /// loader, as `remake_look` queues an event's, or its key loading), and not freed for an unload mark since. A
+    /// failed load counts as none (ours, not retail's: retail keeps the bit when only the files are bad), so a
+    /// scheduler wait on it can't hold the event for ever. Ships count once loaded, doors and lifts always (no model
+    /// to wait for; not checked against the retail client's door actors).
     fn modelled(&self, actor: u32) -> bool {
-        self.st.models.on() && self.ready(actor)
+        if !self.st.models.on() || !self.ready(actor) {
+            return false;
+        }
+        let id = self.wid(actor);
+        if self.w.ships.actors.contains_key(&id)
+            || self.w.entities.get(&id).is_some_and(|e| e.door != 0 || e.lift.is_some())
+        {
+            return true;
+        }
+        if self.w.unloaded.contains_key(&id) {
+            return false;
+        }
+        self.w.event_looks.iter().any(|(x, _)| *x == id)
+            || self
+                .w
+                .actors
+                .get(&id)
+                .is_some_and(|a| a.character.is_some() || (!a.failed && self.w.models_loading.contains(&a.key)))
     }
 
     fn name(&self, actor: u32) -> String {
@@ -3523,6 +3566,9 @@ fn finish(w: &mut World, mut live: Box<Live>, cancelled: bool) {
         if let Some(a) = w.actors.get_mut(id) {
             a.blink_off = false;
         }
+        // FUN_100ae4e0 (30261204_0) unbinds each (FUN_1008ef20 -> FUN_100bd6e0), which takes a skeleton actor's op
+        // 0xba lock off (FUN_100d5520(0)), so its status motion comes back.
+        unlock(w, *id);
     }
     for id in &live.st.despawned {
         w.forget_entity(*id);
@@ -3900,14 +3946,26 @@ pub fn respawned(w: &mut World, id: u32) {
     }
 }
 
-/// FUN_1008ee30 from a slot reset: the actor leaves the event (+0x120 bits 7 / 8 off).
+/// FUN_1008ef20 (30261204_0) from a slot reset: the actor leaves the event (+0x120 bits 7 / 8 off). Its saved state
+/// (+0xd4) goes through FUN_100bd6e0, which takes a skeleton actor's op 0xba lock off (FUN_100d5520(0)).
 pub fn unbind(w: &mut World, id: u32) {
-    if let Some(l) = &mut w.event {
-        l.st.bound.remove(&id);
-        l.st.despawned.remove(&id);
-        l.st.poses.remove(&id);
-        l.st.detached.insert(id);
+    let Some(l) = &mut w.event else { return };
+    let was = l.st.bound.remove(&id);
+    l.st.despawned.remove(&id);
+    l.st.poses.remove(&id);
+    l.st.detached.insert(id);
+    if was {
+        unlock(w, id);
     }
+}
+
+/// FUN_100d5520(0): a skeleton actor's op 0xba lock off. A lock the effects queued this frame (`motion_locks`, applied
+/// after the event's update) goes too: retail writes the bit as the op runs, so a clear after it stands.
+fn unlock(w: &mut World, id: u32) {
+    if let Some(a) = w.actors.get_mut(&id).filter(|a| a.character.is_some()) {
+        a.motion_lock = false;
+    }
+    w.effects.motion_locks.retain(|&(i, _)| i != id);
 }
 
 /// An event holds this actor (bound, or taking part while it waits): a despawn waits for the end.
@@ -5100,9 +5158,44 @@ pub fn source_line(w: &mut World, source: u16, id: u16, num: [u32; 5], mode: u8,
     }
 }
 
+/// Op 0xb6's slot words (FUN_100b1240, 30261204_0): slot k (face head body hands legs feet main sub range) is the
+/// word at +0xfc + 2k, +0x10c the range for k = 8; the model loader (FUN_100d3050, 30261204_0) reads the id from its
+/// low 12 bits.
+fn set_look_slot(l: &mut crate::dat::character::Look, slot: usize, val: u16) {
+    let val = val & 0x0fff;
+    match slot {
+        0 => l.face = val,
+        1 => l.head = val,
+        2 => l.body = val,
+        3 => l.hands = val,
+        4 => l.legs = val,
+        5 => l.feet = val,
+        6 => l.main = val,
+        7 => l.sub = val,
+        8 => l.range = val,
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Op 0xb6 sub 0xa (slot 8) gives an actor its range model, as the pipers' threads do (zone 244 Valeriano and
+    /// zone 82 Shrouded Piper: `event_actor_look sub 10, #67`, the pipe's file 9416 + 67 for a Hume); slot 9 and
+    /// above change nothing, and the slot nibble is dropped.
+    #[test]
+    fn look_slot_sets_the_range() {
+        let mut l = crate::dat::character::Look { race: 1, main: 3, ..Default::default() };
+        set_look_slot(&mut l, 8, 67);
+        assert_eq!((l.range, l.main), (67, 3));
+        set_look_slot(&mut l, 8, 0x8000 | 12);
+        assert_eq!(l.range, 12);
+        let before = l;
+        set_look_slot(&mut l, 9, 5);
+        assert_eq!(l, before);
+        assert_eq!(crate::dat::character::part_file(1, 8, 67), Some(9483));
+    }
 
     /// An event asks for as many missing actors as the queue has room for, less ASK_SPARE and its own recent asks,
     /// in block order; one ask still goes into a nearly full queue, never the last slot.
