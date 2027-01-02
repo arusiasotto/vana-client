@@ -401,13 +401,9 @@ mod write {
             ensure!(digest_ok(hash) && !self.index.pool.as_os_str().is_empty(), "Invalid library reference");
             let path = self.index.object(hash);
             ensure!(!path.is_symlink() && !path.parent().unwrap().is_symlink(), "Linked shared DAT");
-            if !path.try_exists()? {
+            if !path.try_exists()? || !path.is_file() || copy_hash(&mut fs::File::open(&path)?, io::sink())? != hash {
                 return Ok(false);
             }
-            ensure!(
-                path.is_file() && copy_hash(&mut fs::File::open(&path)?, io::sink())? == hash,
-                "Damaged shared DAT {hash}"
-            );
             self.reuse(rel, &path, hash.to_owned())
         }
 
@@ -459,18 +455,21 @@ mod write {
             let dest = self.index.object(hash);
             let bucket = dest.parent().unwrap();
             ensure!(!bucket.is_symlink() && !dest.is_symlink(), "Linked library object");
-            if dest.try_exists()? {
-                ensure!(copy_hash(&mut fs::File::open(&dest)?, io::sink())? == hash, "Damaged shared DAT {hash}");
+            let valid_existing = dest.try_exists()? && copy_hash(&mut fs::File::open(&dest)?, io::sink())? == hash;
+            if valid_existing {
                 if let Some(part) = staged {
                     fs::remove_file(part)?;
                 }
             } else {
                 fs::create_dir_all(bucket)?;
                 if let Some(part) = staged {
+                    fs::OpenOptions::new().write(true).open(part)?.sync_all()?;
                     fs::rename(part, &dest)?;
                 } else {
                     let part = self.staging_file()?;
-                    fs::write(&part, &self.buffer)?;
+                    let mut f = fs::File::create(&part)?;
+                    io::Write::write_all(&mut f, &self.buffer)?;
+                    f.sync_all()?;
                     fs::rename(part, &dest)?;
                 }
             }
