@@ -1,0 +1,22 @@
+name = "Performance"
+version = "1.0.0"
+authors = ["vana-client"]
+description = "FPS, frame time (avg, worst, 1% low), entity count and Lua memory in a dockable edge window."
+permissions = []
+
+[settings.on]
+type = "bool"
+default = false
+label = "Performance Frame"
+help = "Shows FPS, frame timings, entity count and Lua memory in a dockable edge window."
+
+[settings.detail]
+type = "enum"
+default = "Summary"
+options = ["Summary", "Detailed"]
+label = "Detail Level"
+help = "Summary: FPS and frame time. Detailed: adds 1% low, entities, window size and Lua memory."
+
+[commands.perf]
+help = "Toggles the Performance edge window, or switches between Summary and Detailed."
+args = "[summary|detailed|on|off]"

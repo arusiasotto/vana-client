@@ -10,6 +10,7 @@ local ghost = require("src.ghost")
 local chooser = require("src.chooser")
 local mode = require("src.mode")
 local pad = require("src.pad")
+local radial = require("src.radial")
 
 local ok, err, bad = data.init({
   read = fs.read,
@@ -36,6 +37,7 @@ end
 local function changed()
   bar.rebuild()
   pad.invalidate()
+  radial.rebuild()
   lists_changed()
 end
 
@@ -44,19 +46,25 @@ bar.hooks.open_manager = manager.open
 pad.hooks.changed = lists_changed
 pad.hooks.open_manager = manager.open
 pad.hooks.editing = function() return manager.is_open() end
+radial.hooks.changed = lists_changed
+radial.hooks.open_manager = manager.open
+radial.hooks.editing = function() return manager.is_open() end
 manager.hooks.changed = function()
   bar.rebuild()
   pad.invalidate()
+  radial.rebuild()
 end
 manager.hooks.rebind = bar.rebind
 tiledrag.hooks.drag_ended = function()
   bar.tile_drag_ended()
   pad.tile_drag_ended()
+  radial.tile_drag_ended()
 end
 local picked = chooser.hooks.picked
 chooser.hooks.picked = function()
   if picked then picked() end
   pad.redraw()
+  radial.recasts()
 end
 
 -- In gamepad mode the crossbars take their triggers, so an open stock palette came from one the game got. It has the
@@ -84,6 +92,7 @@ local function clear_drag_state()
   if tiledrag.dragging then tiledrag.stop() end
   bar.clear_drag()
   pad.clear_drag()
+  radial.clear_drag()
 end
 
 local function refresh()
@@ -107,6 +116,7 @@ events.on("unload", function()
   pcall(function()
     require("src.overlay").clear("ovb")
     require("src.overlay").clear("ovp")
+    require("src.overlay").clear("ovr")
   end)
 end)
 events.on("job_change", changed)
@@ -121,12 +131,15 @@ timer.every(0.25, bar.recasts)
 timer.every(0.25, pad.recasts)
 timer.every(0.25, pad.sync)
 timer.every(1, pad.tick)
+timer.every(1, radial.tick)
+timer.every(0.25, radial.recasts)
 timer.every(0.25, apply_stock_palette)
 -- The ability list settled after a job change: the bars and crossbars again, so a new pair's set is judged and saved.
 timer.every(0.5, function()
   if subjob.watch() then
     bar.rebuild()
     pad.invalidate()
+    radial.rebuild()
   end
 end)
 
@@ -137,6 +150,8 @@ local function set_mode(to)
   if mode.is_pad() then
     chat.add("Hotbars: gamepad crossbars"
       .. (input.pad().connected and "." or " (no controller is connected: they answer one once it is)."))
+  elseif mode.is_radial() then
+    chat.add("Hotbars: radial wheel.")
   else
     chat.add("Hotbars: keyboard hotbars.")
   end
@@ -181,13 +196,23 @@ commands.register("hb", function(cmd, a, b)
   elseif cmd == "show" then
     bar.set_hidden(false)
     pad.rebuild()
+    radial.rebuild()
   elseif cmd == "hide" then
     bar.set_hidden(true)
     pad.rebuild()
+    radial.rebuild()
   elseif cmd == "more" then
     bar.grow(1)
   elseif cmd == "fewer" then
     bar.grow(-1)
+  elseif cmd == "move" then
+    if mode.is_radial() then
+      local on = radial.toggle_moving()
+      chat.add(on and "Hotbars: drag the radial center button to move it; tap or //hb move to lock."
+        or "Hotbars: radial position locked.")
+    else
+      chat.add("Hotbars: //hb move is for radial mode.")
+    end
   elseif cmd == "assign" then
     if mode.is_pad() and pad.is_active() then
       pad.set_assigning(not pad.is_assigning())

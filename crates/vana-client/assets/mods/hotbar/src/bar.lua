@@ -238,7 +238,7 @@ local function draw_overlay()
 end
 
 draw = function()
-  if mode.is_pad() or not geo or not eff then return end
+  if not mode.is_bars() or not geo or not eff then return end
   -- Assigning keys: the slot pointed at is the one chosen.
   if A.on and slot_of(st.hover) then A.sel = st.hover end
   if overlay.on() then draw_overlay(); return end
@@ -331,7 +331,7 @@ local function busy()
 end
 
 local function step()
-  if mode.is_pad() then return end
+  if not mode.is_bars() then return end
   local now = os.clock()
   local dt = math.min(0.05, math.max(0, now - (last or now)))
   last = now
@@ -576,7 +576,7 @@ end
 
 function M.rebuild()
   built_sig = signature()
-  if hidden or not settings.get("on") or not settings.get("visible") or mode.is_pad() then
+  if hidden or not settings.get("on") or not settings.get("visible") or not mode.is_bars() then
     if A.on then
       stop_assigning()
       M.rebind()
@@ -622,7 +622,7 @@ end
 
 -- Every quarter second.
 function M.recasts()
-  if mode.is_pad() or not geo or not eff then return end
+  if not mode.is_bars() or not geo or not eff then return end
   local r = game.recasts()
   local me = game.player()
   shades = {}
@@ -636,7 +636,7 @@ function M.recasts()
 end
 
 events.on("suggestions", function(rows)
-  if mode.is_pad() then return end
+  if not mode.is_bars() then return end
   suggested = {}
   for _, r in ipairs(rows or {}) do
     if r.kind and r.id then suggested[r.kind .. ":" .. r.id] = true end
@@ -650,7 +650,7 @@ chooser.hooks.picked = function() M.recasts() end
 
 function M.rebind()
   -- Assigning keys: none bound, so their presses reach the assignment.
-  if not settings.get("on") or mode.is_pad() or A.on then
+  if not settings.get("on") or not mode.is_bars() or A.on then
     keys.bind_all(0, 0, M.fire)
     return
   end
@@ -671,7 +671,7 @@ end
 function M.is_hidden() return hidden end
 
 function M.tile_drag_ended()
-  if mode.is_pad() or st.tile_at == nil then return end
+  if not mode.is_bars() or st.tile_at == nil then return end
   st.tile_at = nil
   draw()
 end

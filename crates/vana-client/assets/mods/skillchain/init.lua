@@ -196,9 +196,25 @@ ui.on("skillchains", function(_, ev)
   end
 end)
 
-events.on("action", function(a) T.on_action(a) end)
+local last_idle_refresh = -math.huge
+local function tick()
+  if next(T.on) ~= nil then
+    refresh()
+    return
+  end
+  local now = os.clock()
+  if now - last_idle_refresh >= 0.5 then
+    last_idle_refresh = now
+    refresh()
+  end
+end
+
+events.on("action", function(a)
+  T.on_action(a)
+  if next(T.on) ~= nil then refresh() end
+end)
 events.on("settings_changed", refresh)
-timer.every(0.1, refresh)
+timer.every(0.1, tick)
 
 -- Facts for other mods (the battle menu's suggestions): the monster followed, who it last went for, its open
 -- resonance, and the other members with their skills' names and properties.

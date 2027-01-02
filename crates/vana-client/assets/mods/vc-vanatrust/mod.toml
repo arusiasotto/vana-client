@@ -1,0 +1,72 @@
+name = "vc-vanatrust"
+version = "0.4.3"
+description = "Vanadreams server (0.4.0): Trust lineups, orders (!trustorder), gambit editor (!trustgambit), action/category toggles (!trustuse), diagnostics (!truststatus), server auto gear, and local nuanced set builder when auto gear is off."
+permissions = ["packets.read", "packets.write", "automation"]
+
+[settings.on]
+type = "bool"
+default = true
+label = "Trust Queries"
+help = "Queries summoned Trusts (!trustgear / !trustuse info) so their abilities can be toggled. Off: no queries are sent."
+
+[settings.summon_slots]
+type = "enum"
+default = "Auto"
+options = ["Auto", "3", "4", "5"]
+scope = "character"
+label = "Trust summon slots"
+help = "Auto: 3, or 4/5 with Rhapsody in White (KI 2884) / Rhapsody in Crimson (KI 2887), same as retail and Vanadreams."
+
+[commands.vanatrust]
+help = "Vanadreams Trusts: lineups, server auto gear (!trustgear auto), and ability toggles (!trustuse)."
+args = ""
+forms = [
+  { args = "", help = "Opens the trust window." },
+  { args = "help", help = "Lists commands and each trust's status." },
+  { args = "window", help = "Opens the trust window." },
+  { args = "auto on|off", help = "Tells the server to pick Trust gear from what you carry (!trustgear auto on|off)." },
+  { args = "on", help = "Starts querying summoned Trusts." },
+  { args = "off", help = "Stops querying summoned Trusts." },
+  { args = "<trust>", help = "Shows a trust's status and actions." },
+  { args = "use <trust> <on|off> <action>", help = "Switches a spell, ability or weapon skill for a trust (!trustuse)." },
+]
+
+[commands.vt]
+help = "Short alias for /vanatrust."
+args = ""
+forms = [
+  { args = "", help = "Opens the trust window." },
+  { args = "help", help = "Lists commands and each trust's status." },
+]
+
+[commands.pull]
+help = "Vanadreams: shortcut for !trustaggro (low, farm, high, nm)."
+args = "<mode>"
+
+[commands.defend]
+help = "Vanadreams: shortcut for !trustaggro defend me|p2|p3|p4."
+args = "<who>"
+
+[commands.trustengage]
+help = "Vanadreams: shortcut for !trustengage [on|off]."
+args = "[on|off]"
+
+[commands.trustorder]
+help = "Vanadreams: shortcut for !trustorder follow|assist|defend|hunt|camp|hold|retreat|reset."
+args = "<mode>"
+
+[commands.trustcoord]
+help = "Vanadreams: shortcut for !trustcoord on|off."
+args = "<on|off>"
+
+[commands.truststatus]
+help = "Vanadreams: shortcut for !truststatus [on|off|<trust>]."
+args = "[on|off|<trust>]"
+
+[commands.trustlead]
+help = "Vanadreams: shortcut for !trustlead <trust name|first>."
+args = "<name|first>"
+
+[commands.alliance]
+help = "Vanadreams: shortcut for !alliance <player> or off (party leader)."
+args = "<player|off>"

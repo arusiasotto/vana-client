@@ -93,7 +93,9 @@ function M.screen_xy(e)
   if m and m.x and m.y then return m.x, m.y end
 end
 
+local emit_window = nil
 local function emit(seen, kind, id, spec)
+  if emit_window and spec.window == nil then spec.window = emit_window end
   hud[kind](id, spec)
   seen[id] = true
 end
@@ -117,7 +119,7 @@ local function slot(seen, id, cell, o)
   local macro, act, sh = o.macro, o.act, o.shade
   local hover = o.hover
   local dropping = tiledrag.dragging and hover
-  local rnd = slot_round(u, s)
+  local rnd = o.round or slot_round(u, s)
   local lw = slotview.EDGE_W * u
   local fill = hover and slotview.KEY_HOVER or (macro and slotview.KEY or slotview.EMPTY_KEY)
   local edge = dropping and DROP or o.edge or (macro and EDGE or slotview.EMPTY_EDGE)
@@ -150,8 +152,9 @@ local function slot(seen, id, cell, o)
   end
   local look = macro and actions.look(macro) or act
   if look then
-    local isz = math.floor(s * slotview.ICON_FRAC)
-    emit(seen, "icon", id .. "_i", { x = x + (s - isz) / 2, y = y + slotview.ICON_TOP * u, size = isz,
+    local isz = math.floor(s * (o.icon_frac or slotview.ICON_FRAC))
+    local iy = o.center_icon and (y + (s - isz) / 2) or (y + slotview.ICON_TOP * u)
+    emit(seen, "icon", id .. "_i", { x = x + (s - isz) / 2, y = iy, size = isz,
       kind = look.kind, id = look.id, layer = 4, colour = o.dim and { 150, 150, 150, 255 } or nil })
   end
   if macro and macro.group then
@@ -177,8 +180,16 @@ local function slot(seen, id, cell, o)
   end
   if macro then
     local label = data.display_label(macro)
-    local ls, lh = slotview.LABEL, slotview.LABEL_LINE * u
-    if act then
+    local ls = slotview.LABEL * (o.label_scale or 1)
+    local lh = slotview.LABEL_LINE * u * (o.label_scale or 1)
+    if o.label_below then
+      local line = label:match("^[^\n]*") or ""
+      if line ~= "" then
+        emit(seen, "text", id .. "_l", { x = x + s / 2, y = y + s + 2 * u,
+          text = slotview.fit(line, math.max(s / u, 64)), size = ls, align = "center",
+          colour = INK, outline = { 0, 0, 0, 220 }, layer = 6 })
+      end
+    elseif act then
       emit(seen, "text", id .. "_l", { x = x + s / 2, y = y + s - lh - 2 * u,
         text = slotview.fit(label:match("^[^\n]*") or "", s / u), size = ls, align = "center", colour = INK, layer = 6 })
     else
@@ -192,8 +203,13 @@ local function slot(seen, id, cell, o)
     end
   end
   if o.hint then
-    emit(seen, "text", id .. "_k", { x = x + slotview.HINT_PAD * u, y = y + 2 * u, text = o.hint,
-      size = slotview.HINT_SIZE, colour = slotview.MUTED, layer = 6 })
+    if o.label_below then
+      emit(seen, "text", id .. "_k", { x = x + s / 2, y = y + 2 * u, text = o.hint,
+        size = slotview.HINT_SIZE * (o.label_scale or 1), align = "center", colour = slotview.MUTED, layer = 6 })
+    else
+      emit(seen, "text", id .. "_k", { x = x + slotview.HINT_PAD * u, y = y + 2 * u, text = o.hint,
+        size = slotview.HINT_SIZE, colour = slotview.MUTED, layer = 6 })
+    end
   end
   if o.st and o.st.flash[o.key] and o.st.flash[o.key] > os.clock() then
     emit(seen, "rect", id .. "_f", { x = x, y = y, w = s, h = s, round = rnd, colour = FLASH, layer = 8 })
@@ -440,6 +456,135 @@ function M.crossbars(p)
     end
   end
   finish("ovp", seen)
+end
+
+-- 8-slice radial wheel on the HUD: a large round center button (outer round buttons hidden until opened).
+-- Press the center button to open/close the current ring; press and drag it N/E/S/W to switch between 4 rings.
+function M.radial(p)
+  emit_window = "radial"
+  local scr, u = screen()
+  local off = p.offset or { dx = 0, dy = 0 }
+  local x0 = math.floor((scr.width - p.width * u) / 2 + off.dx * u)
+  local y0 = math.floor((scr.height - p.height * u) / 2 + off.dy * u)
+  local hcx, hcy = x0 + p.cx * u, y0 + p.cy * u
+  local hr = p.hub_r * u
+  local su = math.floor(p.size * u)
+  local seen = {}
+  local function id_of(i) return "ovr_" .. i end
+  local function parse(id)
+    local i = id and id:match("^ovr_(%d+)$")
+    if i then return { b = p.ring, i = tonumber(i) } end
+  end
+
+  local show_slices = p.open or tiledrag.dragging
+  if show_slices then
+    local ring_r = p.radius * u
+    emit(seen, "rect", "ovr_ring", {
+      x = hcx - ring_r, y = hcy - ring_r, w = 2 * ring_r, h = 2 * ring_r,
+      round = ring_r, line = 1.5 * u, colour = { 184, 139, 73, 48 }, layer = 1,
+    })
+    for _, sl in ipairs(p.slices) do
+      local key = p.ring .. ":" .. sl.i
+      local cell = p.eff[p.ring] and p.eff[p.ring][sl.i]
+      local macro = cell and cell.macro
+      local act = macro and actions.of(macro)
+      slot(seen, id_of(sl.i), { b = p.ring, i = sl.i }, {
+        x = math.floor(x0 + sl.x * u), y = math.floor(y0 + sl.y * u), s = su, u = u, round = su / 2,
+        center_icon = true, icon_frac = 0.62, label_below = true, label_scale = p.scale,
+        macro = macro, act = act, shade = p.shades[key],
+        hover = p.st.hover == key,
+        hint = tostring(sl.i), fallback = "Ring " .. p.ring .. ", Slice " .. sl.i,
+        edge = (cell and macro and p.edge[cell.from]) or nil,
+        st = p.st, key = key, redraw = p.redraw,
+        fire = function(c) p.fire(c.b, c.i) end,
+        menu = function(c) p.menu(c.b, c.i) end,
+        swap = function(a, b) p.swap(a.b, a.i, b.i) end,
+        drop = function(c, lib_id) p.drop(c.b, c.i, lib_id) end,
+        suggested = p.suggested and macro and p.suggested(macro, act), glow = p.glow,
+        parse = parse, same = function(a, b) return a.b == b.b and a.i == b.i end,
+      })
+    end
+  end
+
+  local hub_active = p.hub_drag and p.hub_drag.active
+  local target_ring = hub_active and p.hub_drag.ring or nil
+  if target_ring and hud.tri then
+    local dirs = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }
+    local d = dirs[target_ring]
+    if d then
+      local dist = hr * 1.45
+      local tx, ty = d[1] * dist, d[2] * dist
+      local px, py = -d[2] * (10 * u), d[1] * (10 * u)
+      emit(seen, "tri", "ovr_beam", {
+        x = hcx, y = hcy, x1 = px, y1 = py, x2 = -px, y2 = -py, x3 = tx, y3 = ty,
+        colour = { 228, 192, 119, 95 }, layer = 1,
+      })
+    end
+  end
+
+  local hub_fill = (hub_active or p.moving or p.st.hover == "hub") and slotview.KEY_HOVER or slotview.KEY
+  local hub_edge = p.moving and { 96, 196, 186, 255 } or (hub_active and EDGE_HELD or EDGE)
+  emit(seen, "rect", "ovr_hub", {
+    x = hcx - hr, y = hcy - hr, w = 2 * hr, h = 2 * hr, round = hr,
+    colour = hub_fill, layer = 2,
+    tip = { title = "Radial Ring " .. p.ring .. "/" .. p.rings,
+      text = p.moving and "Drag to move; tap or //hb move to lock"
+        or "Tap to open/close ring; drag N/E/S/W to switch ring; right-click for menu" },
+  })
+  emit(seen, "rect", "ovr_hub_e", {
+    x = hcx - hr, y = hcy - hr, w = 2 * hr, h = 2 * hr, round = hr,
+    line = 2 * u, colour = hub_edge, layer = 3,
+  })
+  if p.moving then
+    emit(seen, "text", "ovr_hub_t", {
+      x = hcx, y = hcy - 11 * u, text = "Move", size = 0.88, font = "bold", align = "center",
+      colour = { 96, 196, 186, 255 }, layer = 4,
+    })
+    emit(seen, "text", "ovr_hub_j", {
+      x = hcx, y = hcy + 3 * u, text = "Tap to lock", size = 0.72, align = "center",
+      colour = slotview.MUTED, layer = 4,
+    })
+  elseif hub_active then
+    local labels = { "Ring 1 (N)", "Ring 2 (E)", "Ring 3 (S)", "Ring 4 (W)" }
+    local txt = target_ring and labels[target_ring] or "Cancel"
+    emit(seen, "text", "ovr_hub_t", {
+      x = hcx, y = hcy - 6 * u, text = txt, size = 0.85, font = target_ring and "bold" or nil,
+      align = "center", colour = target_ring and GOLD or slotview.MUTED, layer = 4,
+    })
+  else
+    emit(seen, "text", "ovr_hub_t", {
+      x = hcx, y = hcy - 11 * u, text = "Ring " .. p.ring .. "/" .. p.rings,
+      size = 0.88, font = "bold", align = "center", colour = GOLD, layer = 4,
+    })
+    emit(seen, "text", "ovr_hub_j", {
+      x = hcx, y = hcy + 3 * u, text = p.job_label or "", size = 0.72, align = "center",
+      colour = slotview.MUTED, layer = 4,
+    })
+  end
+  hud.on("ovr_hub", function(_, e)
+    if e.kind == "mouse_enter" then
+      if p.st.hover ~= "hub" then p.st.hover = "hub"; p.redraw() end
+    elseif e.kind == "mouse_leave" then
+      if p.st.hover == "hub" then p.st.hover = nil; p.redraw() end
+    elseif e.kind == "click" then
+      if e.button == "right" then
+        p.menu(p.ring, nil)
+      elseif p.explicit_move then
+        p.stop_moving()
+      else
+        p.toggle_open()
+      end
+    elseif e.kind == "drag_start" then
+      if p.moving then p.move_start() else p.hub_drag_start() end
+    elseif e.kind == "drag" then
+      if p.moving then p.move_to(e.dx / u, e.dy / u) else p.hub_drag_move(e.x - hcx, e.y - hcy, hr * 0.65) end
+    elseif e.kind == "drag_end" then
+      if p.moving then p.move_end() else p.hub_drag_end() end
+    end
+  end)
+
+  finish("ovr", seen)
+  emit_window = nil
 end
 
 return M

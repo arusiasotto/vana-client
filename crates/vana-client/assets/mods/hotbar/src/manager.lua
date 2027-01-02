@@ -349,16 +349,22 @@ local function on_tiles(e)
     if sx then
       if hidden and not ghost.top then ghost.move(-10000, -10000) else ghost.move(sx, sy) end
     end
-    if overlay.on() and tiledrag.dragging and sx and sy then
+    if (overlay.on() or mode.is_radial()) and tiledrag.dragging and sx and sy then
       local key = not hidden and overlay.hover_at(sx, sy) or nil
-      if mode.is_pad() then pad.hover_overlay(key) else bar.hover_overlay(key) end
+      if mode.is_pad() then
+        pad.hover_overlay(key)
+      elseif mode.is_radial() then
+        require("src.radial").hover_overlay(key)
+      else
+        bar.hover_overlay(key)
+      end
     end
     draw_canvas(c)
   elseif e.kind == "drag_end" and L.drag then
     local id = tiledrag.dragging and tiledrag.dragging.id or tiledrag.last
     local inside = on_canvas(c, e.x, e.y)
     local sx, sy = overlay.screen_xy(e)
-    if overlay.on() and id and sx and sy and not covered(e, inside) then
+    if (overlay.on() or mode.is_radial()) and id and sx and sy and not covered(e, inside) then
       overlay.drop_at(sx, sy, id)
     end
     L.drag = nil
@@ -1020,6 +1026,19 @@ local HELP = {
     "Library: Copy From brings another job's macros into this one's.",
     { "More" },
     "//hb mode: the keyboard's. The Mods page: Auto-hide, Detect Gamepad.",
+  },
+  [mode.RADIAL] = {
+    { "Radial wheel" },
+    "A round center button with 4 sets of 8 round buttons on the HUD.",
+    "Press the center button to open or close the current ring.",
+    "Press and drag the center button N, E, S or W to switch to Ring 1-4.",
+    "While //hb is open (or //hb move), drag the center button to move the wheel.",
+    { "Putting macros on the wheel" },
+    "Drag a Library or Palette tile onto any round slice.",
+    "Drag a slice onto another to swap them. Right-click for the menu.",
+    { "More" },
+    "//hb mode: switch between Hotbars, Gamepad, and Radial.",
+    "The Mods page: Slot Size, Slot Gap.",
   },
 }
 local HELP_LINES = 14

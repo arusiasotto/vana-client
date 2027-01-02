@@ -1,0 +1,17 @@
+name = "Target ID"
+version = "1.0.0"
+description = "Shows your current target's server ID on the HUD."
+permissions = []
+
+[settings.on]
+type = "bool"
+default = true
+label = "Target ID"
+help = "Shows your current target's server ID on the HUD. Drag it to move it."
+
+[settings.format]
+type = "enum"
+default = "Decimal"
+options = ["Decimal", "Hex", "Both"]
+label = "ID Format"
+help = "How to display the server ID: decimal, hexadecimal (0x...), or both."

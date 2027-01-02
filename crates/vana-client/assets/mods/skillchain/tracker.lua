@@ -153,28 +153,44 @@ function T.name(s)
 end
 
 -- The party (us first) with the skills they have: ours from our list, a trust's from its list, anyone's as seen.
+local mine_sig, mine_cache
+local trust_cache = {}
 function T.members()
   local me = game.player()
   local out = {}
-  local mine = {}
-  for _, id in ipairs(game.abilities()) do
-    local a = res.ability(id)
-    if a and a.kind == 3 then
-      local s = { kind = "weapon", id = id }
-      if SC.has_props(s) then mine[#mine + 1] = s end
+  local abils = game.abilities()
+  local sig = ("%s:%s:%s"):format(tostring(me.main_job), tostring(me.main_level), #abils)
+  if sig ~= mine_sig then
+    local mine = {}
+    for _, id in ipairs(abils) do
+      local a = res.ability(id)
+      if a and a.kind == 3 then
+        local s = { kind = "weapon", id = id }
+        if SC.has_props(s) then mine[#mine + 1] = s end
+      end
     end
+    mine_sig, mine_cache = sig, mine
   end
-  out[1] = { id = me.id, name = me.name, me = true, tp = me.tp or 0, skills = mine }
+  out[1] = { id = me.id, name = me.name, me = true, tp = me.tp or 0, skills = mine_cache }
   for _, m in ipairs(game.party()) do
     if m.party == 0 and m.id ~= me.id then
-      local skills = {}
       local e = game.entity(m.id)
-      local ids = e and e.trust and SC.trust(m.name) or nil
-      for _, i in ipairs(ids or {}) do skills[#skills + 1] = { kind = "mob", id = i } end
+      local is_trust = e and e.trust
+      local base
+      if is_trust then
+        base = trust_cache[m.name]
+        if not base then
+          base = {}
+          for _, i in ipairs(SC.trust(m.name) or {}) do base[#base + 1] = { kind = "mob", id = i } end
+          trust_cache[m.name] = base
+        end
+      end
+      local skills = {}
+      for _, s in ipairs(base or {}) do skills[#skills + 1] = s end
       for _, s in ipairs(T.seen[m.id] or {}) do
         local dup = false
         for _, x in ipairs(skills) do
-          if x.kind == s.kind and x.id == s.id then dup = true end
+          if x.kind == s.kind and x.id == s.id then dup = true break end
         end
         if not dup then skills[#skills + 1] = s end
       end
@@ -273,6 +289,8 @@ function T.focus()
   return best
 end
 
+local view_combos_ref, view_ready_sig, view_chains_cache
+
 -- The open resonance on the focus monster: {mob, props, chain, by, age, left, life, closers = {{who, skill, chain,
 -- ready}}}, and every chain the party can make: {chain, ways = {{opener = {who, skill}, closer = {who, skill},
 -- ready, chain}}}; nil out of a party of two or more. `members` and `combos` as T.members / T.combos made them.
@@ -309,33 +327,46 @@ function T.view(members, combos)
     }
   end
   combos = combos or T.combos(members)
-  local done = {}
+  local rparts = {}
+  for k = 1, #members do
+    rparts[k] = (members[k].me and "1:" or "0:") .. members[k].name .. (ready(k) and "+" or "-")
+  end
+  local rsig = table.concat(rparts, ",")
+  if combos == view_combos_ref and rsig == view_ready_sig and view_chains_cache then
+    v.chains = view_chains_cache
+    return v, members, combos
+  end
+  local order, by_fam = {}, {}
   for _, cb in ipairs(combos) do
     local fam = SC.family(cb.chain)
-    if not done[fam] then
-      done[fam] = true
-      local ways = {}
-      for _, x in ipairs(combos) do
-        if SC.family(x.chain) == fam then ways[#ways + 1] = x end
-      end
-      table.sort(ways, function(x, y)
-        local lx, ly = SC.level(x.chain), SC.level(y.chain)
-        if lx ~= ly then return lx > ly end
-        local ux = members[x.opener[1]].me or members[x.closer[1]].me
-        local uy = members[y.opener[1]].me or members[y.closer[1]].me
-        if ux ~= uy then return ux end
-        local rx, ry = ready(x.opener[1]), ready(y.opener[1])
-        if rx ~= ry then return rx end
-        return x.pos < y.pos
-      end)
-      local out = {}
-      for _, x in ipairs(ways) do
-        out[#out + 1] = { opener = { who(x.opener[1]), T.name(x.opener[2]) },
-          closer = { who(x.closer[1]), T.name(x.closer[2]) }, ready = ready(x.opener[1]), chain = x.chain }
-      end
-      v.chains[#v.chains + 1] = { chain = fam, ways = out }
+    local ways = by_fam[fam]
+    if not ways then
+      ways = {}
+      by_fam[fam] = ways
+      order[#order + 1] = fam
     end
+    ways[#ways + 1] = cb
   end
+  for _, fam in ipairs(order) do
+    local ways = by_fam[fam]
+    table.sort(ways, function(x, y)
+      local lx, ly = SC.level(x.chain), SC.level(y.chain)
+      if lx ~= ly then return lx > ly end
+      local ux = members[x.opener[1]].me or members[x.closer[1]].me
+      local uy = members[y.opener[1]].me or members[y.closer[1]].me
+      if ux ~= uy then return ux end
+      local rx, ry = ready(x.opener[1]), ready(y.opener[1])
+      if rx ~= ry then return rx end
+      return x.pos < y.pos
+    end)
+    local out = {}
+    for _, x in ipairs(ways) do
+      out[#out + 1] = { opener = { who(x.opener[1]), T.name(x.opener[2]) },
+        closer = { who(x.closer[1]), T.name(x.closer[2]) }, ready = ready(x.opener[1]), chain = x.chain }
+    end
+    v.chains[#v.chains + 1] = { chain = fam, ways = out }
+  end
+  view_combos_ref, view_ready_sig, view_chains_cache = combos, rsig, v.chains
   return v, members, combos
 end
 

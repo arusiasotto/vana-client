@@ -46,8 +46,14 @@ local function entity(id)
   return e
 end
 
--- Our party and alliance by id and index, and their pets ("pet:" id, "pi:" index).
+-- Our party and alliance by id and index, and their pets ("pet:" id, "pi:" index). Cached briefly to avoid
+-- scanning all entities within 50 yalms on every single combat action.
+local cached_party, cached_party_at = nil, -math.huge
 local function party_map()
+  local now = os.clock()
+  if cached_party and now - cached_party_at < 0.5 then
+    return cached_party
+  end
   local me = game.player()
   if not me then return { _player = 0 } end
   local map = { _player = me.id }
@@ -65,6 +71,7 @@ local function party_map()
       map["pi:" .. e.index] = true
     end
   end
+  cached_party, cached_party_at = map, now
   return map
 end
 
@@ -271,6 +278,7 @@ end
 function M.clear()
   recent_lines, recent_rings, seen_pairs = {}, {}, {}
   recent_spell, recent_ability, recent_casts = {}, {}, {}
+  cached_party, cached_party_at = nil, -math.huge
 end
 
 return M

@@ -99,6 +99,7 @@ assert(mode.get() == "hotbars" and not mode.is_pad())
 assert(mode.parse("Pad") == "gamepad" and mode.parse("keyboard") == "hotbars" and mode.parse("nope") == nil)
 mode.set("gamepad")
 assert(mode.is_pad())
+assert(mode.toggle() == "radial" and mode.is_radial())
 assert(mode.toggle() == "hotbars" and not mode.is_pad())
 assert(mode.toggle() == "gamepad")
 -- Changing the Mode setting hands the choice back to it (the default: the hotbars).
