@@ -1,0 +1,42 @@
+name = "vc-dreamyah"
+version = "1.0.0"
+description = "Searchable VanaDreams Auction House (0x120) with category caching, item comparison, price graphs, watchlist, selling, relisting, and activity ledger."
+permissions = ["packets.read", "packets.write", "actions"]
+
+[settings.on]
+type = "bool"
+default = true
+label = "DreamyAH"
+help = "Enables the //dreamyah (//ahsearch) Auction House window and background 0x120 catalog/inspect handling."
+
+[settings.scan_rate]
+type = "int"
+default = 350
+min = 150
+max = 2000
+step = 50
+label = "Background Scan Interval (ms)"
+help = "Delay between paced 0x120 Inspect requests when populating stock and last-sale prices for visible items."
+
+[settings.confirm_bid]
+type = "bool"
+default = true
+label = "Confirm Before Bidding"
+help = "Shows a confirmation prompt before submitting a 0x120 Auction House bid."
+
+[commands.dreamyah]
+help = "Opens or closes the DreamyAH Auction House window."
+args = "[buy|watch|sell|listings|activity|refresh]"
+forms = [
+  { args = "", help = "Toggles the DreamyAH window." },
+  { args = "buy", help = "Opens on the Buy tab." },
+  { args = "watch", help = "Opens on the Watch tab." },
+  { args = "sell", help = "Opens on the Sell tab." },
+  { args = "listings", help = "Opens on the Listings tab." },
+  { args = "activity", help = "Opens on the Activity tab." },
+  { args = "refresh", help = "Refreshes the 0x120 item catalog from the server." },
+]
+
+[commands.ahsearch]
+help = "Alias for //dreamyah."
+args = "[buy|watch|sell|listings|activity|refresh]"
